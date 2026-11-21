@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 开放 cache/updates/ 给系统安装器安装 APK，以及 cache/relay_clipboard/ 给传输页把图片交给剪贴板。 -->
+<!-- 开放 cache/updates/ 给系统安装器安装 APK，、cache/relay_clipboard/ 给传输页把图片交给剪贴板，以及 cache/ledger_share/ 给记账页把截图交给系统分享面板。 -->
 <paths>
     <cache-path
         name="updates"
@@ -7,4 +7,7 @@
     <cache-path
         name="relay_clipboard"
         path="relay_clipboard/" />
+    <cache-path
+        name="ledger_share"
+        path="ledger_share/" />
 </paths>

@@ -486,6 +486,20 @@
     <plurals name="ledger_month_entry_count">
         <item quantity="other">本月 · %1$s 笔</item>
     </plurals>
+    <string name="ledger_share">分享记账</string>
+    <string name="ledger_share_save">保存到相册</string>
+    <string name="ledger_share_send">分享图片</string>
+    <string name="ledger_share_saved">已保存到 Pictures/MemoIsle。</string>
+    <string name="ledger_share_failed">保存或分享图片失败，请重试。</string>
+    <plurals name="ledger_share_hidden_count">
+        <item quantity="other">另有 %1$s 笔未显示</item>
+    </plurals>
+    <plurals name="ledger_share_entry_count">
+        <item quantity="other">%1$s 笔</item>
+    </plurals>
+    <string name="ledger_share_filter">筛选：%1$s</string>
+    <string name="ledger_share_watermark">心藏 MemoIsle</string>
+    <string name="ledger_share_chooser">分享记账图片</string>
     <string name="ledger_avatar_fallback">记</string>
     <string name="ledger_source_vision">视觉模型</string>
     <string name="ledger_source_llm">本地模型</string>

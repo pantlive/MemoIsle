@@ -496,6 +496,22 @@
         <item quantity="one">This month · %1$s entry</item>
         <item quantity="other">This month · %1$s entries</item>
     </plurals>
+    <string name="ledger_share">Share ledger</string>
+    <string name="ledger_share_save">Save to gallery</string>
+    <string name="ledger_share_send">Share image</string>
+    <string name="ledger_share_saved">Saved to Pictures/MemoIsle.</string>
+    <string name="ledger_share_failed">Couldn\'t save or share the image. Try again.</string>
+    <plurals name="ledger_share_hidden_count">
+        <item quantity="one">%1$s more entry not shown</item>
+        <item quantity="other">%1$s more entries not shown</item>
+    </plurals>
+    <plurals name="ledger_share_entry_count">
+        <item quantity="one">%1$s entry</item>
+        <item quantity="other">%1$s entries</item>
+    </plurals>
+    <string name="ledger_share_filter">Filter: %1$s</string>
+    <string name="ledger_share_watermark">MemoIsle</string>
+    <string name="ledger_share_chooser">Share ledger image</string>
     <string name="ledger_avatar_fallback">L</string>
     <string name="ledger_source_vision">vision model</string>
     <string name="ledger_source_llm">local model</string>

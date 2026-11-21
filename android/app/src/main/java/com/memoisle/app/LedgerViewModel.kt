@@ -160,6 +160,15 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         }
     }
 
+    /** 分享图保存/分享的结果提示；只更新提示，不碰列表和请求。 */
+    fun showMessage(message: UiText) {
+        uiState = uiState.copy(message = message, error = null, quickEntry = null)
+    }
+
+    fun showError(error: UiText) {
+        uiState = uiState.copy(error = error, message = null, quickEntry = null)
+    }
+
     /** 一句话记一笔，由服务端识别后直接保存；识别失败时不写入，输入框保留原文。 */
     fun quickAdd(text: String, onDone: () -> Unit) {
         val sentence = text.trim()
