@@ -1,6 +1,8 @@
 package com.memoisle.app.ui
 
+import android.os.Build
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -91,16 +96,23 @@ import com.memoisle.app.data.formatCents
 import com.memoisle.app.data.formatLedgerMoney
 import com.memoisle.app.data.formatLedgerSigned
 import com.memoisle.app.data.ledgerEntrySubtitle
+import com.memoisle.app.data.buildLedgerShareContent
 import com.memoisle.app.data.ledgerExpenseCategories
 import com.memoisle.app.data.ledgerIncomeCategories
 import com.memoisle.app.data.ledgerKindLabel
+import com.memoisle.app.data.ledgerShareFileName
 import com.memoisle.app.data.ledgerValidationError
 import com.memoisle.app.data.normalizeLedgerCurrency
 import com.memoisle.app.data.parseAmountToCents
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
@@ -125,9 +137,107 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
         }
     }
+    val resources = LocalResources.current
+    val locale = LocalConfiguration.current.locales[0]
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
+    var shareMenuOpen by remember { mutableStateOf(false) }
+    // API 26–28 没有免权限写相册的办法：先把图写到缓存，等用户选好保存位置再复制过去。
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    fun reportShare(message: UiText?, error: UiText?) {
+        // 提示条在列表顶部，滚到下面时看不到，所以再弹一个 Toast。
+        message?.let {
+            viewModel.showMessage(it)
+            Toast.makeText(context, it.resolve(resources), Toast.LENGTH_SHORT).show()
+        }
+        error?.let {
+            viewModel.showError(it)
+            Toast.makeText(context, it.resolve(resources), Toast.LENGTH_LONG).show()
+        }
+    }
+    val saveDocumentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val file = pendingSaveFile
+        pendingSaveFile = null
+        if (file == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            file.delete()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            sharing = true
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+            }
+            file.delete()
+            sharing = false
+            if (saved) reportShare(UiText.res(R.string.ledger_share_saved), null)
+            else reportShare(null, UiText.res(R.string.ledger_share_failed))
+        }
+    }
+    fun shareLedger(send: Boolean) {
+        if (sharing) return
+        val content = buildLedgerShareContent(
+            monthTitle = formatLedgerMonthTitle(state.month, locale),
+            kind = state.kind, category = state.category,
+            entries = state.entries, summary = state.summary, hasMore = state.hasMore,
+            labels = ledgerShareLabels(resources),
+        )
+        val name = ledgerShareFileName(state.month, System.currentTimeMillis())
+        sharing = true
+        scope.launch {
+            var failed = true
+            try {
+                val bitmap = withContext(Dispatchers.Default) { renderLedgerShareBitmap(content) }
+                try {
+                    when {
+                        send -> {
+                            val file = withContext(Dispatchers.IO) { writeLedgerShareCache(context, bitmap, name) }
+                            failed = file == null || !shareLedgerImage(context, file)
+                        }
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                            val saved = withContext(Dispatchers.IO) { saveLedgerImageToGallery(context, bitmap, name) }
+                            failed = !saved
+                            if (saved) reportShare(UiText.res(R.string.ledger_share_saved), null)
+                        }
+                        else -> {
+                            val file = withContext(Dispatchers.IO) { writeLedgerShareCache(context, bitmap, name) }
+                            if (file != null) {
+                                pendingSaveFile = file
+                                saveDocumentLauncher.launch(name)
+                                // 保存结果在选完位置的回调里提示。
+                                failed = false
+                            }
+                        }
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failed = true
+            } catch (error: OutOfMemoryError) {
+                failed = true
+            } finally {
+                sharing = false
+            }
+            if (failed) {
+                pendingSaveFile?.delete()
+                pendingSaveFile = null
+                reportShare(null, UiText.res(R.string.ledger_share_failed))
+            }
+        }
+    }
     LaunchedEffect(Unit) { viewModel.load() }
     BackHandler { onClose() }
     val disabled = state.busy || state.loading
+    val summary = state.summary
+    val canShare = !disabled && !sharing && summary != null &&
+        !(state.entries.isEmpty() && summary.totals.isEmpty())
     // 识别失败时不清空，方便改一改再记。
     val submitQuick = { viewModel.quickAdd(quickText) { quickText = "" } }
     fun openEditor(entry: LedgerEntry?, draft: LedgerImageDraft? = null) {
@@ -156,6 +266,25 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             ) {
                 IconButton(enabled = !disabled, onClick = viewModel::load) {
                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_refresh))
+                }
+                Box {
+                    IconButton(enabled = canShare, onClick = { shareMenuOpen = true }) {
+                        if (sharing) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
+                        } else {
+                            Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.ledger_share))
+                        }
+                    }
+                    DropdownMenu(expanded = shareMenuOpen, onDismissRequest = { shareMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ledger_share_save)) },
+                            onClick = { shareMenuOpen = false; shareLedger(send = false) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ledger_share_send)) },
+                            onClick = { shareMenuOpen = false; shareLedger(send = true) },
+                        )
+                    }
                 }
                 IconButton(enabled = !disabled, onClick = pickImage) {
                     Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.ledger_recognize_image))
