@@ -10,6 +10,7 @@ import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.LedgerQuickResult
 import com.memoisle.app.data.LedgerSummary
+import com.memoisle.app.data.ledgerEntriesQuery
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.MemoDeletion
 import com.memoisle.app.data.MemoSyncCursor
@@ -816,11 +817,15 @@ class MemoApiClient(baseUrl: String) {
         execute("POST", "vault/unlock-failed").optBoolean("sent", false)
 
     // 记账仅在线读写，不进入备忘录的离线数据库与同步队列。
-    fun listLedgerEntries(month: String, kind: String = "", category: String = "", offset: Int = 0): List<LedgerEntry> {
-        val query = "month=${URLEncoder.encode(month, "UTF-8")}&limit=500&offset=$offset" +
-            (if (kind.isNotBlank()) "&kind=${URLEncoder.encode(kind, "UTF-8")}" else "") +
-            (if (category.isNotBlank()) "&category=${URLEncoder.encode(category, "UTF-8")}" else "")
-        val rows = JSONArray(executeText("GET", "ledger/entries?$query"))
+    fun listLedgerEntries(
+        month: String,
+        kind: String = "",
+        category: String = "",
+        offset: Int = 0,
+        query: String = "",
+    ): List<LedgerEntry> {
+        val path = "ledger/entries?" + ledgerEntriesQuery(month, kind, category, query, offset)
+        val rows = JSONArray(executeText("GET", path))
         return List(rows.length()) { LedgerEntry.fromJson(rows.getJSONObject(it)) }
     }
 

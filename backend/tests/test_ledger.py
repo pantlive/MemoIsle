@@ -241,6 +241,78 @@ def test_ledger_list_filters_and_order(client: TestClient) -> None:
     assert {"kind": "income", "category": "工资", "entry_count": 1} in categories
 
 
+def test_ledger_search_query(client: TestClient) -> None:
+    """关键词匹配备注、账户、分类和金额，跨月、大小写不敏感，并与方向筛选叠加。"""
+
+    lunch = create(client, note="午饭", occurred_on="2026-11-03")
+    wechat = create(
+        client,
+        account="WeChat",
+        category="交通",
+        note="打车",
+        occurred_on="2026-10-15",
+    )
+    amount = create(
+        client,
+        amount_cents=3_550,
+        category="购物",
+        note="键盘",
+        occurred_on="2026-09-01",
+    )
+    percent = create(client, note="100% 折扣", occurred_on="2026-08-20")
+    wildcard = create(client, account="card_1", note="下划线账户", occurred_on="2026-07-04")
+    salary = create(
+        client, kind="income", category="工资", note="午饭补贴", occurred_on="2026-11-10"
+    )
+
+    by_note = client.get(f"{BASE}/entries", params={"q": "午饭"}).json()
+    assert {item["id"] for item in by_note} == {lunch["id"], salary["id"]}
+    by_account = client.get(f"{BASE}/entries", params={"q": "wechat"}).json()
+    assert [item["id"] for item in by_account] == [wechat["id"]]
+    by_category = client.get(f"{BASE}/entries", params={"q": "购物"}).json()
+    assert [item["id"] for item in by_category] == [amount["id"]]
+    by_amount = client.get(f"{BASE}/entries", params={"q": "35.5"}).json()
+    assert [item["id"] for item in by_amount] == [amount["id"]]
+    by_amount_int = client.get(f"{BASE}/entries", params={"q": "35.50"}).json()
+    assert [item["id"] for item in by_amount_int] == [amount["id"]]
+
+    by_percent = client.get(f"{BASE}/entries", params={"q": "%"}).json()
+    assert [item["id"] for item in by_percent] == [percent["id"]]
+    by_underscore = client.get(f"{BASE}/entries", params={"q": "_"}).json()
+    assert [item["id"] for item in by_underscore] == [wildcard["id"]]
+
+    across_months = client.get(f"{BASE}/entries", params={"q": "打车"}).json()
+    assert [item["id"] for item in across_months] == [wechat["id"]]
+    assert wechat["occurred_on"].startswith("2026-10")
+
+    expenses = client.get(
+        f"{BASE}/entries", params={"q": "午饭", "kind": "expense"}
+    ).json()
+    assert [item["id"] for item in expenses] == [lunch["id"]]
+    meals = client.get(
+        f"{BASE}/entries", params={"q": "午饭", "category": "餐饮"}
+    ).json()
+    assert [item["id"] for item in meals] == [lunch["id"]]
+
+    other = other_account_headers(client)
+    other_lunch = client.post(
+        f"{BASE}/entries", json=entry(note="午饭"), headers=other
+    )
+    assert other_lunch.status_code == 201
+    assert [
+        item["id"]
+        for item in client.get(
+            f"{BASE}/entries", params={"q": "午饭"}, headers=other
+        ).json()
+    ] == [other_lunch.json()["id"]]
+    client.app.state.settings = replace(client.app.state.settings, auth_dev_mode=True)
+    mine = client.get(f"{BASE}/entries", params={"q": "午饭"}).json()
+    assert other_lunch.json()["id"] not in {item["id"] for item in mine}
+
+    assert client.get(f"{BASE}/entries", params={"q": "a" * 101}).status_code == 422
+    assert client.get(f"{BASE}/entries", params={"q": "a" * 100}).status_code == 200
+
+
 def test_ledger_month_boundaries(client: TestClient) -> None:
     """只统计当月：月初、月末都算，相邻月份不算，跨年也正确。"""
 

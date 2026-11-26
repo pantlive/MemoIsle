@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from uuid import uuid4
 
@@ -29,10 +30,14 @@ from app.schemas import (
     LedgerQuickCreate,
     LedgerSummary,
 )
+from app.service import escape_like_pattern
 
 MAX_LEDGER_ENTRIES = 50_000
 DEFAULT_LIST_LIMIT = 1_000
 MAX_LIST_LIMIT = 5_000
+MAX_QUERY_LENGTH = 100
+# 纯数字金额：最多 10 位整数、可选 1–2 位小数，用来按「分」精确匹配。
+_AMOUNT_QUERY = re.compile(r"^\d{1,10}(\.\d{1,2})?$")
 
 
 class LedgerEntryNotFoundError(LookupError):
@@ -65,6 +70,15 @@ def month_range(month: str) -> tuple[date, date]:
     return start, end
 
 
+def _query_amount_cents(text: str) -> int | None:
+    """把「35」「35.5」换成以分为单位的整数；对不上格式时返回 None。"""
+
+    if not _AMOUNT_QUERY.fullmatch(text):
+        return None
+    yuan, _, fraction = text.partition(".")
+    return int(yuan) * 100 + (int(fraction.ljust(2, "0")) if fraction else 0)
+
+
 def list_entries(
     session: Session,
     user_id: str,
@@ -72,10 +86,11 @@ def list_entries(
     month: str | None = None,
     kind: LedgerKind | None = None,
     category: str | None = None,
+    query: str | None = None,
     limit: int = DEFAULT_LIST_LIMIT,
     offset: int = 0,
 ) -> list[LedgerEntry]:
-    """按月份、方向、分类筛选，按发生日期和记录时间倒序。"""
+    """按月份、方向、分类和关键词筛选，按发生日期和记录时间倒序。"""
 
     statement = select(LedgerEntry).where(LedgerEntry.user_id == user_id)
     if month is not None:
@@ -87,6 +102,18 @@ def list_entries(
         statement = statement.where(LedgerEntry.kind == kind)
     if category is not None and category.strip():
         statement = statement.where(LedgerEntry.category == category.strip())
+    cleaned = (query or "").strip()[:MAX_QUERY_LENGTH]
+    if cleaned:
+        pattern = f"%{escape_like_pattern(cleaned)}%"
+        matched = (
+            LedgerEntry.category.ilike(pattern, escape="\\")
+            | LedgerEntry.account.ilike(pattern, escape="\\")
+            | LedgerEntry.note.ilike(pattern, escape="\\")
+        )
+        amount_cents = _query_amount_cents(cleaned)
+        if amount_cents is not None:
+            matched = matched | (LedgerEntry.amount_cents == amount_cents)
+        statement = statement.where(matched)
     statement = (
         statement.order_by(
             LedgerEntry.occurred_on.desc(),

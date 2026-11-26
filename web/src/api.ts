@@ -884,6 +884,7 @@ export async function listLedgerEntries(filters: {
   month?: string;
   kind?: LedgerKind;
   category?: string;
+  query?: string;
   limit?: number;
   offset?: number;
 } = {}): Promise<LedgerEntry[]> {
@@ -891,6 +892,7 @@ export async function listLedgerEntries(filters: {
   if (filters.month) params.set("month", filters.month);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.category) params.set("category", filters.category);
+  if (filters.query) params.set("q", filters.query);
   if (filters.limit) params.set("limit", String(filters.limit));
   if (filters.offset) params.set("offset", String(filters.offset));
   const query = params.toString();

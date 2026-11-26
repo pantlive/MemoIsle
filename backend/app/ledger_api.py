@@ -17,6 +17,7 @@ from app.ledger_parser import LedgerParseError
 from app.ledger_service import (
     DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
+    MAX_QUERY_LENGTH,
     LedgerEntryNotFoundError,
     LedgerLimitError,
     LedgerVersionConflictError,
@@ -94,10 +95,14 @@ def list_entries_route(
     category: Annotated[
         str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
     ] = None,
+    q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[LedgerEntryRead]:
-    """按月份、方向、分类筛选流水，最新的在前。"""
+    """按月份、方向、分类和关键词筛选流水，最新的在前。
+
+    关键词匹配分类、账户、备注（不区分大小写）；纯数字时也按金额精确匹配。
+    """
 
     entries = list_entries(
         session,
@@ -105,6 +110,7 @@ def list_entries_route(
         month=month,
         kind=kind,
         category=category,
+        query=q,
         limit=limit,
         offset=offset,
     )

@@ -1,5 +1,6 @@
 package com.memoisle.app.data
 
+import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
@@ -201,3 +202,24 @@ fun ledgerValidationError(data: LedgerEntryInput): UiText? {
 }
 
 fun normalizeLedgerCurrency(currency: String): String = currency.trim().uppercase(Locale.ROOT)
+
+/** 列表接口查询串。有关键词时不限月份，由服务端跨月搜索。 */
+fun ledgerEntriesQuery(
+    month: String,
+    kind: String = "",
+    category: String = "",
+    query: String = "",
+    offset: Int = 0,
+    limit: Int = 500,
+): String {
+    val params = linkedMapOf<String, String>()
+    if (query.isBlank()) params["month"] = month
+    params["limit"] = limit.toString()
+    params["offset"] = offset.toString()
+    if (kind.isNotBlank()) params["kind"] = kind
+    if (category.isNotBlank()) params["category"] = category
+    if (query.isNotBlank()) params["q"] = query
+    return params.entries.joinToString("&") { (key, value) ->
+        "$key=${URLEncoder.encode(value, "UTF-8")}"
+    }
+}

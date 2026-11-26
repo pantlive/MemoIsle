@@ -9585,6 +9585,12 @@ summary:focus-visible {
 .ledger-source { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .ledger-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .ledger-filters label, .ledger-fields label { display: grid; gap: 6px; font-size: 13px; }
+.ledger-search { flex: 1 1 220px; min-width: 180px; }
+.ledger-search-field { position: relative; display: grid; }
+.ledger-search input[type="search"] { padding-right: 52px; }
+.ledger-search input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.ledger-search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-height: 28px !important; padding: 2px 8px !important; }
+.ledger-search-scope { margin: 0; color: var(--muted); font-size: 13px; }
 .ledger-filters small, .ledger-card small, .ledger-row small, .ledger-empty span { color: var(--muted); }
 .ledger-panel input, .ledger-panel select, .ledger-dialog input, .ledger-dialog select, .ledger-dialog textarea {
   width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border-strong);

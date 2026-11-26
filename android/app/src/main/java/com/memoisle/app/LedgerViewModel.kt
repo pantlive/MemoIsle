@@ -37,6 +37,7 @@ data class LedgerUiState(
     val month: String = currentLedgerMonth(),
     val kind: String = "",
     val category: String = "",
+    val query: String = "",
     val entries: List<LedgerEntry> = emptyList(),
     val summary: LedgerSummary? = null,
     val categories: List<LedgerCategoryUsage> = emptyList(),
@@ -82,6 +83,14 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         load()
     }
 
+    fun search(query: String) {
+        val cleaned = query.trim()
+        if (cleaned == uiState.query) return
+        loadJob?.cancel()
+        uiState = uiState.copy(query = cleaned)
+        load()
+    }
+
     fun load() {
         if (uiState.busy) return
         loadJob?.cancel()
@@ -91,11 +100,14 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         loadJob = viewModelScope.launch {
             try {
                 val loaded = read(snapshot)
+                if (uiState.query != snapshot.query) return@launch
                 uiState = loaded.copy(loading = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                uiState = uiState.copy(loading = false, error = describe(error))
+                if (uiState.query == snapshot.query) {
+                    uiState = uiState.copy(loading = false, error = describe(error))
+                }
             }
         }
     }
@@ -107,14 +119,19 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         loadJob = viewModelScope.launch {
             try {
                 val rows = withContext(Dispatchers.IO) {
-                    api.listLedgerEntries(snapshot.month, snapshot.kind, snapshot.category, snapshot.entries.size)
+                    api.listLedgerEntries(
+                        snapshot.month, snapshot.kind, snapshot.category, snapshot.entries.size, snapshot.query,
+                    )
                 }
+                if (uiState.query != snapshot.query) return@launch
                 uiState = uiState.copy(loading = false,
                     entries = (snapshot.entries + rows).distinctBy { it.id }, hasMore = rows.size == PAGE_SIZE)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                uiState = uiState.copy(loading = false, error = describe(error))
+                if (uiState.query == snapshot.query) {
+                    uiState = uiState.copy(loading = false, error = describe(error))
+                }
             }
         }
     }
@@ -227,7 +244,9 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
     }
 
     private suspend fun read(snapshot: LedgerUiState): LedgerUiState = withContext(Dispatchers.IO) {
-        val entries = api.listLedgerEntries(snapshot.month, snapshot.kind, snapshot.category)
+        val entries = api.listLedgerEntries(
+            snapshot.month, snapshot.kind, snapshot.category, query = snapshot.query,
+        )
         val summary = api.getLedgerSummary(snapshot.month)
         val categories = api.listLedgerCategories()
         snapshot.copy(entries = entries, summary = summary, categories = categories, hasMore = entries.size == PAGE_SIZE)
