@@ -26,6 +26,8 @@ const PARSED_BY_LABELS: Record<LedgerImageParsedBy, string> = {
 
 const PAGE_SIZE = 500;
 const QUICK_TEXT_MAX_LENGTH = 200;
+const SEARCH_DEBOUNCE_MS = 300;
+const SEARCH_MAX_LENGTH = 100;
 const describe = (error: unknown): string => error instanceof Error ? error.message : t("操作失败，请重试。");
 
 /** 一句话记账成功后的识别结果，例如「餐饮 -¥10.00 · 11月16日 · 微信」；不是今年的带上年份。 */
@@ -121,6 +123,8 @@ export default function LedgerPanel() {
   const [month, setMonth] = useState(monthOf);
   const [kind, setKind] = useState<LedgerKind | "">("");
   const [category, setCategory] = useState("");
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [categories, setCategories] = useState<LedgerCategoryUsage[]>([]);
@@ -142,6 +146,11 @@ export default function LedgerPanel() {
   const mutationBusy = useRef(false);
   const imageInput = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedQuery(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   const reload = useCallback(async () => {
     const id = ++requestId.current;
     setLoading(true);
@@ -150,7 +159,10 @@ export default function LedgerPanel() {
     setEntries([]); setSummary(null); setHasMore(false);
     try {
       const [rows, totals, used] = await Promise.all([
-        listLedgerEntries({ month, kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE }),
+        listLedgerEntries({
+          ...(appliedQuery ? { query: appliedQuery } : { month }),
+          kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE,
+        }),
         getLedgerSummary(month), listLedgerCategories(),
       ]);
       if (id !== requestId.current) return;
@@ -160,7 +172,7 @@ export default function LedgerPanel() {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [month, kind, category]);
+  }, [month, kind, category, appliedQuery]);
 
   useEffect(() => { void reload(); return () => { requestId.current++; }; }, [reload]);
 
@@ -168,7 +180,10 @@ export default function LedgerPanel() {
     const id = ++requestId.current;
     setLoading(true); setError("");
     try {
-      const rows = await listLedgerEntries({ month, kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE, offset: entries.length });
+      const rows = await listLedgerEntries({
+        ...(appliedQuery ? { query: appliedQuery } : { month }),
+        kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE, offset: entries.length,
+      });
       if (id !== requestId.current) return;
       setEntries((current) => [...current, ...rows.filter((row) => !current.some((item) => item.id === row.id))]);
       setHasMore(rows.length === PAGE_SIZE);
@@ -280,11 +295,19 @@ export default function LedgerPanel() {
       <span>{total.category} · {ledgerKindLabels[total.kind]} · {total.currency}</span><strong>{formatMoney(total.amount_cents, total.currency)}</strong>
     </li>)}</ul></details>}
     <div className="ledger-filters">
+      <label className="ledger-search">{t("搜索")}<span className="ledger-search-field">
+        <input type="search" aria-label={t("搜索流水")} value={query} maxLength={SEARCH_MAX_LENGTH} disabled={busy}
+          placeholder={t("分类、账户、备注或金额")}
+          onChange={(event) => setQuery(event.target.value)} />
+        {query && <button type="button" className="ledger-search-clear" aria-label={t("清空搜索")} disabled={busy}
+          onClick={() => { setQuery(""); setAppliedQuery(""); }}>{t("清空")}</button>}
+      </span></label>
       <label>{t("方向")}<select aria-label={t("流水方向")} value={kind} disabled={busy} onChange={(event) => { setKind(event.target.value as LedgerKind | ""); setCategory(""); }}><option value="">{t("全部收支")}</option><option value="expense">{t("支出")}</option><option value="income">{t("收入")}</option></select></label>
       <label>{t("分类")}<select aria-label={t("流水分类")} value={category} disabled={busy} onChange={(event) => setCategory(event.target.value)}><option value="">{t("全部分类")}</option>{usedCategories.map((value) => <option key={value}>{value}</option>)}</select></label>
       <small>{t("汇总包含当月全部收支")}</small>
     </div>
-    {!loading && !error && !entries.length && <div className="ledger-empty"><Icon name="ledger" size={32} /><p>{t("这个月还没有符合条件的流水")}</p><span>{t("记下第一笔，开始了解自己的收支。")}</span></div>}
+    {appliedQuery && <p className="ledger-search-scope">{t("在全部月份中搜索“{value}”", { value: appliedQuery })}</p>}
+    {!loading && !error && !entries.length && <div className="ledger-empty"><Icon name="ledger" size={32} /><p>{appliedQuery ? t("没有找到匹配的流水") : t("这个月还没有符合条件的流水")}</p>{!appliedQuery && <span>{t("记下第一笔，开始了解自己的收支。")}</span>}</div>}
     <ul className="ledger-entries">{entries.map((entry) => <li className="ledger-row" key={entry.id}>
       <div className="ledger-row-info"><strong>{entry.category}</strong><small><time dateTime={entry.occurred_on}>{formatEntryDate(entry.occurred_on)}</time>{entry.account ? ` · ${entry.account}` : ""}</small>{entry.note && <p>{entry.note}</p>}</div>
       <strong className={entry.kind === "income" ? "ledger-income" : ""}>{formatSignedAmount(entry.kind, entry.amount_cents, entry.currency)}</strong>

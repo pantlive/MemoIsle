@@ -233,6 +233,32 @@ describe("记账界面", () => {
     expect(container.querySelector("dialog")).toBeNull();
   });
 
+  it("searches all months after a keyword and restores the month when cleared", async () => {
+    await act(async () => root.render(<LedgerPanel />));
+    expect(listLedgerEntries).toHaveBeenLastCalledWith(expect.objectContaining({ month: monthOf() }));
+    expect(vi.mocked(listLedgerEntries).mock.lastCall![0]).not.toHaveProperty("query");
+
+    vi.mocked(listLedgerEntries).mockResolvedValue([]);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="搜索流水"]')!;
+    expect(input.maxLength).toBe(100);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "午饭");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    expect(listLedgerEntries).toHaveBeenLastCalledWith(expect.objectContaining({ query: "午饭" }));
+    expect(vi.mocked(listLedgerEntries).mock.lastCall?.[0]?.month).toBeUndefined();
+    expect(container.textContent).toContain("没有找到匹配的流水");
+    expect(container.textContent).toContain("在全部月份中搜索“午饭”");
+
+    vi.mocked(listLedgerEntries).mockResolvedValue([entry]);
+    await click("清空");
+    expect(listLedgerEntries).toHaveBeenLastCalledWith(expect.objectContaining({ month: monthOf() }));
+    expect(vi.mocked(listLedgerEntries).mock.lastCall![0]).not.toHaveProperty("query");
+    expect(container.textContent).not.toContain("没有找到匹配的流水");
+    expect(container.textContent).not.toContain("在全部月份中搜索");
+  });
+
   it("shows image recognition errors under the quick entry box", async () => {
     vi.mocked(recognizeLedgerImage).mockRejectedValue(new ApiError("还没有配置图片记账识别", 503));
     await act(async () => root.render(<LedgerPanel />));

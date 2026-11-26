@@ -38,6 +38,19 @@ class LedgerTest {
     }
 
     @Test
+    fun listQueryOmitsMonthWhenSearching() {
+        assertEquals("month=2026-11&limit=500&offset=0", ledgerEntriesQuery("2026-11"))
+        assertEquals(
+            "limit=500&offset=10&kind=expense&q=35.5",
+            ledgerEntriesQuery("2026-11", kind = "expense", query = "35.5", offset = 10),
+        )
+        val encoded = ledgerEntriesQuery("2026-11", category = "餐饮", query = "午饭")
+        assertFalse(encoded.contains("month="))
+        assertTrue(encoded.contains("q="))
+        assertTrue(encoded.contains("category="))
+    }
+
+    @Test
     fun monthsCrossYearBoundaries() {
         assertEquals("2025-12", shiftLedgerMonth("2026-01", -1))
         assertEquals("2027-01", shiftLedgerMonth("2026-12", 1))

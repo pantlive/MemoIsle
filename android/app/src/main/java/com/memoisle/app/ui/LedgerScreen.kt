@@ -39,9 +39,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -111,6 +113,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -122,6 +125,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<LedgerEntry?>(null) }
     var categoryExpanded by remember { mutableStateOf(false) }
     var quickText by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var imageDraft by remember { mutableStateOf<LedgerEntryInput?>(null) }
     var imageSource by remember { mutableStateOf<String?>(null) }
     var editorNonce by remember { mutableIntStateOf(0) }
@@ -233,10 +237,14 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { viewModel.load() }
+    LaunchedEffect(searchQuery) {
+        delay(300)
+        viewModel.search(searchQuery)
+    }
     BackHandler { onClose() }
     val disabled = state.busy || state.loading
     val summary = state.summary
-    val canShare = !disabled && !sharing && summary != null &&
+    val canShare = !disabled && !sharing && state.query.isBlank() && summary != null &&
         !(state.entries.isEmpty() && summary.totals.isEmpty())
     // 识别失败时不清空，方便改一改再记。
     val submitQuick = { viewModel.quickAdd(quickText) { quickText = "" } }
@@ -398,6 +406,40 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                 LedgerSummaryCard(total, state.summary?.categories.orEmpty())
             }
             item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it.take(100) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !state.busy,
+                    placeholder = { Text(stringResource(R.string.ledger_search_hint)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = TextMuted) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.ledger_search_clear))
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = SurfaceWhite,
+                        focusedContainerColor = SurfaceWhite,
+                        unfocusedBorderColor = Border,
+                        focusedBorderColor = DeepTeal,
+                    ),
+                )
+            }
+            if (state.query.isNotBlank()) item {
+                Text(
+                    stringResource(R.string.ledger_search_scope, state.query),
+                    color = TextMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -446,7 +488,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             if (!state.loading && state.error == null && state.entries.isEmpty()) item {
                 Text(
-                    stringResource(R.string.ledger_empty_month),
+                    stringResource(if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty),
                     Modifier.padding(vertical = 24.dp).fillMaxWidth(),
                     color = TextMuted,
                     style = MaterialTheme.typography.bodyMedium,
