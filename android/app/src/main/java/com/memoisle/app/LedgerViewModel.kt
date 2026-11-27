@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.memoisle.app.data.ImageCompressor
 import com.memoisle.app.data.LedgerCategoryUsage
 import com.memoisle.app.data.LedgerCurrencyTotal
+import com.memoisle.app.data.LedgerDailyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
@@ -42,6 +43,7 @@ data class LedgerUiState(
     val entries: List<LedgerEntry> = emptyList(),
     val summary: LedgerSummary? = null,
     val filteredTotals: List<LedgerCurrencyTotal>? = null,
+    val daily: List<LedgerDailyTotal> = emptyList(),
     val categories: List<LedgerCategoryUsage> = emptyList(),
     val loading: Boolean = false,
     val busy: Boolean = false,
@@ -97,7 +99,7 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         if (uiState.busy) return
         loadJob?.cancel()
         uiState = uiState.copy(loading = true, error = null, message = null, quickEntry = null,
-            entries = emptyList(), summary = null, filteredTotals = null, hasMore = false)
+            entries = emptyList(), summary = null, filteredTotals = null, daily = emptyList(), hasMore = false)
         val snapshot = uiState
         loadJob = viewModelScope.launch {
             try {
@@ -234,7 +236,7 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
                     return@launch
                 }
             }
-            uiState = uiState.copy(entries = emptyList(), summary = null, filteredTotals = null, hasMore = false)
+            uiState = uiState.copy(entries = emptyList(), summary = null, filteredTotals = null, daily = emptyList(), hasMore = false)
             try {
                 uiState = read(uiState).copy(busy = false, message = message)
             } catch (error: CancellationException) {
@@ -257,9 +259,10 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         } else {
             null
         }
+        val daily = api.getLedgerDaily(snapshot.month, snapshot.kind, snapshot.category, snapshot.query)
         snapshot.copy(
             entries = entries, summary = summary, filteredTotals = filteredTotals,
-            categories = categories, hasMore = entries.size == PAGE_SIZE,
+            categories = categories, daily = daily, hasMore = entries.size == PAGE_SIZE,
         )
     }
 

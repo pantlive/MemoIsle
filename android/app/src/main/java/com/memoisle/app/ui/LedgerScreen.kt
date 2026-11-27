@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -92,14 +93,18 @@ import com.memoisle.app.LedgerViewModel
 import com.memoisle.app.R
 import com.memoisle.app.data.LedgerCategoryTotal
 import com.memoisle.app.data.LedgerCurrencyTotal
+import com.memoisle.app.data.LedgerDailyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.centsToAmountInput
 import com.memoisle.app.data.currentLedgerMonth
 import com.memoisle.app.data.formatCents
+import com.memoisle.app.data.formatLedgerDayHeader
 import com.memoisle.app.data.formatLedgerMoney
 import com.memoisle.app.data.formatLedgerSigned
+import com.memoisle.app.data.groupLedgerEntriesByDate
+import com.memoisle.app.data.ledgerDayHeaderIndexes
 import com.memoisle.app.data.ledgerEntrySubtitle
 import com.memoisle.app.data.buildLedgerShareContent
 import com.memoisle.app.data.ledgerExpenseCategories
@@ -147,6 +152,8 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    var highlightedDay by remember { mutableStateOf<String?>(null) }
     var sharing by remember { mutableStateOf(false) }
     var shareMenuOpen by remember { mutableStateOf(false) }
     // API 26–28 没有免权限写相册的办法：先把图写到缓存，等用户选好保存位置再复制过去。
@@ -244,9 +251,36 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
         delay(300)
         viewModel.search(searchQuery)
     }
+    // 月份、方向、分类或搜索词变化后，未加载到的日期高亮不再对应同一份列表。
+    LaunchedEffect(state.month, state.kind, state.category, state.query) {
+        highlightedDay = null
+    }
     BackHandler { onClose() }
     val disabled = state.busy || state.loading
     val summary = state.summary
+    val entryGroups = groupLedgerEntriesByDate(state.entries)
+    val showEmpty = !state.loading && state.error == null && state.entries.isEmpty()
+    val dayIndexes = ledgerDayHeaderIndexes(
+        loading = state.loading,
+        hasMessage = state.message != null,
+        hasError = state.error != null,
+        summaryCount = summary?.totals?.size ?: 0,
+        hasDaily = state.daily.isNotEmpty(),
+        hasSearchScope = state.query.isNotBlank(),
+        hasFilteredTotals = state.filteredTotals != null,
+        showEmpty = showEmpty,
+        groups = entryGroups,
+    )
+    val dailyByDate = state.daily.groupBy { it.date }
+    fun openDay(date: String) {
+        val index = dayIndexes[date]
+        if (index == null) {
+            highlightedDay = date
+        } else {
+            highlightedDay = null
+            scope.launch { listState.animateScrollToItem(index) }
+        }
+    }
     val canShare = !disabled && !sharing && state.query.isBlank() && summary != null &&
         !(state.entries.isEmpty() && summary.totals.isEmpty())
     // 识别失败时不清空，方便改一改再记。
@@ -312,6 +346,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -422,6 +457,16 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     },
                 )
             }
+            if (state.daily.isNotEmpty()) {
+                item(key = "daily-totals") {
+                    LedgerDailyCard(
+                        rows = state.daily,
+                        highlightedDate = highlightedDay,
+                        locale = locale,
+                        onDayClick = ::openDay,
+                    )
+                }
+            }
             item {
                 OutlinedTextField(
                     value = searchQuery,
@@ -508,7 +553,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     LedgerFilteredTotalsCard(totals)
                 }
             }
-            if (!state.loading && state.error == null && state.entries.isEmpty()) item {
+            if (showEmpty) item {
                 Text(
                     stringResource(if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty),
                     Modifier.padding(vertical = 24.dp).fillMaxWidth(),
@@ -516,8 +561,13 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            items(state.entries, key = { "entry-${it.id}" }) { entry ->
-                LedgerEntryRow(entry, onClick = { if (!disabled) openEditor(entry) })
+            entryGroups.forEach { group ->
+                stickyHeader(key = "day-${group.date}") { _ ->
+                    LedgerDayHeader(group.date, dailyByDate[group.date].orEmpty(), locale)
+                }
+                items(group.entries, key = { "entry-${it.id}" }) { entry ->
+                    LedgerEntryRow(entry, onClick = { if (!disabled) openEditor(entry) })
+                }
             }
             if (state.hasMore) item {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -684,6 +734,108 @@ private fun LedgerFilteredTotalsCard(totals: List<LedgerCurrencyTotal>) {
                             if (total.balanceCents < 0) DangerRed else TextStrong,
                             Modifier.weight(1f),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerDayHeader(date: String, totals: List<LedgerDailyTotal>, locale: Locale) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(WarmMist)
+            .padding(vertical = 4.dp),
+    ) {
+        Text(
+            formatLedgerDayHeader(date, locale),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        totals.forEach { row ->
+            Text(
+                stringResource(
+                    R.string.ledger_daily_amounts,
+                    row.currency,
+                    formatCents(row.incomeCents),
+                    formatCents(row.expenseCents),
+                ),
+                color = TextMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LedgerDailyCard(
+    rows: List<LedgerDailyTotal>,
+    highlightedDate: String?,
+    locale: Locale,
+    onDayClick: (String) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val dates = rows.map { it.date }.distinct()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, Border),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                colors = ButtonDefaults.textButtonColors(contentColor = TextMuted),
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(stringResource(R.string.ledger_daily_totals))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.ledger_daily_collapse else R.string.ledger_daily_expand,
+                    ),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded) {
+                dates.forEach { date ->
+                    val dayRows = rows.filter { it.date == date }
+                    val highlighted = highlightedDate == date
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(if (highlighted) TealSoft else Color.Transparent, RoundedCornerShape(8.dp))
+                            .clickable(
+                                onClickLabel = stringResource(R.string.ledger_daily_show_day, formatLedgerDayHeader(date, locale)),
+                                role = Role.Button,
+                                onClick = { onDayClick(date) },
+                            )
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                    ) {
+                        Text(
+                            formatLedgerDayHeader(date, locale),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (highlighted) DeepTeal else TextStrong,
+                        )
+                        dayRows.forEach { row ->
+                            Text(
+                                stringResource(
+                                    R.string.ledger_daily_amounts,
+                                    row.currency,
+                                    formatCents(row.incomeCents),
+                                    formatCents(row.expenseCents),
+                                ),
+                                color = TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

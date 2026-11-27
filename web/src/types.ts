@@ -845,6 +845,16 @@ export interface LedgerCurrencyTotal {
   entry_count: number;
 }
 
+/** 某一天、某一币种的收入、支出和结余。日期为 YYYY-MM-DD。 */
+export interface LedgerDailyTotal {
+  date: string;
+  currency: string;
+  income_cents: number;
+  expense_cents: number;
+  balance_cents: number;
+  entry_count: number;
+}
+
 export interface LedgerCategoryTotal {
   currency: string;
   kind: LedgerKind;

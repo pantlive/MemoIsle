@@ -23,6 +23,7 @@ from app.schemas import (
     LedgerCategoryTotal,
     LedgerCategoryUsage,
     LedgerCurrencyTotal,
+    LedgerDailyTotal,
     LedgerEntryCreate,
     LedgerEntryUpdate,
     LedgerKind,
@@ -309,6 +310,60 @@ def summarize_filtered(
             entry_count=bucket["count"],
         )
         for currency, bucket in sorted(totals.items())
+    ]
+
+
+def summarize_daily(
+    session: Session,
+    user_id: str,
+    *,
+    month: str | None = None,
+    kind: LedgerKind | None = None,
+    category: str | None = None,
+    query: str | None = None,
+) -> list[LedgerDailyTotal]:
+    """按日期和币种统计收入、支出、结余和条数。
+
+    同一天、同一币种的收入和支出并成一行。日期从新到旧，币种按字母顺序。
+    """
+
+    rows = session.execute(
+        select(
+            LedgerEntry.occurred_on,
+            LedgerEntry.currency,
+            LedgerEntry.kind,
+            func.sum(LedgerEntry.amount_cents),
+            func.count(),
+        )
+        .where(
+            *_entry_filters(
+                user_id, month=month, kind=kind, category=category, query=query
+            )
+        )
+        .group_by(LedgerEntry.occurred_on, LedgerEntry.currency, LedgerEntry.kind)
+    ).all()
+
+    totals: dict[tuple[date, str], dict[str, int]] = {}
+    for occurred_on, currency, entry_kind, amount, count in rows:
+        amount = int(amount or 0)
+        bucket = totals.setdefault(
+            (occurred_on, currency), {"income": 0, "expense": 0, "count": 0}
+        )
+        bucket[entry_kind] += amount
+        bucket["count"] += int(count)
+    # 先按币种排好，再按日期倒序；第二次排序是稳定的，同一天里币种顺序不变。
+    ordered = sorted(totals.items(), key=lambda item: item[0][1])
+    ordered.sort(key=lambda item: item[0][0], reverse=True)
+    return [
+        LedgerDailyTotal(
+            date=occurred_on,
+            currency=currency,
+            income_cents=bucket["income"],
+            expense_cents=bucket["expense"],
+            balance_cents=bucket["income"] - bucket["expense"],
+            entry_count=bucket["count"],
+        )
+        for (occurred_on, currency), bucket in ordered
     ]
 
 

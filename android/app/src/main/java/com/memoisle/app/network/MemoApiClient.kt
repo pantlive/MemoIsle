@@ -6,11 +6,13 @@ import com.memoisle.app.data.ForgetItem
 import com.memoisle.app.data.ForgetItemInput
 import com.memoisle.app.data.LedgerCategoryUsage
 import com.memoisle.app.data.LedgerCurrencyTotal
+import com.memoisle.app.data.LedgerDailyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.LedgerQuickResult
 import com.memoisle.app.data.LedgerSummary
+import com.memoisle.app.data.ledgerDailyQuery
 import com.memoisle.app.data.ledgerEntriesQuery
 import com.memoisle.app.data.ledgerTotalsQuery
 import com.memoisle.app.data.Memo
@@ -898,6 +900,16 @@ class MemoApiClient(baseUrl: String) {
         val path = "ledger/totals?" + ledgerTotalsQuery(month, kind, category, query)
         val rows = JSONArray(executeText("GET", path))
         return List(rows.length()) { LedgerCurrencyTotal.fromJson(rows.getJSONObject(it)) }
+    }
+
+    fun getLedgerDaily(
+        month: String,
+        kind: String = "",
+        category: String = "",
+        query: String = "",
+    ): List<LedgerDailyTotal> {
+        val path = "ledger/daily?" + ledgerDailyQuery(month, kind, category, query)
+        return LedgerDailyTotal.listFromJson(JSONArray(executeText("GET", path)))
     }
 
     fun listLedgerCategories(): List<LedgerCategoryUsage> {

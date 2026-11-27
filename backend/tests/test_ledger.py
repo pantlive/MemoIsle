@@ -196,6 +196,7 @@ def test_ledger_rejects_invalid_queries(client: TestClient) -> None:
         assert client.get(f"{BASE}/summary", params={"month": month}).status_code == 422
         assert client.get(f"{BASE}/entries", params={"month": month}).status_code == 422
         assert client.get(f"{BASE}/totals", params={"month": month}).status_code == 422
+        assert client.get(f"{BASE}/daily", params={"month": month}).status_code == 422
     assert client.get(f"{BASE}/summary").status_code == 422
     assert client.get(f"{BASE}/entries", params={"kind": "transfer"}).status_code == 422
     assert (
@@ -496,6 +497,132 @@ def test_ledger_totals_split_currencies_and_ignore_other_accounts(
     ]
 
 
+def test_ledger_daily_totals(client: TestClient) -> None:
+    """按天、按币种合计；跨月不算，筛选和账号互相隔离。"""
+
+    create(
+        client,
+        occurred_on="2026-11-26",
+        kind="income",
+        amount_cents=10_000,
+        category="工资",
+        note="发薪",
+    )
+    create(client, occurred_on="2026-11-26", amount_cents=2_550, category="餐饮")
+    create(
+        client,
+        occurred_on="2026-11-26",
+        amount_cents=300,
+        category="餐饮",
+        note="晚饭",
+    )
+    create(
+        client,
+        occurred_on="2026-11-26",
+        currency="USD",
+        kind="income",
+        amount_cents=800,
+        category="其他",
+        note="报销",
+    )
+    create(
+        client,
+        occurred_on="2026-11-26",
+        currency="USD",
+        amount_cents=200,
+        category="订阅",
+        note="会员",
+    )
+    create(client, occurred_on="2026-11-03", amount_cents=100, category="交通")
+    create(client, occurred_on="2026-10-31", amount_cents=9_999, category="餐饮")
+    create(
+        client,
+        occurred_on="2026-12-01",
+        kind="income",
+        amount_cents=9_999,
+        category="工资",
+    )
+
+    expected = [
+        {
+            "date": "2026-11-26",
+            "currency": "CNY",
+            "income_cents": 10_000,
+            "expense_cents": 2_850,
+            "balance_cents": 7_150,
+            "entry_count": 3,
+        },
+        {
+            "date": "2026-11-26",
+            "currency": "USD",
+            "income_cents": 800,
+            "expense_cents": 200,
+            "balance_cents": 600,
+            "entry_count": 2,
+        },
+        {
+            "date": "2026-11-03",
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 100,
+            "balance_cents": -100,
+            "entry_count": 1,
+        },
+    ]
+    daily = client.get(f"{BASE}/daily", params={"month": "2026-11"})
+    assert daily.status_code == 200, daily.text
+    assert daily.json() == expected
+
+    meals = client.get(
+        f"{BASE}/daily",
+        params={
+            "month": "2026-11",
+            "kind": "expense",
+            "category": "餐饮",
+            "q": "午饭",
+        },
+    )
+    assert meals.status_code == 200, meals.text
+    assert meals.json() == [
+        {
+            "date": "2026-11-26",
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 2_550,
+            "balance_cents": -2_550,
+            "entry_count": 1,
+        }
+    ]
+
+    assert client.get(f"{BASE}/daily", params={"month": "2025-06"}).json() == []
+    assert client.get(f"{BASE}/daily").status_code == 422
+    assert client.get(f"{BASE}/daily", params={"q": "   "}).status_code == 422
+    assert client.get(f"{BASE}/daily", params={"kind": "expense"}).status_code == 422
+
+    other = other_account_headers(client)
+    assert client.get(f"{BASE}/daily", params={"month": "2026-11"}).status_code == 401
+    created = client.post(
+        f"{BASE}/entries",
+        json=entry(amount_cents=4_000, category="餐饮", occurred_on="2026-11-26"),
+        headers=other,
+    )
+    assert created.status_code == 201, created.text
+    assert client.get(
+        f"{BASE}/daily", params={"month": "2026-11"}, headers=other
+    ).json() == [
+        {
+            "date": "2026-11-26",
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 4_000,
+            "balance_cents": -4_000,
+            "entry_count": 1,
+        }
+    ]
+    client.app.state.settings = replace(client.app.state.settings, auth_dev_mode=True)
+    assert client.get(f"{BASE}/daily", params={"month": "2026-11"}).json() == expected
+
+
 def test_ledger_is_account_scoped(client: TestClient) -> None:
     """其他账号看不到、改不了、删不掉；未登录返回 401。"""
 
@@ -506,6 +633,7 @@ def test_ledger_is_account_scoped(client: TestClient) -> None:
     assert client.post(f"{BASE}/entries", json=entry()).status_code == 401
     assert client.get(f"{BASE}/summary", params={"month": "2026-11"}).status_code == 401
     assert client.get(f"{BASE}/totals", params={"month": "2026-11"}).status_code == 401
+    assert client.get(f"{BASE}/daily", params={"month": "2026-11"}).status_code == 401
     assert client.get(f"{BASE}/categories").status_code == 401
     assert (
         client.delete(

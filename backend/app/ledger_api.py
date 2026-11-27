@@ -26,6 +26,7 @@ from app.ledger_service import (
     delete_entry,
     list_categories,
     list_entries,
+    summarize_daily,
     summarize_filtered,
     summarize_month,
     update_entry,
@@ -37,6 +38,7 @@ from app.schemas import (
     LEDGER_MONTH_PATTERN,
     LedgerCategoryUsage,
     LedgerCurrencyTotal,
+    LedgerDailyTotal,
     LedgerEntryCreate,
     LedgerEntryRead,
     LedgerEntryUpdate,
@@ -257,6 +259,34 @@ def read_filtered_totals_route(
     """按当前筛选条件统计各币种合计，不受列表分页影响。"""
 
     return summarize_filtered(
+        session,
+        user_id,
+        month=month,
+        kind=kind,
+        category=category,
+        query=q,
+    )
+
+
+@router.get("/daily", response_model=list[LedgerDailyTotal])
+def read_daily_totals_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+    month: Annotated[str | None, Query(pattern=LEDGER_MONTH_PATTERN)] = None,
+    kind: LedgerKind | None = None,
+    category: Annotated[
+        str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
+    ] = None,
+    q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
+) -> list[LedgerDailyTotal]:
+    """按天统计各币种合计，不受列表分页影响。
+
+    月份和关键词都没传时拒绝，避免一次扫完全部流水。
+    """
+
+    if month is None and not (q or "").strip():
+        raise HTTPException(status_code=422, detail="请指定月份或搜索关键词")
+    return summarize_daily(
         session,
         user_id,
         month=month,

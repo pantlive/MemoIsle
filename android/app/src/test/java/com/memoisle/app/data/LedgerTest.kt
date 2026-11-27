@@ -1,6 +1,8 @@
 package com.memoisle.app.data
 
 import java.net.URLEncoder
+import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -182,4 +184,74 @@ class LedgerTest {
         assertEquals("2026-11-21 · 微信 · 星巴克 拿铁", ledgerEntrySubtitle(base.copy(note = "星巴克\n拿铁")))
         assertEquals("2026-11-21 · 微信 · 星巴克 拿铁", ledgerEntrySubtitle(base.copy(note = "星巴克\n\n 拿铁")))
     }
+
+    @Test
+    fun dailyTotalsParseGroupAndFormat() {
+        val rows = LedgerDailyTotal.listFromJson(JSONArray("""
+            [{"date":"2026-11-26","currency":"CNY","income_cents":10000,"expense_cents":2850,"balance_cents":7150,"entry_count":3},
+             {"date":"2026-11-26","currency":"USD","income_cents":800,"expense_cents":200,"balance_cents":600,"entry_count":2}]
+        """.trimIndent()))
+        assertEquals(2, rows.size)
+        assertEquals(LedgerDailyTotal("2026-11-26", "CNY", 10_000L, 2_850L, 7_150L, 3), rows[0])
+        assertEquals(600L, rows[1].balanceCents)
+        assertEquals("USD", rows[1].currency)
+
+        val newer = sampleEntry("a", "2026-11-26")
+        val sameDay = sampleEntry("b", "2026-11-26")
+        val older = sampleEntry("c", "2026-11-03")
+        val groups = groupLedgerEntriesByDate(listOf(newer, sameDay, older))
+        assertEquals(listOf("2026-11-26", "2026-11-03"), groups.map { it.date })
+        assertEquals(listOf(newer, sameDay), groups[0].entries)
+        assertEquals(listOf(older), groups[1].entries)
+        assertTrue(groupLedgerEntriesByDate(emptyList()).isEmpty())
+        val reversed = groupLedgerEntriesByDate(listOf(older, newer))
+        assertEquals(listOf("2026-11-03", "2026-11-26"), reversed.map { it.date })
+
+        assertEquals("11月26日 周四", formatLedgerDayHeader("2026-11-26", Locale.CHINA))
+        assertEquals("11月3日 周二", formatLedgerDayHeader("2026-11-03", Locale.CHINA))
+        assertEquals("Thu, Nov 26", formatLedgerDayHeader("2026-11-26", Locale.US))
+        assertEquals("not-a-date", formatLedgerDayHeader("not-a-date", Locale.US))
+    }
+
+    @Test
+    fun dailyQueryOmitsMonthWhenSearchingAndSkipsPaging() {
+        assertEquals(
+            ledgerTotalsQuery("2026-11", kind = "expense", category = "餐饮", query = "午饭"),
+            ledgerDailyQuery("2026-11", kind = "expense", category = "餐饮", query = "午饭"),
+        )
+        val encoded = ledgerDailyQuery("2026-11", kind = "expense", category = "餐饮")
+        assertEquals(
+            "month=2026-11&kind=expense&category=${URLEncoder.encode("餐饮", "UTF-8")}",
+            encoded,
+        )
+        assertFalse(encoded.contains("limit="))
+        assertFalse(encoded.contains("offset="))
+        val searched = ledgerDailyQuery("2026-11", query = "午饭")
+        assertFalse(searched.contains("month="))
+        assertTrue(searched.contains("q=${URLEncoder.encode("午饭", "UTF-8")}"))
+    }
+
+    @Test
+    fun dayHeaderIndexSkipsChromeBeforeTheFirstEntry() {
+        val groups = groupLedgerEntriesByDate(listOf(sampleEntry("a", "2026-11-26"), sampleEntry("b", "2026-11-03")))
+        val indexes = ledgerDayHeaderIndexes(
+            loading = false,
+            hasMessage = false,
+            hasError = false,
+            summaryCount = 1,
+            hasDaily = true,
+            hasSearchScope = false,
+            hasFilteredTotals = false,
+            showEmpty = false,
+            groups = groups,
+        )
+        assertEquals(6, indexes["2026-11-26"])
+        assertEquals(8, indexes["2026-11-03"])
+    }
+
+    private fun sampleEntry(id: String, day: String) = LedgerEntry(
+        id, 1,
+        LedgerEntryInput("expense", 100L, "CNY", day, "餐饮", null, null),
+        "2026-11-26T00:00:00Z", "2026-11-26T00:00:00Z",
+    )
 }
