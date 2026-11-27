@@ -5,12 +5,14 @@ import com.memoisle.app.data.AndroidRelease
 import com.memoisle.app.data.ForgetItem
 import com.memoisle.app.data.ForgetItemInput
 import com.memoisle.app.data.LedgerCategoryUsage
+import com.memoisle.app.data.LedgerCurrencyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.LedgerQuickResult
 import com.memoisle.app.data.LedgerSummary
 import com.memoisle.app.data.ledgerEntriesQuery
+import com.memoisle.app.data.ledgerTotalsQuery
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.MemoDeletion
 import com.memoisle.app.data.MemoSyncCursor
@@ -886,6 +888,17 @@ class MemoApiClient(baseUrl: String) {
     fun getLedgerSummary(month: String): LedgerSummary = LedgerSummary.fromJson(
         execute("GET", "ledger/summary?month=${URLEncoder.encode(month, "UTF-8")}"),
     )
+
+    fun getLedgerTotals(
+        month: String,
+        kind: String = "",
+        category: String = "",
+        query: String = "",
+    ): List<LedgerCurrencyTotal> {
+        val path = "ledger/totals?" + ledgerTotalsQuery(month, kind, category, query)
+        val rows = JSONArray(executeText("GET", path))
+        return List(rows.length()) { LedgerCurrencyTotal.fromJson(rows.getJSONObject(it)) }
+    }
 
     fun listLedgerCategories(): List<LedgerCategoryUsage> {
         val rows = JSONArray(executeText("GET", "ledger/categories"))

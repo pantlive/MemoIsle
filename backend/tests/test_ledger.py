@@ -195,6 +195,7 @@ def test_ledger_rejects_invalid_queries(client: TestClient) -> None:
     ]:
         assert client.get(f"{BASE}/summary", params={"month": month}).status_code == 422
         assert client.get(f"{BASE}/entries", params={"month": month}).status_code == 422
+        assert client.get(f"{BASE}/totals", params={"month": month}).status_code == 422
     assert client.get(f"{BASE}/summary").status_code == 422
     assert client.get(f"{BASE}/entries", params={"kind": "transfer"}).status_code == 422
     assert (
@@ -391,6 +392,110 @@ def test_ledger_summary_splits_currencies_and_categories(client: TestClient) -> 
     assert meals["entry_count"] == 2
 
 
+def test_ledger_totals_by_kind_and_category(client: TestClient) -> None:
+    """按分类和方向统计；同名分类的另一方向不计入。"""
+
+    create(client, amount_cents=1_200, category="餐饮")
+    create(client, amount_cents=800, category="餐饮")
+    create(client, amount_cents=5_000, category="交通")
+    create(client, kind="income", amount_cents=3_000, category="餐饮")
+
+    meals = client.get(
+        f"{BASE}/totals",
+        params={"month": "2026-11", "kind": "expense", "category": "餐饮"},
+    )
+    assert meals.status_code == 200, meals.text
+    assert meals.json() == [
+        {
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 2_000,
+            "balance_cents": -2_000,
+            "entry_count": 2,
+        }
+    ]
+    # 月度汇总仍包含全部收支，不受这次筛选影响。
+    summary = client.get(f"{BASE}/summary", params={"month": "2026-11"}).json()
+    assert summary["totals"][0]["entry_count"] == 4
+    assert summary["totals"][0]["expense_cents"] == 7_000
+
+
+def test_ledger_totals_combine_category_and_query(client: TestClient) -> None:
+    """分类和关键词同时生效。"""
+
+    create(client, amount_cents=2_550, category="餐饮", note="午饭")
+    create(client, amount_cents=800, category="餐饮", note="晚饭")
+    create(client, amount_cents=300, category="交通", note="午饭")
+
+    body = client.get(
+        f"{BASE}/totals",
+        params={
+            "month": "2026-11",
+            "kind": "expense",
+            "category": "餐饮",
+            "q": "午饭",
+        },
+    )
+    assert body.status_code == 200, body.text
+    assert body.json() == [
+        {
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 2_550,
+            "balance_cents": -2_550,
+            "entry_count": 1,
+        }
+    ]
+
+
+def test_ledger_totals_split_currencies_and_ignore_other_accounts(
+    client: TestClient,
+) -> None:
+    """多币种分开统计，其他账号的数据不计入。"""
+
+    create(client, amount_cents=1_200, category="餐饮")
+    create(client, currency="USD", amount_cents=2_000, category="餐饮")
+    other = other_account_headers(client)
+    created = client.post(
+        f"{BASE}/entries",
+        json=entry(amount_cents=9_999, category="餐饮"),
+        headers=other,
+    )
+    assert created.status_code == 201, created.text
+    assert client.get(
+        f"{BASE}/totals",
+        params={"month": "2026-11", "category": "餐饮"},
+        headers=other,
+    ).json() == [
+        {
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 9_999,
+            "balance_cents": -9_999,
+            "entry_count": 1,
+        }
+    ]
+    client.app.state.settings = replace(client.app.state.settings, auth_dev_mode=True)
+    assert client.get(
+        f"{BASE}/totals", params={"month": "2026-11", "category": "餐饮"}
+    ).json() == [
+        {
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 1_200,
+            "balance_cents": -1_200,
+            "entry_count": 1,
+        },
+        {
+            "currency": "USD",
+            "income_cents": 0,
+            "expense_cents": 2_000,
+            "balance_cents": -2_000,
+            "entry_count": 1,
+        },
+    ]
+
+
 def test_ledger_is_account_scoped(client: TestClient) -> None:
     """其他账号看不到、改不了、删不掉；未登录返回 401。"""
 
@@ -400,6 +505,7 @@ def test_ledger_is_account_scoped(client: TestClient) -> None:
     assert client.get(f"{BASE}/entries").status_code == 401
     assert client.post(f"{BASE}/entries", json=entry()).status_code == 401
     assert client.get(f"{BASE}/summary", params={"month": "2026-11"}).status_code == 401
+    assert client.get(f"{BASE}/totals", params={"month": "2026-11"}).status_code == 401
     assert client.get(f"{BASE}/categories").status_code == 401
     assert (
         client.delete(

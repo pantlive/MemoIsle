@@ -97,7 +97,14 @@ data class LedgerQuickResult(val entry: LedgerEntry, val parsedBy: String) {
 data class LedgerCurrencyTotal(
     val currency: String, val incomeCents: Long, val expenseCents: Long,
     val balanceCents: Long, val entryCount: Int,
-)
+) {
+    companion object {
+        fun fromJson(json: JSONObject): LedgerCurrencyTotal = LedgerCurrencyTotal(
+            json.getString("currency"), json.getLong("income_cents"),
+            json.getLong("expense_cents"), json.getLong("balance_cents"), json.getInt("entry_count"),
+        )
+    }
+}
 
 data class LedgerCategoryTotal(
     val currency: String, val kind: String, val category: String,
@@ -124,9 +131,7 @@ data class LedgerSummary(
             return LedgerSummary(
                 month = json.getString("month"),
                 totals = List(totals.length()) { index ->
-                    val row = totals.getJSONObject(index)
-                    LedgerCurrencyTotal(row.getString("currency"), row.getLong("income_cents"),
-                        row.getLong("expense_cents"), row.getLong("balance_cents"), row.getInt("entry_count"))
+                    LedgerCurrencyTotal.fromJson(totals.getJSONObject(index))
                 },
                 categories = List(categories.length()) { index ->
                     val row = categories.getJSONObject(index)
@@ -216,6 +221,23 @@ fun ledgerEntriesQuery(
     if (query.isBlank()) params["month"] = month
     params["limit"] = limit.toString()
     params["offset"] = offset.toString()
+    if (kind.isNotBlank()) params["kind"] = kind
+    if (category.isNotBlank()) params["category"] = category
+    if (query.isNotBlank()) params["q"] = query
+    return params.entries.joinToString("&") { (key, value) ->
+        "$key=${URLEncoder.encode(value, "UTF-8")}"
+    }
+}
+
+/** 筛选合计接口查询串。有关键词时不限月份；不带分页参数。 */
+fun ledgerTotalsQuery(
+    month: String,
+    kind: String = "",
+    category: String = "",
+    query: String = "",
+): String {
+    val params = linkedMapOf<String, String>()
+    if (query.isBlank()) params["month"] = month
     if (kind.isNotBlank()) params["kind"] = kind
     if (category.isNotBlank()) params["category"] = category
     if (query.isNotBlank()) params["q"] = query

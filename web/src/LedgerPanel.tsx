@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
-  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerSummary,
+  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerSummary, getLedgerTotals,
   listLedgerCategories, listLedgerEntries, quickCreateLedgerEntry, recognizeLedgerImage,
   updateLedgerEntry,
 } from "./api";
@@ -13,7 +13,7 @@ import {
   parseAmountToCents, shiftMonth,
 } from "./ledger";
 import type {
-  LedgerCategoryUsage, LedgerEntry, LedgerEntryInput, LedgerImageParsedBy, LedgerKind, LedgerSummary,
+  LedgerCategoryUsage, LedgerCurrencyTotal, LedgerEntry, LedgerEntryInput, LedgerImageParsedBy, LedgerKind, LedgerSummary,
 } from "./types";
 import { t } from "./i18n";
 import { useI18n } from "./I18nProvider";
@@ -127,6 +127,7 @@ export default function LedgerPanel() {
   const [appliedQuery, setAppliedQuery] = useState("");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
+  const [filteredTotals, setFilteredTotals] = useState<LedgerCurrencyTotal[] | null>(null);
   const [categories, setCategories] = useState<LedgerCategoryUsage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -156,17 +157,20 @@ export default function LedgerPanel() {
     setLoading(true);
     setError("");
     // 切换月份或筛选时立即移除旧数据，避免把上月金额当成当月。
-    setEntries([]); setSummary(null); setHasMore(false);
+    setEntries([]); setSummary(null); setFilteredTotals(null); setHasMore(false);
     try {
-      const [rows, totals, used] = await Promise.all([
-        listLedgerEntries({
-          ...(appliedQuery ? { query: appliedQuery } : { month }),
-          kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE,
-        }),
+      const filters = {
+        ...(appliedQuery ? { query: appliedQuery } : { month }),
+        kind: kind || undefined, category: category || undefined,
+      };
+      const [rows, totals, used, filtered] = await Promise.all([
+        listLedgerEntries({ ...filters, limit: PAGE_SIZE }),
         getLedgerSummary(month), listLedgerCategories(),
+        kind || category || appliedQuery ? getLedgerTotals(filters) : Promise.resolve(null),
       ]);
       if (id !== requestId.current) return;
-      setEntries(rows); setSummary(totals); setCategories(used); setHasMore(rows.length === PAGE_SIZE);
+      setEntries(rows); setSummary(totals); setCategories(used); setFilteredTotals(filtered);
+      setHasMore(rows.length === PAGE_SIZE);
     } catch (failure) {
       if (id === requestId.current) setError(t("无法读取记账数据：{value}", { value: describe(failure) }));
     } finally {
@@ -291,9 +295,21 @@ export default function LedgerPanel() {
         <div><dt>{t("支出")}</dt><dd>{formatMoney(total.expense_cents, total.currency)}</dd></div>
         <div><dt>{t("结余")}</dt><dd>{formatMoney(total.balance_cents, total.currency)}</dd></div>
       </dl></article>)}</div>
-    {!!summary?.categories.length && <details className="ledger-card"><summary>{t("分类小计 · {value}", { value: formatMonthLabel(month) })}</summary><ul className="ledger-category-totals">{summary.categories.map((total) => <li key={`${total.currency}-${total.kind}-${total.category}`}>
-      <span>{total.category} · {ledgerKindLabels[total.kind]} · {total.currency}</span><strong>{formatMoney(total.amount_cents, total.currency)}</strong>
-    </li>)}</ul></details>}
+    {!!summary?.categories.length && <details className="ledger-card"><summary>{t("分类小计 · {value}", { value: formatMonthLabel(month) })}</summary><ul className="ledger-category-totals">{summary.categories.map((total) => {
+      const selected = kind === total.kind && category === total.category;
+      return <li key={`${total.currency}-${total.kind}-${total.category}`}>
+        <button type="button" className={selected ? "ledger-category-filter is-selected" : "ledger-category-filter"}
+          aria-pressed={selected} disabled={busy}
+          aria-label={t("筛选分类{category}", { category: total.category })}
+          onClick={() => {
+            if (kind === total.kind && category === total.category) setCategory("");
+            else { setKind(total.kind); setCategory(total.category); }
+          }}>
+          <span>{total.category} · {ledgerKindLabels[total.kind]} · {total.currency}</span>
+          <strong>{formatMoney(total.amount_cents, total.currency)}</strong>
+        </button>
+      </li>;
+    })}</ul></details>}
     <div className="ledger-filters">
       <label className="ledger-search">{t("搜索")}<span className="ledger-search-field">
         <input type="search" aria-label={t("搜索流水")} value={query} maxLength={SEARCH_MAX_LENGTH} disabled={busy}
@@ -307,6 +323,15 @@ export default function LedgerPanel() {
       <small>{t("汇总包含当月全部收支")}</small>
     </div>
     {appliedQuery && <p className="ledger-search-scope">{t("在全部月份中搜索“{value}”", { value: appliedQuery })}</p>}
+    {filteredTotals !== null && <section className="ledger-filtered" aria-label={t("筛选合计")}>
+      <h2>{t("筛选合计")}</h2>
+      <div className="ledger-totals">{filteredTotals.map((total) => <article className="ledger-card" key={total.currency}>
+        <h2>{total.currency} <small>{t("{entry_count} 笔", { entry_count: total.entry_count })}</small></h2><dl>
+          <div><dt>{t("收入")}</dt><dd className="ledger-income">{formatMoney(total.income_cents, total.currency)}</dd></div>
+          <div><dt>{t("支出")}</dt><dd>{formatMoney(total.expense_cents, total.currency)}</dd></div>
+          <div><dt>{t("结余")}</dt><dd>{formatMoney(total.balance_cents, total.currency)}</dd></div>
+        </dl></article>)}</div>
+    </section>}
     {!loading && !error && !entries.length && <div className="ledger-empty"><Icon name="ledger" size={32} /><p>{appliedQuery ? t("没有找到匹配的流水") : t("这个月还没有符合条件的流水")}</p>{!appliedQuery && <span>{t("记下第一笔，开始了解自己的收支。")}</span>}</div>}
     <ul className="ledger-entries">{entries.map((entry) => <li className="ledger-row" key={entry.id}>
       <div className="ledger-row-info"><strong>{entry.category}</strong><small><time dateTime={entry.occurred_on}>{formatEntryDate(entry.occurred_on)}</time>{entry.account ? ` · ${entry.account}` : ""}</small>{entry.note && <p>{entry.note}</p>}</div>

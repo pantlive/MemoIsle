@@ -9,6 +9,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,11 +76,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -403,7 +406,21 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                 }
             }
             items(state.summary?.totals.orEmpty(), key = { "total-${it.currency}" }) { total ->
-                LedgerSummaryCard(total, state.summary?.categories.orEmpty())
+                LedgerSummaryCard(
+                    total,
+                    state.summary?.categories.orEmpty(),
+                    selectedKind = state.kind,
+                    selectedCategory = state.category,
+                    onCategoryClick = { kind, category ->
+                        if (!state.busy) {
+                            if (state.kind == kind && state.category == category) {
+                                viewModel.filter(state.kind, "")
+                            } else {
+                                viewModel.filter(kind, category)
+                            }
+                        }
+                    },
+                )
             }
             item {
                 OutlinedTextField(
@@ -486,6 +503,11 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     }
                 }
             }
+            state.filteredTotals?.let { totals ->
+                item(key = "filtered-totals") {
+                    LedgerFilteredTotalsCard(totals)
+                }
+            }
             if (!state.loading && state.error == null && state.entries.isEmpty()) item {
                 Text(
                     stringResource(if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty),
@@ -542,7 +564,13 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun LedgerSummaryCard(total: LedgerCurrencyTotal, categories: List<LedgerCategoryTotal>) {
+private fun LedgerSummaryCard(
+    total: LedgerCurrencyTotal,
+    categories: List<LedgerCategoryTotal>,
+    selectedKind: String,
+    selectedCategory: String,
+    onCategoryClick: (String, String) -> Unit,
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val currencyCategories = categories.filter { it.currency == total.currency }
     Card(
@@ -586,17 +614,76 @@ private fun LedgerSummaryCard(total: LedgerCurrencyTotal, categories: List<Ledge
                 }
                 if (expanded) {
                     currencyCategories.forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val selected = selectedKind == row.kind && selectedCategory == row.category
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    onClickLabel = stringResource(R.string.ledger_filter_named, row.category),
+                                    role = Role.Button,
+                                    onClick = { onCategoryClick(row.kind, row.category) },
+                                )
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
                                 "${row.category} · ${stringResource(ledgerKindLabel(row.kind))}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted,
+                                color = if (selected) DeepTeal else TextMuted,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f).padding(end = 12.dp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(formatCents(row.amountCents), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                formatCents(row.amountCents),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) DeepTeal else TextStrong,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerFilteredTotalsCard(totals: List<LedgerCurrencyTotal>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, Border),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.ledger_filtered_totals), style = MaterialTheme.typography.titleSmall)
+            if (totals.isEmpty()) {
+                Text(
+                    pluralStringResource(R.plurals.ledger_share_entry_count, 0, "0"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+            } else {
+                totals.forEach { total ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(total.currency, style = MaterialTheme.typography.bodySmall, color = TextMuted, modifier = Modifier.weight(1f))
+                        Text(
+                            pluralStringResource(R.plurals.ledger_share_entry_count, total.entryCount, total.entryCount.toString()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        LedgerSummaryMetric(stringResource(R.string.ledger_kind_income), formatCents(total.incomeCents), DeepTeal, Modifier.weight(1f))
+                        LedgerSummaryMetric(stringResource(R.string.ledger_kind_expense), formatCents(total.expenseCents), TextStrong, Modifier.weight(1f))
+                        LedgerSummaryMetric(
+                            stringResource(R.string.ledger_balance),
+                            formatCents(total.balanceCents),
+                            if (total.balanceCents < 0) DangerRed else TextStrong,
+                            Modifier.weight(1f),
+                        )
                     }
                 }
             }

@@ -26,6 +26,7 @@ from app.ledger_service import (
     delete_entry,
     list_categories,
     list_entries,
+    summarize_filtered,
     summarize_month,
     update_entry,
 )
@@ -35,6 +36,7 @@ from app.schemas import (
     LEDGER_MIN_DATE,
     LEDGER_MONTH_PATTERN,
     LedgerCategoryUsage,
+    LedgerCurrencyTotal,
     LedgerEntryCreate,
     LedgerEntryRead,
     LedgerEntryUpdate,
@@ -239,6 +241,29 @@ def delete_entry_route(
     except LedgerVersionConflictError as error:
         raise _conflict(error) from error
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/totals", response_model=list[LedgerCurrencyTotal])
+def read_filtered_totals_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+    month: Annotated[str | None, Query(pattern=LEDGER_MONTH_PATTERN)] = None,
+    kind: LedgerKind | None = None,
+    category: Annotated[
+        str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
+    ] = None,
+    q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
+) -> list[LedgerCurrencyTotal]:
+    """按当前筛选条件统计各币种合计，不受列表分页影响。"""
+
+    return summarize_filtered(
+        session,
+        user_id,
+        month=month,
+        kind=kind,
+        category=category,
+        query=q,
+    )
 
 
 @router.get("/summary", response_model=LedgerSummary)

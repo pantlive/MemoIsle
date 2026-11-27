@@ -492,6 +492,8 @@
     <string name="ledger_note_label">Note (optional)</string>
     <string name="ledger_filter_all">All</string>
     <string name="ledger_filter_category">Category: %1$s</string>
+    <string name="ledger_filter_named">Filter %1$s</string>
+    <string name="ledger_filtered_totals">Filtered totals</string>
     <string name="ledger_search_hint">Category, account, note or amount</string>
     <string name="ledger_search_clear">Clear search</string>
     <string name="ledger_search_scope">Searching all months for \"%1$s\"</string>

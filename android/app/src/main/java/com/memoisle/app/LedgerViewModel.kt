@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.memoisle.app.data.ImageCompressor
 import com.memoisle.app.data.LedgerCategoryUsage
+import com.memoisle.app.data.LedgerCurrencyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
@@ -40,6 +41,7 @@ data class LedgerUiState(
     val query: String = "",
     val entries: List<LedgerEntry> = emptyList(),
     val summary: LedgerSummary? = null,
+    val filteredTotals: List<LedgerCurrencyTotal>? = null,
     val categories: List<LedgerCategoryUsage> = emptyList(),
     val loading: Boolean = false,
     val busy: Boolean = false,
@@ -95,7 +97,7 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         if (uiState.busy) return
         loadJob?.cancel()
         uiState = uiState.copy(loading = true, error = null, message = null, quickEntry = null,
-            entries = emptyList(), summary = null, hasMore = false)
+            entries = emptyList(), summary = null, filteredTotals = null, hasMore = false)
         val snapshot = uiState
         loadJob = viewModelScope.launch {
             try {
@@ -232,7 +234,7 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
                     return@launch
                 }
             }
-            uiState = uiState.copy(entries = emptyList(), summary = null, hasMore = false)
+            uiState = uiState.copy(entries = emptyList(), summary = null, filteredTotals = null, hasMore = false)
             try {
                 uiState = read(uiState).copy(busy = false, message = message)
             } catch (error: CancellationException) {
@@ -249,7 +251,16 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         )
         val summary = api.getLedgerSummary(snapshot.month)
         val categories = api.listLedgerCategories()
-        snapshot.copy(entries = entries, summary = summary, categories = categories, hasMore = entries.size == PAGE_SIZE)
+        val hasFilter = snapshot.kind.isNotBlank() || snapshot.category.isNotBlank() || snapshot.query.isNotBlank()
+        val filteredTotals = if (hasFilter) {
+            api.getLedgerTotals(snapshot.month, snapshot.kind, snapshot.category, snapshot.query)
+        } else {
+            null
+        }
+        snapshot.copy(
+            entries = entries, summary = summary, filteredTotals = filteredTotals,
+            categories = categories, hasMore = entries.size == PAGE_SIZE,
+        )
     }
 
     private fun describeQuickEntry(entry: LedgerEntry): String = listOfNotNull(

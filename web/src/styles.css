@@ -9608,7 +9608,16 @@ summary:focus-visible {
 .ledger-error, .ledger-panel button.danger-text { color: var(--danger); }
 .ledger-category-totals, .ledger-entries { list-style: none; padding: 0; margin: 0; }
 .ledger-card summary { cursor: pointer; }
-.ledger-category-totals li { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; padding-top: 12px; }
+.ledger-category-totals li { padding-top: 8px; }
+.ledger-category-totals .ledger-category-filter {
+  display: flex; width: 100%; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+  align-items: center; text-align: left;
+}
+.ledger-category-totals .ledger-category-filter.is-selected {
+  border-color: var(--primary); color: var(--primary); font-weight: 600;
+}
+.ledger-filtered { display: grid; gap: 10px; }
+.ledger-filtered > h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .ledger-entries { display: grid; gap: 8px; }
 .ledger-row { display: flex; align-items: center; gap: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
 .ledger-row-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }

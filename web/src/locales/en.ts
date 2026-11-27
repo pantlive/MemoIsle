@@ -943,6 +943,8 @@ export const en = {
   "{entry_count} 笔": "{entry_count} entries",
   "结余": "Balance",
   "分类小计 · {value}": "By category · {value}",
+  "筛选分类{category}": "Filter category {category}",
+  "筛选合计": "Filtered totals",
   "流水方向": "Entry type",
   "全部收支": "All",
   "流水分类": "Entry category",
