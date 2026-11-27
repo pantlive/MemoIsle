@@ -1,5 +1,6 @@
 package com.memoisle.app.data
 
+import java.net.URLEncoder
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,23 @@ class LedgerTest {
         assertFalse(encoded.contains("month="))
         assertTrue(encoded.contains("q="))
         assertTrue(encoded.contains("category="))
+    }
+
+    @Test
+    fun totalsQueryEncodesCategoryWithoutPaging() {
+        val encoded = ledgerTotalsQuery("2026-11", kind = "expense", category = "餐饮")
+        assertEquals(
+            "month=2026-11&kind=expense&category=${URLEncoder.encode("餐饮", "UTF-8")}",
+            encoded,
+        )
+        assertFalse(encoded.contains("limit="))
+        assertFalse(encoded.contains("offset="))
+        val searched = ledgerTotalsQuery("2026-11", category = "餐饮", query = "午饭")
+        assertFalse(searched.contains("month="))
+        assertFalse(searched.contains("limit="))
+        assertFalse(searched.contains("offset="))
+        assertTrue(searched.contains("category=${URLEncoder.encode("餐饮", "UTF-8")}"))
+        assertTrue(searched.contains("q=${URLEncoder.encode("午饭", "UTF-8")}"))
     }
 
     @Test

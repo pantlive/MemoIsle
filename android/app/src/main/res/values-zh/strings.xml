@@ -483,6 +483,8 @@
     <string name="ledger_note_label">备注（选填）</string>
     <string name="ledger_filter_all">全部</string>
     <string name="ledger_filter_category">分类：%1$s</string>
+    <string name="ledger_filter_named">筛选 %1$s</string>
+    <string name="ledger_filtered_totals">筛选合计</string>
     <string name="ledger_search_hint">分类、账户、备注或金额</string>
     <string name="ledger_search_clear">清空搜索</string>
     <string name="ledger_search_scope">在全部月份中搜索“%1$s”</string>

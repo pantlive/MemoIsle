@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerSummary,
+  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerSummary, getLedgerTotals,
   listLedgerCategories, listLedgerEntries, quickCreateLedgerEntry, recognizeLedgerImage,
   updateLedgerEntry,
 } from "../api";
@@ -15,8 +15,8 @@ import type { LedgerEntry, LedgerImageDraft } from "../types";
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
   createLedgerEntry: vi.fn(), deleteLedgerEntry: vi.fn(), getLedgerSummary: vi.fn(),
-  listLedgerCategories: vi.fn(), listLedgerEntries: vi.fn(), quickCreateLedgerEntry: vi.fn(),
-  recognizeLedgerImage: vi.fn(), updateLedgerEntry: vi.fn(),
+  getLedgerTotals: vi.fn(), listLedgerCategories: vi.fn(), listLedgerEntries: vi.fn(),
+  quickCreateLedgerEntry: vi.fn(), recognizeLedgerImage: vi.fn(), updateLedgerEntry: vi.fn(),
 }));
 
 vi.mock("../imageCompression", () => ({
@@ -73,6 +73,7 @@ beforeEach(() => {
   vi.mocked(listLedgerEntries).mockResolvedValue([entry]);
   vi.mocked(listLedgerCategories).mockResolvedValue([{ kind: "expense", category: "餐饮", entry_count: 1 }]);
   vi.mocked(getLedgerSummary).mockResolvedValue({ month: "2026-11", totals: [{ currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 }], categories: [] });
+  vi.mocked(getLedgerTotals).mockResolvedValue([]);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -271,5 +272,33 @@ describe("记账界面", () => {
     expect(container.querySelector("#ledger-quick-error")?.textContent).toBe("还没有配置图片记账识别");
     expect(container.querySelector("dialog")).toBeNull();
     expect(createLedgerEntry).not.toHaveBeenCalled();
+  });
+
+  it("filters the list from a category subtotal and shows filtered totals", async () => {
+    vi.mocked(getLedgerSummary).mockResolvedValue({
+      month: "2026-11",
+      totals: [{ currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 }],
+      categories: [{ currency: "CNY", kind: "expense", category: "餐饮", amount_cents: 2550, entry_count: 1 }],
+    });
+    vi.mocked(getLedgerTotals).mockResolvedValue([
+      { currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 },
+    ]);
+    await act(async () => root.render(<LedgerPanel />));
+    expect(getLedgerTotals).not.toHaveBeenCalled();
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="筛选分类餐饮"]')!;
+    expect(button).toBeTruthy();
+    await act(async () => { button.click(); });
+    expect(listLedgerEntries).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "expense", category: "餐饮" }));
+    expect(getLedgerTotals).toHaveBeenCalledWith(expect.objectContaining({ kind: "expense", category: "餐饮" }));
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="流水方向"]')!.value).toBe("expense");
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="流水分类"]')!.value).toBe("餐饮");
+    expect(container.textContent).toContain("筛选合计");
+    expect(container.querySelector('[aria-label="筛选分类餐饮"]')!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("does not request filtered totals without an active filter", async () => {
+    await act(async () => root.render(<LedgerPanel />));
+    expect(getLedgerTotals).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("筛选合计");
   });
 });

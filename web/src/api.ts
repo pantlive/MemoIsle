@@ -23,6 +23,7 @@ import type {
   EbookJobCreateRequest,
   EmailRegisterResponse,
   LedgerCategoryUsage,
+  LedgerCurrencyTotal,
   LedgerEntry,
   LedgerEntryInput,
   LedgerImageDraft,
@@ -971,6 +972,21 @@ export async function deleteLedgerEntry(id: string, expectedVersion: number): Pr
 
 export async function getLedgerSummary(month: string): Promise<LedgerSummary> {
   return request<LedgerSummary>(`/ledger/summary?month=${encodeURIComponent(month)}`);
+}
+
+export async function getLedgerTotals(filters: {
+  month?: string;
+  kind?: LedgerKind;
+  category?: string;
+  query?: string;
+} = {}): Promise<LedgerCurrencyTotal[]> {
+  const params = new URLSearchParams();
+  if (filters.month) params.set("month", filters.month);
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.query) params.set("q", filters.query);
+  const query = params.toString();
+  return request<LedgerCurrencyTotal[]>(`/ledger/totals${query ? `?${query}` : ""}`);
 }
 
 export async function listLedgerCategories(): Promise<LedgerCategoryUsage[]> {

@@ -79,6 +79,40 @@ def _query_amount_cents(text: str) -> int | None:
     return int(yuan) * 100 + (int(fraction.ljust(2, "0")) if fraction else 0)
 
 
+def _entry_filters(
+    user_id: str,
+    *,
+    month: str | None = None,
+    kind: LedgerKind | None = None,
+    category: str | None = None,
+    query: str | None = None,
+) -> list[object]:
+    """按月份、方向、分类和关键词拼出流水筛选条件。"""
+
+    conditions: list[object] = [LedgerEntry.user_id == user_id]
+    if month is not None:
+        start, end = month_range(month)
+        conditions.append(LedgerEntry.occurred_on >= start)
+        conditions.append(LedgerEntry.occurred_on < end)
+    if kind is not None:
+        conditions.append(LedgerEntry.kind == kind)
+    if category is not None and category.strip():
+        conditions.append(LedgerEntry.category == category.strip())
+    cleaned = (query or "").strip()[:MAX_QUERY_LENGTH]
+    if cleaned:
+        pattern = f"%{escape_like_pattern(cleaned)}%"
+        matched = (
+            LedgerEntry.category.ilike(pattern, escape="\\")
+            | LedgerEntry.account.ilike(pattern, escape="\\")
+            | LedgerEntry.note.ilike(pattern, escape="\\")
+        )
+        amount_cents = _query_amount_cents(cleaned)
+        if amount_cents is not None:
+            matched = matched | (LedgerEntry.amount_cents == amount_cents)
+        conditions.append(matched)
+    return conditions
+
+
 def list_entries(
     session: Session,
     user_id: str,
@@ -92,30 +126,14 @@ def list_entries(
 ) -> list[LedgerEntry]:
     """按月份、方向、分类和关键词筛选，按发生日期和记录时间倒序。"""
 
-    statement = select(LedgerEntry).where(LedgerEntry.user_id == user_id)
-    if month is not None:
-        start, end = month_range(month)
-        statement = statement.where(
-            LedgerEntry.occurred_on >= start, LedgerEntry.occurred_on < end
-        )
-    if kind is not None:
-        statement = statement.where(LedgerEntry.kind == kind)
-    if category is not None and category.strip():
-        statement = statement.where(LedgerEntry.category == category.strip())
-    cleaned = (query or "").strip()[:MAX_QUERY_LENGTH]
-    if cleaned:
-        pattern = f"%{escape_like_pattern(cleaned)}%"
-        matched = (
-            LedgerEntry.category.ilike(pattern, escape="\\")
-            | LedgerEntry.account.ilike(pattern, escape="\\")
-            | LedgerEntry.note.ilike(pattern, escape="\\")
-        )
-        amount_cents = _query_amount_cents(cleaned)
-        if amount_cents is not None:
-            matched = matched | (LedgerEntry.amount_cents == amount_cents)
-        statement = statement.where(matched)
     statement = (
-        statement.order_by(
+        select(LedgerEntry)
+        .where(
+            *_entry_filters(
+                user_id, month=month, kind=kind, category=category, query=query
+            )
+        )
+        .order_by(
             LedgerEntry.occurred_on.desc(),
             LedgerEntry.created_at.desc(),
             LedgerEntry.id.desc(),
@@ -248,6 +266,50 @@ def delete_entry(
         raise LedgerVersionConflictError(
             _get_entry(session, user_id, entry_id)
         ) from error
+
+
+def summarize_filtered(
+    session: Session,
+    user_id: str,
+    *,
+    month: str | None = None,
+    kind: LedgerKind | None = None,
+    category: str | None = None,
+    query: str | None = None,
+) -> list[LedgerCurrencyTotal]:
+    """按当前筛选条件统计各币种收入、支出、结余和条数；结余＝收入−支出。"""
+
+    rows = session.execute(
+        select(
+            LedgerEntry.currency,
+            LedgerEntry.kind,
+            func.sum(LedgerEntry.amount_cents),
+            func.count(),
+        )
+        .where(
+            *_entry_filters(
+                user_id, month=month, kind=kind, category=category, query=query
+            )
+        )
+        .group_by(LedgerEntry.currency, LedgerEntry.kind)
+    ).all()
+
+    totals: dict[str, dict[str, int]] = {}
+    for currency, entry_kind, amount, count in rows:
+        amount = int(amount or 0)
+        bucket = totals.setdefault(currency, {"income": 0, "expense": 0, "count": 0})
+        bucket[entry_kind] += amount
+        bucket["count"] += count
+    return [
+        LedgerCurrencyTotal(
+            currency=currency,
+            income_cents=bucket["income"],
+            expense_cents=bucket["expense"],
+            balance_cents=bucket["income"] - bucket["expense"],
+            entry_count=bucket["count"],
+        )
+        for currency, bucket in sorted(totals.items())
+    ]
 
 
 def summarize_month(session: Session, user_id: str, month: str) -> LedgerSummary:
