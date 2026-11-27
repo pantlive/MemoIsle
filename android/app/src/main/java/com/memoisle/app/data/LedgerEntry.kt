@@ -2,8 +2,10 @@ package com.memoisle.app.data
 
 import java.net.URLEncoder
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.json.JSONArray
@@ -362,3 +364,19 @@ fun ledgerDayHeaderIndexes(
     }
     return indexes
 }
+
+/** 同一天连成一张卡：首条圆上角、末条圆下角，只有一条则四角都圆，中间不圆。 */
+data class LedgerEntryCardCorners(val topRadius: Int, val bottomRadius: Int)
+
+fun ledgerEntryCardCorners(isFirst: Boolean, isLast: Boolean, radius: Int = 16) = LedgerEntryCardCorners(
+    topRadius = if (isFirst) radius else 0,
+    bottomRadius = if (isLast) radius else 0,
+)
+
+/** DatePicker 给出的是 UTC 零点毫秒，按本地时区转日期会差一天。 */
+fun ledgerUtcMillisToIsoDate(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+
+fun ledgerIsoDateToUtcMillis(isoDate: String): Long? = runCatching {
+    LocalDate.parse(isoDate).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+}.getOrNull()

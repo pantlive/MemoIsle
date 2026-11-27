@@ -9,36 +9,39 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -48,13 +51,18 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +72,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +85,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
@@ -105,12 +117,15 @@ import com.memoisle.app.data.formatLedgerMoney
 import com.memoisle.app.data.formatLedgerSigned
 import com.memoisle.app.data.groupLedgerEntriesByDate
 import com.memoisle.app.data.ledgerDayHeaderIndexes
+import com.memoisle.app.data.ledgerEntryCardCorners
 import com.memoisle.app.data.ledgerEntrySubtitle
 import com.memoisle.app.data.buildLedgerShareContent
 import com.memoisle.app.data.ledgerExpenseCategories
 import com.memoisle.app.data.ledgerIncomeCategories
+import com.memoisle.app.data.ledgerIsoDateToUtcMillis
 import com.memoisle.app.data.ledgerKindLabel
 import com.memoisle.app.data.ledgerShareFileName
+import com.memoisle.app.data.ledgerUtcMillisToIsoDate
 import com.memoisle.app.data.ledgerValidationError
 import com.memoisle.app.data.normalizeLedgerCurrency
 import com.memoisle.app.data.parseAmountToCents
@@ -352,7 +367,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                 .padding(padding)
                 .imePadding(),
             contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             item {
                 OutlinedTextField(
@@ -362,7 +377,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     placeholder = { Text(stringResource(R.string.ledger_quick_placeholder)) },
                     enabled = !state.busy,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (!disabled) submitQuick() }),
                     trailingIcon = {
@@ -384,7 +399,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             item {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -398,11 +413,22 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     ) {
                         Text(formatLedgerMonthTitle(state.month, LocalConfiguration.current.locales[0]), style = MaterialTheme.typography.titleMedium)
                         if (state.month != currentLedgerMonth()) {
-                            TextButton(
-                                enabled = !state.busy,
-                                onClick = viewModel::currentMonth,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            ) { Text(stringResource(R.string.ledger_this_month), style = MaterialTheme.typography.labelMedium) }
+                            Box(
+                                Modifier
+                                    .padding(start = 8.dp)
+                                    .clickable(
+                                        enabled = !state.busy,
+                                        onClickLabel = stringResource(R.string.ledger_this_month),
+                                        role = Role.Button,
+                                        onClick = viewModel::currentMonth,
+                                    ),
+                            ) {
+                                InfoPill(
+                                    text = stringResource(R.string.ledger_this_month),
+                                    color = DeepTeal,
+                                    background = TealSoft,
+                                )
+                            }
                         }
                     }
                     IconButton(
@@ -413,7 +439,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             if (state.loading) item {
                 Box(
-                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    Modifier.fillMaxWidth().padding(bottom = 12.dp, top = 32.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
@@ -421,7 +447,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             state.message?.let { message ->
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(message.asString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
                         state.quickEntry?.let { quick ->
                             // 列表里有更新的版本时用它，避免拿旧版本号保存。
@@ -434,44 +460,48 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             state.error?.let { error ->
                 item {
-                    Column {
+                    Column(Modifier.padding(bottom = 12.dp)) {
                         Text(error.asString(), color = MaterialTheme.colorScheme.error)
                         TextButton(enabled = !disabled, onClick = viewModel::load) { Text(stringResource(R.string.ledger_reload)) }
                     }
                 }
             }
             items(state.summary?.totals.orEmpty(), key = { "total-${it.currency}" }) { total ->
-                LedgerSummaryCard(
-                    total,
-                    state.summary?.categories.orEmpty(),
-                    selectedKind = state.kind,
-                    selectedCategory = state.category,
-                    onCategoryClick = { kind, category ->
-                        if (!state.busy) {
-                            if (state.kind == kind && state.category == category) {
-                                viewModel.filter(state.kind, "")
-                            } else {
-                                viewModel.filter(kind, category)
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    LedgerSummaryCard(
+                        total,
+                        state.summary?.categories.orEmpty(),
+                        selectedKind = state.kind,
+                        selectedCategory = state.category,
+                        onCategoryClick = { kind, category ->
+                            if (!state.busy) {
+                                if (state.kind == kind && state.category == category) {
+                                    viewModel.filter(state.kind, "")
+                                } else {
+                                    viewModel.filter(kind, category)
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
             if (state.daily.isNotEmpty()) {
                 item(key = "daily-totals") {
-                    LedgerDailyCard(
-                        rows = state.daily,
-                        highlightedDate = highlightedDay,
-                        locale = locale,
-                        onDayClick = ::openDay,
-                    )
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        LedgerDailyCard(
+                            rows = state.daily,
+                            highlightedDate = highlightedDay,
+                            locale = locale,
+                            onDayClick = ::openDay,
+                        )
+                    }
                 }
             }
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it.take(100) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     singleLine = true,
                     enabled = !state.busy,
                     placeholder = { Text(stringResource(R.string.ledger_search_hint)) },
@@ -497,6 +527,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             if (state.query.isNotBlank()) item {
                 Text(
                     stringResource(R.string.ledger_search_scope, state.query),
+                    modifier = Modifier.padding(bottom = 8.dp),
                     color = TextMuted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -505,6 +536,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(bottom = 12.dp)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -550,27 +582,37 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             }
             state.filteredTotals?.let { totals ->
                 item(key = "filtered-totals") {
-                    LedgerFilteredTotalsCard(totals)
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        LedgerFilteredTotalsCard(totals)
+                    }
                 }
             }
             if (showEmpty) item {
-                Text(
-                    stringResource(if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty),
-                    Modifier.padding(vertical = 24.dp).fillMaxWidth(),
-                    color = TextMuted,
-                    style = MaterialTheme.typography.bodyMedium,
+                EmptyState(
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    title = stringResource(
+                        if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty,
+                    ),
+                    message = stringResource(
+                        if (state.query.isBlank()) R.string.ledger_quick_placeholder else R.string.ledger_search_hint,
+                    ),
                 )
             }
             entryGroups.forEach { group ->
                 stickyHeader(key = "day-${group.date}") { _ ->
                     LedgerDayHeader(group.date, dailyByDate[group.date].orEmpty(), locale)
                 }
-                items(group.entries, key = { "entry-${it.id}" }) { entry ->
-                    LedgerEntryRow(entry, onClick = { if (!disabled) openEditor(entry) })
+                itemsIndexed(group.entries, key = { _, entry -> "entry-${entry.id}" }) { index, entry ->
+                    LedgerEntryRow(
+                        entry,
+                        isFirst = index == 0,
+                        isLast = index == group.entries.lastIndex,
+                        onClick = { if (!disabled) openEditor(entry) },
+                    )
                 }
             }
             if (state.hasMore) item {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
                     OutlinedButton(
                         enabled = !disabled,
                         onClick = viewModel::loadMore,
@@ -635,12 +677,23 @@ private fun LedgerSummaryCard(
                     pluralStringResource(R.plurals.ledger_month_entry_count, total.entryCount, total.entryCount),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(total.currency, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                InfoPill(total.currency)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.ledger_kind_expense), style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                Text(
+                    formatCents(total.expenseCents),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextStrong,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Row(Modifier.fillMaxWidth()) {
                 LedgerSummaryMetric(stringResource(R.string.ledger_kind_income), formatCents(total.incomeCents), DeepTeal, Modifier.weight(1f))
-                LedgerSummaryMetric(stringResource(R.string.ledger_kind_expense), formatCents(total.expenseCents), TextStrong, Modifier.weight(1f))
                 LedgerSummaryMetric(
                     stringResource(R.string.ledger_balance),
                     formatCents(total.balanceCents),
@@ -718,16 +771,28 @@ private fun LedgerFilteredTotalsCard(totals: List<LedgerCurrencyTotal>) {
             } else {
                 totals.forEach { total ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(total.currency, style = MaterialTheme.typography.bodySmall, color = TextMuted, modifier = Modifier.weight(1f))
                         Text(
                             pluralStringResource(R.plurals.ledger_share_entry_count, total.entryCount, total.entryCount.toString()),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        InfoPill(total.currency)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.ledger_kind_expense), style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                        Text(
+                            formatCents(total.expenseCents),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextStrong,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Row(Modifier.fillMaxWidth()) {
                         LedgerSummaryMetric(stringResource(R.string.ledger_kind_income), formatCents(total.incomeCents), DeepTeal, Modifier.weight(1f))
-                        LedgerSummaryMetric(stringResource(R.string.ledger_kind_expense), formatCents(total.expenseCents), TextStrong, Modifier.weight(1f))
                         LedgerSummaryMetric(
                             stringResource(R.string.ledger_balance),
                             formatCents(total.balanceCents),
@@ -743,29 +808,39 @@ private fun LedgerFilteredTotalsCard(totals: List<LedgerCurrencyTotal>) {
 
 @Composable
 private fun LedgerDayHeader(date: String, totals: List<LedgerDailyTotal>, locale: Locale) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .background(WarmMist)
-            .padding(vertical = 4.dp),
+            .padding(top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             formatLedgerDayHeader(date, locale),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
-        totals.forEach { row ->
-            Text(
+        if (totals.isNotEmpty()) {
+            val amounts = totals.map { row ->
                 stringResource(
                     R.string.ledger_daily_amounts,
                     row.currency,
                     formatCents(row.incomeCents),
                     formatCents(row.expenseCents),
-                ),
+                )
+            }.joinToString("  ")
+            Text(
+                amounts,
                 color = TextMuted,
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -854,7 +929,7 @@ private fun LedgerSummaryMetric(
         Text(label, style = MaterialTheme.typography.bodySmall, color = TextMuted)
         Text(
             amount,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = amountColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -863,19 +938,46 @@ private fun LedgerSummaryMetric(
 }
 
 @Composable
-private fun LedgerEntryRow(entry: LedgerEntry, onClick: () -> Unit) {
+private fun LedgerEntryRow(
+    entry: LedgerEntry,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onClick: () -> Unit,
+) {
     val income = entry.data.kind == "income"
     val subtitle = ledgerEntrySubtitle(entry.data)
     val initial = entry.data.category.trim().firstOrNull()?.toString() ?: stringResource(R.string.ledger_avatar_fallback)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-        border = BorderStroke(1.dp, Border),
+    val corners = ledgerEntryCardCorners(isFirst, isLast)
+    val shape = RoundedCornerShape(
+        topStart = corners.topRadius.dp,
+        topEnd = corners.topRadius.dp,
+        bottomStart = corners.bottomRadius.dp,
+        bottomEnd = corners.bottomRadius.dp,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = if (isLast) 12.dp else 0.dp)
+            .clip(shape)
+            .background(SurfaceWhite)
+            .then(
+                if (isFirst && isLast) {
+                    Modifier.border(1.dp, Border, shape)
+                } else {
+                    Modifier.drawBehind {
+                        val stroke = 1.dp.toPx()
+                        val half = stroke / 2f
+                        drawLine(Border, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
+                        drawLine(Border, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+                        if (isFirst) drawLine(Border, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+                        if (isLast) drawLine(Border, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+                    }
+                },
+            )
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -918,9 +1020,13 @@ private fun LedgerEntryRow(entry: LedgerEntry, onClick: () -> Unit) {
                 maxLines = 1,
             )
         }
+        if (!isLast) {
+            HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = Border)
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun LedgerEditor(
     entry: LedgerEntry?,
@@ -946,92 +1052,171 @@ private fun LedgerEditor(
     var account by rememberSaveable { mutableStateOf(seed?.account.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(seed?.note.orEmpty()) }
     var error by remember { mutableStateOf<UiText?>(null) }
-    var categoryExpanded by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val presetLabels = (if (kind == "income") ledgerIncomeCategories else ledgerExpenseCategories).map { stringResource(it) }
+    val categoryChips = (presetLabels + usedCategories.filter { it.first == kind }.map { it.second }).distinct()
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (entry == null) stringResource(R.string.ledger_add) else stringResource(R.string.ledger_edit_entry)) },
-        text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                parsedBy?.let { source ->
-                    val label = when (source) {
-                        "vision" -> stringResource(R.string.ledger_source_vision)
-                        "llm" -> stringResource(R.string.ledger_source_llm)
-                        "rule" -> stringResource(R.string.ledger_source_rule)
-                        else -> source
-                    }
-                    Text(stringResource(R.string.ledger_source_hint, label))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("expense", "income").forEach { value ->
-                        MemoFilterChip(
-                            label = stringResource(ledgerKindLabel(value)),
-                            selected = kind == value,
-                            onClick = {
-                                if (!busy) {
-                                    kind = value
-                                    category = if (value == "income") defaultIncomeCategory else defaultExpenseCategory
-                                }
-                            },
-                        )
-                    }
-                }
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(stringResource(R.string.ledger_amount)) }, enabled = !busy,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = currency, onValueChange = { currency = normalizeLedgerCurrency(it) }, label = { Text(stringResource(R.string.ledger_currency_label)) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text(stringResource(R.string.ledger_date_label)) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Box {
-                    OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = { Text(stringResource(R.string.ledger_category_label)) },
-                        enabled = !busy,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            IconButton(enabled = !busy, onClick = { categoryExpanded = true }) {
-                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = stringResource(R.string.ledger_choose_category))
-                            }
-                        },
-                    )
-                    DropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-                        val presets = (if (kind == "income") ledgerIncomeCategories else ledgerExpenseCategories)
-                            .map { stringResource(it) }
-                        (presets + usedCategories.filter { it.first == kind }.map { it.second }).distinct().forEach { value ->
-                            DropdownMenuItem(text = { Text(value) }, onClick = { category = value; categoryExpanded = false })
+    fun submit() {
+        val cents = parseAmountToCents(amount)
+        if (cents == null) error = UiText.res(R.string.ledger_error_amount_input)
+        else {
+            val data = LedgerEntryInput(kind, cents, normalizeLedgerCurrency(currency), date.trim(), category.trim(),
+                account.trim().ifBlank { null }, note.trim().ifBlank { null })
+            error = ledgerValidationError(data)
+            if (error == null) onSave(data)
+        }
+    }
+
+    DetailScreen(
+        kind = MemoKindStyle(
+            Icons.AutoMirrored.Outlined.ReceiptLong,
+            R.string.ledger_title,
+            DeepTeal,
+            TealSoft,
+        ),
+        onClose = { if (!busy) onDismiss() },
+        closeEnabled = !busy,
+        bottomBar = {
+            if (onDelete != null) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = onDelete,
+                    colors = ButtonDefaults.textButtonColors(contentColor = DangerRed),
+                ) { Text(stringResource(R.string.common_delete)) }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+            Button(
+                onClick = ::submit,
+                enabled = !busy,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = DeepTeal),
+            ) { Text(if (busy) stringResource(R.string.relay_ui_saving) else stringResource(R.string.common_save), style = MaterialTheme.typography.titleSmall) }
+        },
+    ) {
+        Text(
+            if (entry == null) stringResource(R.string.ledger_add) else stringResource(R.string.ledger_edit_entry),
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        parsedBy?.let { source ->
+            val label = when (source) {
+                "vision" -> stringResource(R.string.ledger_source_vision)
+                "llm" -> stringResource(R.string.ledger_source_llm)
+                "rule" -> stringResource(R.string.ledger_source_rule)
+                else -> source
+            }
+            Text(stringResource(R.string.ledger_source_hint, label), color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("expense", "income").forEach { value ->
+                MemoFilterChip(
+                    label = stringResource(ledgerKindLabel(value)),
+                    selected = kind == value,
+                    onClick = {
+                        if (!busy) {
+                            kind = value
+                            category = if (value == "income") defaultIncomeCategory else defaultExpenseCategory
                         }
+                    },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = amount,
+            onValueChange = { amount = it },
+            label = { Text(stringResource(R.string.ledger_amount)) },
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            OutlinedTextField(
+                value = currency,
+                onValueChange = { currency = normalizeLedgerCurrency(it) },
+                label = { Text(stringResource(R.string.ledger_currency_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                enabled = !busy,
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = date,
+                onValueChange = { date = it },
+                label = { Text(stringResource(R.string.ledger_date_label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                enabled = !busy,
+                singleLine = true,
+                modifier = Modifier.weight(1.2f),
+                trailingIcon = {
+                    IconButton(enabled = !busy, onClick = { showDatePicker = true }) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = stringResource(R.string.ledger_date_label))
                     }
+                },
+            )
+        }
+        DetailField(stringResource(R.string.ledger_category_label)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                categoryChips.forEach { value ->
+                    MemoFilterChip(
+                        label = value,
+                        selected = category == value,
+                        onClick = { if (!busy) category = value },
+                    )
                 }
-                OutlinedTextField(value = account, onValueChange = { account = it }, label = { Text(stringResource(R.string.ledger_account_label)) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text(stringResource(R.string.ledger_note_label)) }, enabled = !busy, minLines = 2, modifier = Modifier.fillMaxWidth())
-                (error ?: serverError)?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                val cents = parseAmountToCents(amount)
-                if (cents == null) error = UiText.res(R.string.ledger_error_amount_input)
-                else {
-                    val data = LedgerEntryInput(kind, cents, normalizeLedgerCurrency(currency), date.trim(), category.trim(),
-                        account.trim().ifBlank { null }, note.trim().ifBlank { null })
-                    error = ledgerValidationError(data)
-                    if (error == null) onSave(data)
-                }
-            }) { Text(if (busy) stringResource(R.string.relay_ui_saving) else stringResource(R.string.common_save)) }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (onDelete != null) {
-                    TextButton(
-                        enabled = !busy,
-                        onClick = onDelete,
-                        colors = ButtonDefaults.textButtonColors(contentColor = DangerRed),
-                    ) { Text(stringResource(R.string.common_delete)) }
-                }
-                TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-            }
-        },
-    )
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it },
+                enabled = !busy,
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.ledger_choose_category)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        OutlinedTextField(
+            value = account,
+            onValueChange = { account = it },
+            label = { Text(stringResource(R.string.ledger_account_label)) },
+            enabled = !busy,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(stringResource(R.string.ledger_note_label)) },
+            enabled = !busy,
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        (error ?: serverError)?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+    }
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = ledgerIsoDateToUtcMillis(date),
+            yearRange = 1900..2100,
+        )
+        DatePickerDialog(
+            onDismissRequest = { if (!busy) showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { date = ledgerUtcMillisToIsoDate(it) }
+                        showDatePicker = false
+                    },
+                ) { Text(stringResource(android.R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }
 
 /** 按界面语言显示年月，如中文「2026年11月」、英文「November 2026」。 */
