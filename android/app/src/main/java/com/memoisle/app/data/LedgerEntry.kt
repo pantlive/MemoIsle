@@ -1,9 +1,12 @@
 package com.memoisle.app.data
 
 import java.net.URLEncoder
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 import com.memoisle.app.R
 import com.memoisle.app.ui.UiText
@@ -105,6 +108,29 @@ data class LedgerCurrencyTotal(
         )
     }
 }
+
+/** 某一天、某一币种的收入、支出和结余。date 为 YYYY-MM-DD。 */
+data class LedgerDailyTotal(
+    val date: String,
+    val currency: String,
+    val incomeCents: Long,
+    val expenseCents: Long,
+    val balanceCents: Long,
+    val entryCount: Int,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): LedgerDailyTotal = LedgerDailyTotal(
+            json.getString("date"), json.getString("currency"), json.getLong("income_cents"),
+            json.getLong("expense_cents"), json.getLong("balance_cents"), json.getInt("entry_count"),
+        )
+
+        fun listFromJson(rows: JSONArray): List<LedgerDailyTotal> =
+            List(rows.length()) { index -> fromJson(rows.getJSONObject(index)) }
+    }
+}
+
+/** 已按日期倒序的相邻流水。只合并相邻的同一天，不重新排序。 */
+data class LedgerDateGroup(val date: String, val entries: List<LedgerEntry>)
 
 data class LedgerCategoryTotal(
     val currency: String, val kind: String, val category: String,
@@ -244,4 +270,95 @@ fun ledgerTotalsQuery(
     return params.entries.joinToString("&") { (key, value) ->
         "$key=${URLEncoder.encode(value, "UTF-8")}"
     }
+}
+
+/** 每日统计接口查询串。有关键词时不限月份；不带分页参数。 */
+fun ledgerDailyQuery(
+    month: String,
+    kind: String = "",
+    category: String = "",
+    query: String = "",
+): String {
+    val params = linkedMapOf<String, String>()
+    if (query.isBlank()) params["month"] = month
+    if (kind.isNotBlank()) params["kind"] = kind
+    if (category.isNotBlank()) params["category"] = category
+    if (query.isNotBlank()) params["q"] = query
+    return params.entries.joinToString("&") { (key, value) ->
+        "$key=${URLEncoder.encode(value, "UTF-8")}"
+    }
+}
+
+/** 把已按日期倒序的流水分组。加载更多后同一天仍只有一组。 */
+fun groupLedgerEntriesByDate(entries: List<LedgerEntry>): List<LedgerDateGroup> {
+    if (entries.isEmpty()) return emptyList()
+    val groups = mutableListOf<LedgerDateGroup>()
+    val bucket = mutableListOf<LedgerEntry>()
+    var current = entries.first().data.occurredOn
+    for (entry in entries) {
+        if (entry.data.occurredOn != current) {
+            groups += LedgerDateGroup(current, bucket.toList())
+            bucket.clear()
+            current = entry.data.occurredOn
+        }
+        bucket += entry
+    }
+    groups += LedgerDateGroup(current, bucket.toList())
+    return groups
+}
+
+/**
+ * 日期标题跟随界面语言：中文「11月26日 周四」，英文「Thu, Nov 26」。
+ * 中文星期写死，避免不同 JDK 把 EEE 格式化成「星期四」。
+ */
+fun formatLedgerDayHeader(isoDate: String, locale: Locale): String {
+    val date = runCatching { LocalDate.parse(isoDate) }.getOrNull() ?: return isoDate
+    if (locale.language.equals("zh", ignoreCase = true)) {
+        val weekday = when (date.dayOfWeek) {
+            DayOfWeek.MONDAY -> "周一"
+            DayOfWeek.TUESDAY -> "周二"
+            DayOfWeek.WEDNESDAY -> "周三"
+            DayOfWeek.THURSDAY -> "周四"
+            DayOfWeek.FRIDAY -> "周五"
+            DayOfWeek.SATURDAY -> "周六"
+            DayOfWeek.SUNDAY -> "周日"
+        }
+        return "${date.monthValue}月${date.dayOfMonth}日 $weekday"
+    }
+    return date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
+}
+
+/**
+ * 记账列表里每个日期标题的 LazyColumn 下标。
+ * 前面的项必须和 LedgerScreen 的 LazyColumn 顺序一致：
+ * 一句话、月份、加载中、提示、错误、月度卡片、每日统计、搜索、搜索范围、筛选、筛选合计、空状态。
+ */
+fun ledgerDayHeaderIndexes(
+    loading: Boolean,
+    hasMessage: Boolean,
+    hasError: Boolean,
+    summaryCount: Int,
+    hasDaily: Boolean,
+    hasSearchScope: Boolean,
+    hasFilteredTotals: Boolean,
+    showEmpty: Boolean,
+    groups: List<LedgerDateGroup>,
+): Map<String, Int> {
+    var index = 2
+    if (loading) index += 1
+    if (hasMessage) index += 1
+    if (hasError) index += 1
+    index += summaryCount
+    if (hasDaily) index += 1
+    index += 1
+    if (hasSearchScope) index += 1
+    index += 1
+    if (hasFilteredTotals) index += 1
+    if (showEmpty) index += 1
+    val indexes = LinkedHashMap<String, Int>(groups.size)
+    for (group in groups) {
+        indexes[group.date] = index
+        index += 1 + group.entries.size
+    }
+    return indexes
 }

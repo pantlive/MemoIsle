@@ -24,6 +24,7 @@ import type {
   EmailRegisterResponse,
   LedgerCategoryUsage,
   LedgerCurrencyTotal,
+  LedgerDailyTotal,
   LedgerEntry,
   LedgerEntryInput,
   LedgerImageDraft,
@@ -987,6 +988,22 @@ export async function getLedgerTotals(filters: {
   if (filters.query) params.set("q", filters.query);
   const query = params.toString();
   return request<LedgerCurrencyTotal[]>(`/ledger/totals${query ? `?${query}` : ""}`);
+}
+
+/** 按天统计各币种合计。传参与 getLedgerTotals 相同；月份和关键词都没有时服务端返回 422。 */
+export async function getLedgerDaily(filters: {
+  month?: string;
+  kind?: LedgerKind;
+  category?: string;
+  query?: string;
+} = {}): Promise<LedgerDailyTotal[]> {
+  const params = new URLSearchParams();
+  if (filters.month) params.set("month", filters.month);
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.query) params.set("q", filters.query);
+  const query = params.toString();
+  return request<LedgerDailyTotal[]>(`/ledger/daily${query ? `?${query}` : ""}`);
 }
 
 export async function listLedgerCategories(): Promise<LedgerCategoryUsage[]> {

@@ -9619,7 +9619,26 @@ summary:focus-visible {
 .ledger-filtered { display: grid; gap: 10px; }
 .ledger-filtered > h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .ledger-entries { display: grid; gap: 8px; }
-.ledger-row { display: flex; align-items: center; gap: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.ledger-day-group { display: grid; gap: 8px; min-width: 0; }
+.ledger-day {
+  position: sticky; top: 60px; z-index: 2; display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 4px 12px; scroll-margin-top: 68px; margin: 0; min-width: 0;
+  border-bottom: 1px solid var(--border); background: var(--surface); padding: 8px 2px;
+}
+.ledger-day h3 { margin: 0; min-width: 0; font-size: 14px; font-weight: 650; }
+.ledger-day-totals, .ledger-day-amounts {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; min-width: 0;
+  color: var(--muted); font-size: 13px;
+}
+.ledger-day-entries { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ledger-daily-list { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; }
+.ledger-daily-list button {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+  gap: 4px 12px; width: 100%; min-width: 0; min-height: 0; border: 0; background: transparent;
+  padding: 6px 2px; color: inherit; text-align: left; cursor: pointer;
+}
+.ledger-daily-list button.is-highlighted { border-radius: 8px; background: var(--primary-soft); padding-inline: 8px; }
+.ledger-row { display: flex; align-items: center; gap: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
 .ledger-row-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ledger-row-info small { display: block; margin-top: 4px; }
 .ledger-row-info p { margin: 6px 0 0; white-space: pre-wrap; font-size: 13px; }
@@ -9631,6 +9650,9 @@ summary:focus-visible {
 .ledger-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; border: 0; padding: 0; margin: 0 0 20px; min-width: 0; }
 .ledger-wide { grid-column: 1 / -1; }
 .ledger-dialog .ledger-actions { justify-content: flex-end; }
+@media (max-width: 720px) {
+  .ledger-day { top: 108px; scroll-margin-top: 116px; }
+}
 @media (max-width: 600px) {
   .ledger-row { flex-wrap: wrap; gap: 12px; }
   .ledger-row-info { flex-basis: 50%; }

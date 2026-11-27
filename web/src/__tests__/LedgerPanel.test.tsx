@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerSummary, getLedgerTotals,
+  ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerDaily, getLedgerSummary, getLedgerTotals,
   listLedgerCategories, listLedgerEntries, quickCreateLedgerEntry, recognizeLedgerImage,
   updateLedgerEntry,
 } from "../api";
@@ -14,7 +14,7 @@ import type { LedgerEntry, LedgerImageDraft } from "../types";
 
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
-  createLedgerEntry: vi.fn(), deleteLedgerEntry: vi.fn(), getLedgerSummary: vi.fn(),
+  createLedgerEntry: vi.fn(), deleteLedgerEntry: vi.fn(), getLedgerDaily: vi.fn(), getLedgerSummary: vi.fn(),
   getLedgerTotals: vi.fn(), listLedgerCategories: vi.fn(), listLedgerEntries: vi.fn(),
   quickCreateLedgerEntry: vi.fn(), recognizeLedgerImage: vi.fn(), updateLedgerEntry: vi.fn(),
 }));
@@ -74,6 +74,7 @@ beforeEach(() => {
   vi.mocked(listLedgerCategories).mockResolvedValue([{ kind: "expense", category: "餐饮", entry_count: 1 }]);
   vi.mocked(getLedgerSummary).mockResolvedValue({ month: "2026-11", totals: [{ currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 }], categories: [] });
   vi.mocked(getLedgerTotals).mockResolvedValue([]);
+  vi.mocked(getLedgerDaily).mockResolvedValue([]);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -299,6 +300,63 @@ describe("记账界面", () => {
   it("does not request filtered totals without an active filter", async () => {
     await act(async () => root.render(<LedgerPanel />));
     expect(getLedgerTotals).not.toHaveBeenCalled();
+    expect(getLedgerDaily).toHaveBeenCalledWith(expect.objectContaining({ month: monthOf() }));
     expect(container.textContent).not.toContain("筛选合计");
+  });
+
+  it("shows a day header whose subtotal comes from daily totals, and merges that day after loading more", async () => {
+    const page = Array.from({ length: 500 }, (_, index) => ({
+      ...entry,
+      id: `day-${index}`,
+      occurred_on: "2026-11-03",
+    }));
+    const extra = { ...entry, id: "day-extra", occurred_on: "2026-11-03", note: "晚饭" };
+    vi.mocked(listLedgerEntries).mockResolvedValueOnce(page).mockResolvedValueOnce([extra]);
+    vi.mocked(getLedgerDaily).mockResolvedValue([
+      { date: "2026-11-03", currency: "CNY", income_cents: 5_000, expense_cents: 9_900, balance_cents: -4_900, entry_count: 501 },
+      { date: "2026-10-01", currency: "USD", income_cents: 100, expense_cents: 0, balance_cents: 100, entry_count: 1 },
+    ]);
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    await act(async () => root.render(<LedgerPanel />));
+    expect(container.querySelectorAll(".ledger-day")).toHaveLength(1);
+    const header = container.querySelector(".ledger-day")!;
+    expect(header.textContent).toContain("11月3日 周二");
+    expect(header.textContent).toContain("CNY 收入 ¥50.00 · 支出 ¥99.00");
+    expect(header.textContent).not.toContain("¥25.50");
+    await click("加载更多流水");
+    expect(getLedgerDaily).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll(".ledger-day")).toHaveLength(1);
+    expect(container.textContent).toContain("晚饭");
+
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="查看 11月3日 周二 的流水"]')!.click(); });
+    expect(scroll).toHaveBeenCalled();
+    expect(container.querySelector(".ledger-daily-list button.is-highlighted")).toBeNull();
+    scroll.mockClear();
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="查看 10月1日 周四 的流水"]')!.click(); });
+    expect(scroll).not.toHaveBeenCalled();
+    expect(container.querySelector(".ledger-daily-list button.is-highlighted")?.textContent).toContain("10月1日 周四");
+  });
+
+  it("requests daily totals with the active filter and drops the month while searching", async () => {
+    vi.mocked(getLedgerSummary).mockResolvedValue({
+      month: "2026-11",
+      totals: [{ currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 }],
+      categories: [{ currency: "CNY", kind: "expense", category: "餐饮", amount_cents: 2550, entry_count: 1 }],
+    });
+    await act(async () => root.render(<LedgerPanel />));
+    expect(getLedgerDaily).toHaveBeenLastCalledWith(expect.objectContaining({ month: monthOf() }));
+    expect(vi.mocked(getLedgerDaily).mock.lastCall?.[0]).not.toHaveProperty("query");
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="筛选分类餐饮"]')!.click(); });
+    expect(getLedgerDaily).toHaveBeenLastCalledWith(expect.objectContaining({ month: monthOf(), kind: "expense", category: "餐饮" }));
+
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="搜索流水"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "午饭");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    expect(getLedgerDaily).toHaveBeenLastCalledWith(expect.objectContaining({ query: "午饭", kind: "expense", category: "餐饮" }));
+    expect(vi.mocked(getLedgerDaily).mock.lastCall?.[0]?.month).toBeUndefined();
   });
 });

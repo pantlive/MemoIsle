@@ -2743,6 +2743,17 @@ class LedgerCurrencyTotal(BaseModel):
     entry_count: int
 
 
+class LedgerDailyTotal(BaseModel):
+    """某一天、某一币种的收入、支出和结余。"""
+
+    date: date
+    currency: str
+    income_cents: int
+    expense_cents: int
+    balance_cents: int
+    entry_count: int
+
+
 class LedgerCategoryTotal(BaseModel):
     """某个币种、方向下一个分类的小计。"""
 

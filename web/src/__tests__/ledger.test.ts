@@ -1,20 +1,24 @@
 import { describe, expect, it } from "vitest";
 
+import { setLanguagePreference } from "../i18n";
 import {
   LEDGER_PRESET_CATEGORIES,
   categoryOptions,
   centsToAmountInput,
   formatCents,
+  formatDayHeader,
   formatEntryDate,
   formatMoney,
   formatMonthLabel,
   formatSignedAmount,
+  groupEntriesByDate,
   isValidMonth,
   isoDateOf,
   monthOf,
   parseAmountToCents,
   shiftMonth,
 } from "../ledger";
+import type { LedgerEntry } from "../types";
 
 // 与 Android 端 LedgerTest.kt 使用同一组用例，两端换算结果必须一致。
 describe("parseAmountToCents", () => {
@@ -102,6 +106,45 @@ describe("months", () => {
   it("uses the local calendar date", () => {
     expect(monthOf(new Date(2026, 0, 31, 23, 59))).toBe("2026-01");
     expect(isoDateOf(new Date(2026, 1, 3, 0, 1))).toBe("2026-02-03");
+  });
+});
+
+function dayEntry(id: string, occurredOn: string): LedgerEntry {
+  return {
+    id, version: 1, kind: "expense", amount_cents: 100, currency: "CNY", occurred_on: occurredOn,
+    category: "餐饮", account: null, note: null, created_at: "2026-11-26T00:00:00Z", updated_at: "2026-11-26T00:00:00Z",
+  };
+}
+
+describe("groupEntriesByDate", () => {
+  it("keeps incoming order and merges only a consecutive day", () => {
+    const newer = dayEntry("a", "2026-11-26");
+    const sameDay = dayEntry("b", "2026-11-26");
+    const older = dayEntry("c", "2026-11-25");
+    expect(groupEntriesByDate([newer, sameDay, older])).toEqual([
+      { date: "2026-11-26", entries: [newer, sameDay] },
+      { date: "2026-11-25", entries: [older] },
+    ]);
+    const early = dayEntry("d", "2026-11-03");
+    const later = dayEntry("e", "2026-11-26");
+    expect(groupEntriesByDate([early, later]).map((group) => group.date)).toEqual(["2026-11-03", "2026-11-26"]);
+    expect(groupEntriesByDate([])).toEqual([]);
+  });
+});
+
+describe("formatDayHeader", () => {
+  it("formats Chinese and English headings and leaves invalid dates unchanged", () => {
+    expect(formatDayHeader("2026-11-26")).toBe("11月26日 周四");
+    expect(formatDayHeader("2026-11-03")).toBe("11月3日 周二");
+    expect(formatDayHeader("2026-02-31")).toBe("2026-02-31");
+    expect(formatDayHeader("not-a-date")).toBe("not-a-date");
+    try {
+      setLanguagePreference("en");
+      expect(formatDayHeader("2026-11-26")).toBe("Thu, Nov 26");
+      expect(formatDayHeader("2026-11-03")).toBe("Tue, Nov 3");
+    } finally {
+      setLanguagePreference("zh");
+    }
   });
 });
 

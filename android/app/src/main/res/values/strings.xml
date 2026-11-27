@@ -494,6 +494,11 @@
     <string name="ledger_filter_category">Category: %1$s</string>
     <string name="ledger_filter_named">Filter %1$s</string>
     <string name="ledger_filtered_totals">Filtered totals</string>
+    <string name="ledger_daily_totals">Daily totals</string>
+    <string name="ledger_daily_collapse">Collapse daily totals</string>
+    <string name="ledger_daily_expand">Expand daily totals</string>
+    <string name="ledger_daily_amounts">%1$s income %2$s · expense %3$s</string>
+    <string name="ledger_daily_show_day">Show %1$s</string>
     <string name="ledger_search_hint">Category, account, note or amount</string>
     <string name="ledger_search_clear">Clear search</string>
     <string name="ledger_search_scope">Searching all months for \"%1$s\"</string>

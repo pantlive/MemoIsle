@@ -485,6 +485,11 @@
     <string name="ledger_filter_category">分类：%1$s</string>
     <string name="ledger_filter_named">筛选 %1$s</string>
     <string name="ledger_filtered_totals">筛选合计</string>
+    <string name="ledger_daily_totals">每日统计</string>
+    <string name="ledger_daily_collapse">收起每日统计</string>
+    <string name="ledger_daily_expand">展开每日统计</string>
+    <string name="ledger_daily_amounts">%1$s 收入 %2$s · 支出 %3$s</string>
+    <string name="ledger_daily_show_day">查看 %1$s</string>
     <string name="ledger_search_hint">分类、账户、备注或金额</string>
     <string name="ledger_search_clear">清空搜索</string>
     <string name="ledger_search_scope">在全部月份中搜索“%1$s”</string>

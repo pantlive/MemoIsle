@@ -4,7 +4,7 @@
  * Android 端 `data/LedgerEntry.kt` 按同一套规则实现，两端测试用例保持一致。
  */
 
-import type { LedgerKind } from "./types";
+import type { LedgerEntry, LedgerKind } from "./types";
 import { currentLocale, getLanguage, t } from "./i18n";
 
 /** 单笔上限 10 亿元，与后端一致。 */
@@ -157,6 +157,43 @@ export function formatEntryDate(isoDate: string): string {
   if (getLanguage() === "zh") return `${Number(month)}月${Number(day)}日`;
   return new Intl.DateTimeFormat(currentLocale(), { month: "short", day: "numeric", timeZone: "UTC" })
     .format(new Date(Date.UTC(2000, Number(month) - 1, Number(day))));
+}
+
+const ZH_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+const EN_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export interface LedgerDateGroup {
+  date: string;
+  entries: LedgerEntry[];
+}
+
+/**
+ * 把已按日期倒序的流水分组。只合并相邻的同一天，不重新排序，
+ * 所以加载更多后同一天仍只有一组。
+ */
+export function groupEntriesByDate(entries: readonly LedgerEntry[]): LedgerDateGroup[] {
+  const groups: LedgerDateGroup[] = [];
+  for (const entry of entries) {
+    const last = groups[groups.length - 1];
+    if (last && last.date === entry.occurred_on) last.entries.push(entry);
+    else groups.push({ date: entry.occurred_on, entries: [entry] });
+  }
+  return groups;
+}
+
+/** "2026-11-26" -> 中文「11月26日 周四」或英文「Thu, Nov 26」。非法日期原样返回。 */
+export function formatDayHeader(isoDate: string): string {
+  const match = ISO_DATE.exec(isoDate);
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return isoDate;
+  if (getLanguage() === "zh") return `${month}月${day}日 ${ZH_WEEKDAYS[utc.getUTCDay()]}`;
+  return `${EN_WEEKDAYS[utc.getUTCDay()]}, ${EN_MONTHS[month - 1]} ${day}`;
 }
 
 /** 新建时的分类候选：预置在前，用过的自定义分类按使用次数追加。 */
