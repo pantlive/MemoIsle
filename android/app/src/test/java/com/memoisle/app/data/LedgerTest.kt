@@ -249,6 +249,25 @@ class LedgerTest {
         assertEquals(8, indexes["2026-11-03"])
     }
 
+    @Test
+    fun entryCardCornersRoundOnlyTheExposedEdges() {
+        assertEquals(LedgerEntryCardCorners(16, 16), ledgerEntryCardCorners(isFirst = true, isLast = true))
+        assertEquals(LedgerEntryCardCorners(16, 0), ledgerEntryCardCorners(isFirst = true, isLast = false))
+        assertEquals(LedgerEntryCardCorners(0, 16), ledgerEntryCardCorners(isFirst = false, isLast = true))
+        assertEquals(LedgerEntryCardCorners(0, 0), ledgerEntryCardCorners(isFirst = false, isLast = false))
+        assertEquals(LedgerEntryCardCorners(12, 12), ledgerEntryCardCorners(isFirst = true, isLast = true, radius = 12))
+    }
+
+    @Test
+    fun utcMillisRoundTripKeepsTheCalendarDay() {
+        val millis = ledgerIsoDateToUtcMillis("2026-11-27")!!
+        assertEquals("2026-11-27", ledgerUtcMillisToIsoDate(millis))
+        assertEquals("2026-11-26", ledgerUtcMillisToIsoDate(millis - 1))
+        assertEquals("2026-11-27", ledgerUtcMillisToIsoDate(millis + 1))
+        assertNull(ledgerIsoDateToUtcMillis("not-a-date"))
+        assertNull(ledgerIsoDateToUtcMillis("2026-02-30"))
+    }
+
     private fun sampleEntry(id: String, day: String) = LedgerEntry(
         id, 1,
         LedgerEntryInput("expense", 100L, "CNY", day, "餐饮", null, null),
