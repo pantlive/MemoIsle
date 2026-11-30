@@ -434,10 +434,12 @@
 
     <!-- 35_forget_ui -->
     <string name="forget_title">Reminders</string>
+    <string name="forget_online_only">Online only</string>
     <string name="forget_intro">Keep text, images and files you tend to forget here. Requires a connection.</string>
     <string name="forget_search">Search titles or text</string>
     <string name="forget_new">New</string>
     <string name="forget_empty">No items yet. Write down something you tend to forget, or add images and files.</string>
+    <string name="forget_search_empty">No matching items</string>
     <string name="forget_new_item">New item</string>
     <string name="forget_title_counter">Title %1$s/100</string>
     <string name="forget_content_counter">Text %1$s/10000</string>
@@ -446,6 +448,7 @@
     <string name="forget_save_text">Save text</string>
     <string name="forget_delete_item">Delete item</string>
     <string name="forget_choose_files">Choose images or files</string>
+    <string name="forget_attachments">Attachments</string>
     <string name="forget_files_hint">You can pick several at once. Up to 20 MB each, at most 20 per item.</string>
     <string name="forget_delete_title">Delete this item?</string>
     <string name="forget_delete_text">The text and all attachments will be deleted, including files on disk. This doesn\'t go to the trash.</string>
@@ -461,6 +464,7 @@
     </plurals>
     <string name="forget_attachment_meta">%1$s · %2$s</string>
     <string name="forget_kind_file">File</string>
+    <string name="forget_updated">Updated %1$s</string>
 
     <!-- 36_ledger_ui -->
     <string name="ledger_title">Ledger</string>

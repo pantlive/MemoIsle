@@ -134,6 +134,14 @@ fun forgetDisplayTitle(title: String): String = title.trim().ifBlank { ContentDe
 
 fun isForgetImage(attachment: ForgetAttachment): Boolean = attachment.kind == "image"
 
+/** 列表只取 ISO 时间戳的日期部分，例如 2026-11-20T01:00:00Z → 2026-11-20。 */
+fun forgetUpdatedDate(updatedAt: String): String {
+    val trimmed = updatedAt.trim()
+    if (trimmed.isEmpty()) return ""
+    val separator = trimmed.indexOfFirst { it == 'T' || it == ' ' }
+    return if (separator > 0) trimmed.substring(0, separator) else trimmed
+}
+
 /** 另存对话框只用文件名，去掉路径。 */
 fun forgetSaveName(name: String): String {
     val cleaned = name.substringAfterLast('/').substringAfterLast('\\').trim()

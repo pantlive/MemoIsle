@@ -426,10 +426,12 @@
 
     <!-- 35_forget_ui -->
     <string name="forget_title">易忘事项</string>
+    <string name="forget_online_only">仅联网可用</string>
     <string name="forget_intro">容易忘掉的文字、图片和文件，放在这里。需要联网。</string>
     <string name="forget_search">搜索标题或正文</string>
     <string name="forget_new">新建</string>
     <string name="forget_empty">还没有事项。写下一句容易忘掉的话，或直接放上图片和文件。</string>
+    <string name="forget_search_empty">没有匹配的事项</string>
     <string name="forget_new_item">新事项</string>
     <string name="forget_title_counter">标题 %1$s/100</string>
     <string name="forget_content_counter">正文 %1$s/10000</string>
@@ -438,6 +440,7 @@
     <string name="forget_save_text">保存文字</string>
     <string name="forget_delete_item">删除这条</string>
     <string name="forget_choose_files">选择图片或文件</string>
+    <string name="forget_attachments">附件</string>
     <string name="forget_files_hint">可一次选多个。单个不超过 20 MB，每条最多 20 个。</string>
     <string name="forget_delete_title">删除这条事项？</string>
     <string name="forget_delete_text">文字和全部附件都会删掉，磁盘上的文件也会清掉。这不会进回收站。</string>
@@ -452,6 +455,7 @@
     </plurals>
     <string name="forget_attachment_meta">%1$s · %2$s</string>
     <string name="forget_kind_file">文件</string>
+    <string name="forget_updated">更新于 %1$s</string>
 
     <!-- 36_ledger_ui -->
     <string name="ledger_title">记账</string>
