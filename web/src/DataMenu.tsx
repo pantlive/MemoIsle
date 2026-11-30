@@ -89,7 +89,7 @@ export default function DataMenu({ busyLabel, onImportLibrary, onImportWords, on
         title={t("下载后解压，并在 Chrome 或 Edge 中加载已解压的扩展")} onClick={() => setOpen(false)}>
         <Icon name="download" size={16} />{t(" 下载扩展")}
       </a>
-      <a role="menuitem" href={androidDownloadUrl()} download="MemoIsle-android.apk" onClick={() => setOpen(false)}>
+      <a role="menuitem" href={androidDownloadUrl()} download="" onClick={() => setOpen(false)}>
         <Icon name="download" size={16} />{t(" 下载安卓端")}
       </a>
     </div>}

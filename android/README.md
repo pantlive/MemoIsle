@@ -64,6 +64,8 @@ versionName，并在 APK 同目录生成版本信息 `memoisle-android.json`，�
 把 **APK 和 JSON 一起**上传到服务器 `/opt/memoisle/downloads/`（即
 `memoisle-android.apk` 与 `memoisle-android.json`），源码更新时保留该目录。
 建议先上传 APK，再上传 JSON：两者大小对不上时后端按「未发布」处理，手机不会提示更新。
+网站「下载安卓端」在版本信息可用时，保存的文件名带版本号（如
+`MemoIsle-android-v0.1.5.apk`）；缺少 JSON 或 JSON 无效时仍为 `MemoIsle-android.apk`。
 自定义路径可设置后端环境变量 `MEMOISLE_ANDROID_APK_PATH` 和
 `MEMOISLE_ANDROID_APK_METADATA_PATH`。
 首次在手机安装时，按 Android 提示允许当前浏览器安装应用。
