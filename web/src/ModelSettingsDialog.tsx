@@ -493,7 +493,7 @@ export default function ModelSettingsDialog({
             <a
               className="secondary-button android-download-link"
               href={androidDownloadUrl()}
-              download="MemoIsle-android.apk"
+              download=""
             ><Icon name="download" size={16} />{t(" 下载安卓端（APK）")}</a>
           </section>
           <section className="settings-section" aria-labelledby="settings-history-title">

@@ -23,7 +23,10 @@ router = APIRouter()
 
 ANDROID_PACKAGE_MISSING = "安卓安装包暂未发布"
 ANDROID_DOWNLOAD_PATH = "android/download"
+ANDROID_DOWNLOAD_FILENAME = "MemoIsle-android.apk"
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+# 下载文件名里的版本号只保留安全字符，避免注入响应头或路径。
+_ANDROID_VERSION_FILENAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 @router.get("/health", tags=["system"])
@@ -47,7 +50,7 @@ def download_android_route(settings: SettingsDependency) -> FileResponse:
     return FileResponse(
         settings.android_apk_path,
         media_type="application/vnd.android.package-archive",
-        filename="MemoIsle-android.apk",
+        filename=_android_download_filename(settings),
         headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
     )
 
@@ -104,6 +107,18 @@ def _android_release(settings: Settings) -> dict[str, Any] | None:
         "release_notes": notes.strip(),
         "download_url": ANDROID_DOWNLOAD_PATH,
     }
+
+
+def _android_download_filename(settings: Settings) -> str:
+    """有可用版本信息时带上 versionName，否则沿用固定文件名。"""
+
+    release = _android_release(settings)
+    if release is None:
+        return ANDROID_DOWNLOAD_FILENAME
+    version_name = _ANDROID_VERSION_FILENAME_UNSAFE.sub("-", release["version_name"])
+    if not version_name:
+        return ANDROID_DOWNLOAD_FILENAME
+    return f"MemoIsle-android-v{version_name}.apk"
 
 
 @router.get("/android/latest", tags=["android"])

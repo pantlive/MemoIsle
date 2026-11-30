@@ -750,7 +750,7 @@ export default function AuthGate(): ReactNode {
         <a
           className="auth-android-download"
           href={androidDownloadUrl()}
-          download="MemoIsle-android.apk"
+          download=""
         ><Icon name="download" size={16} />{t(" 下载安卓端（APK）")}</a>
         {isEmailMode && (
           <div className="auth-trust-note">

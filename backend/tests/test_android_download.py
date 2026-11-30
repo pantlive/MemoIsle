@@ -61,6 +61,7 @@ def _publish_release(
     *,
     content: bytes = b"PK\x03\x04android-release",
     size: int | None = None,
+    version_name: str = "0.1.5",
 ) -> tuple[Path, dict[str, object]]:
     """模拟签名脚本输出：APK 与同目录的版本信息 JSON。"""
 
@@ -68,7 +69,7 @@ def _publish_release(
     package.write_bytes(content)
     metadata = {
         "versionCode": 6,
-        "versionName": "0.1.5",
+        "versionName": version_name,
         "sha256": hashlib.sha256(content).hexdigest(),
         "size": len(content) if size is None else size,
         "notes": "支持自动更新",
@@ -198,3 +199,63 @@ def test_latest_android_release_with_incomplete_metadata_returns_404(
         assert client.get("/api/v1/android/latest").status_code == 404
     metadata_file.write_text("{broken", encoding="utf-8")
     assert client.get("/api/v1/android/latest").status_code == 404
+
+
+def test_android_download_filename_includes_version(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    """已发布版本信息时，GET 和 HEAD 的文件名都带 versionName。"""
+
+    package, _ = _publish_release(tmp_path)
+    client.app.state.settings = replace(
+        client.app.state.settings,
+        auth_dev_mode=False,
+        android_apk_path=package,
+    )
+    expected = 'filename="MemoIsle-android-v0.1.5.apk"'
+    response = client.get("/api/v1/android/download")
+    assert response.status_code == 200
+    assert expected in response.headers["content-disposition"]
+    metadata = client.head("/api/v1/android/download")
+    assert metadata.status_code == 200
+    assert expected in metadata.headers["content-disposition"]
+    assert metadata.content == b""
+
+
+def test_android_download_filename_falls_back_or_sanitizes(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    """大小对不上时回退默认名；版本号含危险字符时只保留安全字符。"""
+
+    package, _ = _publish_release(tmp_path, size=1)
+    client.app.state.settings = replace(
+        client.app.state.settings,
+        auth_dev_mode=False,
+        android_apk_path=package,
+    )
+    mismatched = client.get("/api/v1/android/download")
+    assert mismatched.status_code == 200
+    assert (
+        'filename="MemoIsle-android.apk"'
+        in mismatched.headers["content-disposition"]
+    )
+
+    dangerous_name = '0.1.5"; ../evil\nname'
+    package, _ = _publish_release(tmp_path, version_name=dangerous_name)
+    client.app.state.settings = replace(
+        client.app.state.settings,
+        android_apk_path=package,
+    )
+    sanitized = client.get("/api/v1/android/download")
+    assert sanitized.status_code == 200
+    disposition = sanitized.headers["content-disposition"]
+    assert "\n" not in disposition
+    assert "\r" not in disposition
+    assert dangerous_name not in disposition
+    assert "../" not in disposition
+    assert (
+        'filename="MemoIsle-android-v0.1.5---..-evil-name.apk"'
+        in disposition
+    )

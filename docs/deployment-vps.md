@@ -100,6 +100,8 @@ curl --fail https://memo.17115859.xyz:9443/api/v1/health
 ## Android 安装包分发
 
 登录页、桌面顶栏和设置页的下载入口指向 `/api/v1/android/download`，无需登录。
+有版本信息时，浏览器保存的文件名带版本号（如 `MemoIsle-android-v0.1.5.apk`），
+否则仍为 `MemoIsle-android.apk`。
 生产签名 APK 独立保存在 `/opt/memoisle/downloads/memoisle-android.apk`，由后端直接
 提供下载，支持 HEAD 和 Range。签名脚本同时生成的版本信息 `memoisle-android.json`
 要一起放到同一目录，安卓端通过公开接口 `/api/v1/android/latest` 读取它来提示自动更新；
