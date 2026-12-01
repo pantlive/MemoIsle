@@ -26,6 +26,8 @@ from app.ledger_service import (
     delete_entry,
     list_categories,
     list_entries,
+    list_tags,
+    normalize_tag_filter,
     summarize_daily,
     summarize_filtered,
     summarize_month,
@@ -36,6 +38,7 @@ from app.schemas import (
     LEDGER_MAX_DATE,
     LEDGER_MIN_DATE,
     LEDGER_MONTH_PATTERN,
+    LEDGER_TAG_MAX_LENGTH,
     LedgerCategoryUsage,
     LedgerCurrencyTotal,
     LedgerDailyTotal,
@@ -47,6 +50,7 @@ from app.schemas import (
     LedgerQuickCreate,
     LedgerQuickRead,
     LedgerSummary,
+    LedgerTagUsage,
 )
 from app.service import MAX_IMAGE_BYTES, ImageValidationError
 
@@ -99,11 +103,12 @@ def list_entries_route(
     category: Annotated[
         str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
     ] = None,
+    tag: Annotated[str | None, Query(max_length=LEDGER_TAG_MAX_LENGTH)] = None,
     q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[LedgerEntryRead]:
-    """按月份、方向、分类和关键词筛选流水，最新的在前。
+    """按月份、方向、分类、标签和关键词筛选流水，最新的在前。
 
     关键词匹配分类、账户、备注（不区分大小写）；纯数字时也按金额精确匹配。
     """
@@ -115,6 +120,7 @@ def list_entries_route(
         kind=kind,
         category=category,
         query=q,
+        tag=tag,
         limit=limit,
         offset=offset,
     )
@@ -254,6 +260,7 @@ def read_filtered_totals_route(
     category: Annotated[
         str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
     ] = None,
+    tag: Annotated[str | None, Query(max_length=LEDGER_TAG_MAX_LENGTH)] = None,
     q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
 ) -> list[LedgerCurrencyTotal]:
     """按当前筛选条件统计各币种合计，不受列表分页影响。"""
@@ -265,6 +272,7 @@ def read_filtered_totals_route(
         kind=kind,
         category=category,
         query=q,
+        tag=tag,
     )
 
 
@@ -277,15 +285,18 @@ def read_daily_totals_route(
     category: Annotated[
         str | None, Query(max_length=LEDGER_CATEGORY_MAX_LENGTH)
     ] = None,
+    tag: Annotated[str | None, Query(max_length=LEDGER_TAG_MAX_LENGTH)] = None,
     q: Annotated[str | None, Query(max_length=MAX_QUERY_LENGTH)] = None,
 ) -> list[LedgerDailyTotal]:
     """按天统计各币种合计，不受列表分页影响。
 
-    月份和关键词都没传时拒绝，避免一次扫完全部流水。
+    月份、关键词和标签都没传时拒绝，避免一次扫完全部流水。
     """
 
-    if month is None and not (q or "").strip():
-        raise HTTPException(status_code=422, detail="请指定月份或搜索关键词")
+    if month is None and not (q or "").strip() and normalize_tag_filter(tag) is None:
+        raise HTTPException(
+            status_code=422, detail="请指定月份、搜索关键词或标签"
+        )
     return summarize_daily(
         session,
         user_id,
@@ -293,6 +304,7 @@ def read_daily_totals_route(
         kind=kind,
         category=category,
         query=q,
+        tag=tag,
     )
 
 
@@ -315,6 +327,16 @@ def list_categories_route(
     """列出用过的分类。"""
 
     return list_categories(session, user_id)
+
+
+@router.get("/tags", response_model=list[LedgerTagUsage])
+def list_tags_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+) -> list[LedgerTagUsage]:
+    """列出用过的标签，并给出跨月份的各币种收支。"""
+
+    return list_tags(session, user_id)
 
 
 __all__ = ["router"]

@@ -9,6 +9,7 @@ import com.memoisle.app.data.LedgerCurrencyTotal
 import com.memoisle.app.data.LedgerDailyTotal
 import com.memoisle.app.data.LedgerEntry
 import com.memoisle.app.data.LedgerEntryInput
+import com.memoisle.app.data.LedgerTagUsage
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.LedgerQuickResult
 import com.memoisle.app.data.LedgerSummary
@@ -827,8 +828,9 @@ class MemoApiClient(baseUrl: String) {
         category: String = "",
         offset: Int = 0,
         query: String = "",
+        tag: String = "",
     ): List<LedgerEntry> {
-        val path = "ledger/entries?" + ledgerEntriesQuery(month, kind, category, query, offset)
+        val path = "ledger/entries?" + ledgerEntriesQuery(month, kind, category, query, offset, tag = tag)
         val rows = JSONArray(executeText("GET", path))
         return List(rows.length()) { LedgerEntry.fromJson(rows.getJSONObject(it)) }
     }
@@ -896,8 +898,9 @@ class MemoApiClient(baseUrl: String) {
         kind: String = "",
         category: String = "",
         query: String = "",
+        tag: String = "",
     ): List<LedgerCurrencyTotal> {
-        val path = "ledger/totals?" + ledgerTotalsQuery(month, kind, category, query)
+        val path = "ledger/totals?" + ledgerTotalsQuery(month, kind, category, query, tag)
         val rows = JSONArray(executeText("GET", path))
         return List(rows.length()) { LedgerCurrencyTotal.fromJson(rows.getJSONObject(it)) }
     }
@@ -907,14 +910,20 @@ class MemoApiClient(baseUrl: String) {
         kind: String = "",
         category: String = "",
         query: String = "",
+        tag: String = "",
     ): List<LedgerDailyTotal> {
-        val path = "ledger/daily?" + ledgerDailyQuery(month, kind, category, query)
+        val path = "ledger/daily?" + ledgerDailyQuery(month, kind, category, query, tag)
         return LedgerDailyTotal.listFromJson(JSONArray(executeText("GET", path)))
     }
 
     fun listLedgerCategories(): List<LedgerCategoryUsage> {
         val rows = JSONArray(executeText("GET", "ledger/categories"))
         return List(rows.length()) { LedgerCategoryUsage.fromJson(rows.getJSONObject(it)) }
+    }
+
+    fun listLedgerTags(): List<LedgerTagUsage> {
+        val rows = JSONArray(executeText("GET", "ledger/tags"))
+        return List(rows.length()) { LedgerTagUsage.fromJson(rows.getJSONObject(it)) }
     }
 
     /** 易忘事项只在线读写，不进入备忘录的离线数据库。 */

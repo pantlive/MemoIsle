@@ -232,6 +232,75 @@ class LedgerTest {
     }
 
     @Test
+    fun queriesOmitMonthWhenFilteringByTag() {
+        val entries = ledgerEntriesQuery("2026-11", tag = "纽约旅游")
+        assertFalse(entries.contains("month="))
+        assertTrue(entries.contains("tag=${URLEncoder.encode("纽约旅游", "UTF-8")}"))
+        assertTrue(entries.contains("limit=500"))
+        val both = ledgerEntriesQuery("2026-11", query = "午饭", tag = "买车")
+        assertFalse(both.contains("month="))
+        assertTrue(both.contains("q=${URLEncoder.encode("午饭", "UTF-8")}"))
+        assertTrue(both.contains("tag=${URLEncoder.encode("买车", "UTF-8")}"))
+        val totals = ledgerTotalsQuery("2026-11", kind = "expense", tag = "周末度假")
+        assertFalse(totals.contains("month="))
+        assertFalse(totals.contains("limit="))
+        assertTrue(totals.contains("kind=expense"))
+        assertTrue(totals.contains("tag=${URLEncoder.encode("周末度假", "UTF-8")}"))
+        assertEquals(totals, ledgerDailyQuery("2026-11", kind = "expense", tag = "周末度假"))
+    }
+
+    @Test
+    fun tagsJsonRoundTripsAndMissingFieldStaysEmpty() {
+        val input = LedgerEntryInput(
+            "expense", 3500L, "CNY", "2026-11-20", "交通", "现金", "机票",
+            listOf("纽约旅游", "买车"),
+        )
+        assertEquals(listOf("纽约旅游", "买车"), LedgerEntryInput.fromJson(JSONObject(input.toJson().toString())).tags)
+        val entry = LedgerEntry(
+            "33333333-3333-4333-8333-333333333333", 1, input,
+            "2026-11-20T00:00:00Z", "2026-11-20T00:00:00Z",
+        )
+        assertEquals(entry, LedgerEntry.fromJson(JSONObject(entry.toJson().toString())))
+        val without = JSONObject(input.toJson().toString())
+        without.remove("tags")
+        assertEquals(emptyList<String>(), LedgerEntryInput.fromJson(without).tags)
+        val nulled = JSONObject(input.toJson().toString()).put("tags", JSONObject.NULL)
+        assertEquals(emptyList<String>(), LedgerEntryInput.fromJson(nulled).tags)
+        val notArray = JSONObject(input.toJson().toString()).put("tags", "纽约旅游")
+        assertEquals(emptyList<String>(), LedgerEntryInput.fromJson(notArray).tags)
+    }
+
+    @Test
+    fun parseLedgerTagsStripsHashesDedupesAndKeepsOrder() {
+        assertEquals(listOf("纽约旅游", "买车"), parseLedgerTags(" #纽约旅游，买车、买车 "))
+        assertEquals(listOf("纽约旅游"), parseLedgerTags("# #纽约旅游"))
+        assertEquals(emptyList<String>(), parseLedgerTags("  #  ， "))
+        assertEquals(listOf("A", "a"), parseLedgerTags("A a"))
+        assertEquals("纽约旅游、买车", formatLedgerTags(listOf("纽约旅游", "买车")))
+        assertEquals(listOf("纽约旅游", "买车"), parseLedgerTags(formatLedgerTags(listOf("纽约旅游", "买车"))))
+        val tooMany = List(LEDGER_MAX_TAGS + 1) { index -> "t$index" }
+        val valid = LedgerEntryInput(amountCents = 1, occurredOn = "2026-11-03", category = "餐饮")
+        assertNotNull(ledgerValidationError(valid.copy(tags = tooMany)))
+        assertNotNull(ledgerValidationError(valid.copy(tags = listOf("标".repeat(LEDGER_TAG_MAX_LENGTH + 1)))))
+        assertNull(ledgerValidationError(valid.copy(tags = List(LEDGER_MAX_TAGS) { "标".repeat(LEDGER_TAG_MAX_LENGTH) })))
+    }
+
+    @Test
+    fun subtitleIncludesTagsBetweenAccountAndNote() {
+        val base = LedgerEntryInput(
+            kind = "expense",
+            amountCents = 14890,
+            occurredOn = "2026-11-21",
+            category = "打车",
+            account = "微信",
+            note = "早饭",
+            tags = listOf("纽约旅游", "  ", "买车"),
+        )
+        assertEquals("2026-11-21 · 微信 · #纽约旅游 #买车 · 早饭", ledgerEntrySubtitle(base))
+        assertEquals("2026-11-21 · #纽约旅游 · 早饭", ledgerEntrySubtitle(base.copy(account = null, tags = listOf("纽约旅游"))))
+    }
+
+    @Test
     fun dayHeaderIndexSkipsChromeBeforeTheFirstEntry() {
         val groups = groupLedgerEntriesByDate(listOf(sampleEntry("a", "2026-11-26"), sampleEntry("b", "2026-11-03")))
         val indexes = ledgerDayHeaderIndexes(
@@ -247,6 +316,21 @@ class LedgerTest {
         )
         assertEquals(6, indexes["2026-11-26"])
         assertEquals(8, indexes["2026-11-03"])
+        val withTags = ledgerDayHeaderIndexes(
+            loading = false,
+            hasMessage = false,
+            hasError = false,
+            summaryCount = 1,
+            hasDaily = true,
+            hasSearchScope = false,
+            hasFilteredTotals = false,
+            showEmpty = false,
+            groups = groups,
+            hasTagStats = true,
+            hasTagScope = true,
+        )
+        assertEquals(8, withTags["2026-11-26"])
+        assertEquals(10, withTags["2026-11-03"])
     }
 
     @Test

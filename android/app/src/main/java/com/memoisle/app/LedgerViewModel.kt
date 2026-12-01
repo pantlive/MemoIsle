@@ -18,6 +18,7 @@ import com.memoisle.app.data.LedgerEntryInput
 import com.memoisle.app.data.LedgerImageDraft
 import com.memoisle.app.data.LedgerQuickResult
 import com.memoisle.app.data.LedgerSummary
+import com.memoisle.app.data.LedgerTagUsage
 import com.memoisle.app.data.currentLedgerMonth
 import com.memoisle.app.data.formatLedgerMoney
 import com.memoisle.app.data.imageMimeTypeFromFileName
@@ -39,12 +40,14 @@ data class LedgerUiState(
     val month: String = currentLedgerMonth(),
     val kind: String = "",
     val category: String = "",
+    val tag: String = "",
     val query: String = "",
     val entries: List<LedgerEntry> = emptyList(),
     val summary: LedgerSummary? = null,
     val filteredTotals: List<LedgerCurrencyTotal>? = null,
     val daily: List<LedgerDailyTotal> = emptyList(),
     val categories: List<LedgerCategoryUsage> = emptyList(),
+    val tags: List<LedgerTagUsage> = emptyList(),
     val loading: Boolean = false,
     val busy: Boolean = false,
     val hasMore: Boolean = false,
@@ -87,6 +90,15 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         load()
     }
 
+    fun filterTag(tag: String) {
+        if (uiState.busy) return
+        val cleaned = tag.trim()
+        if (cleaned == uiState.tag) return
+        loadJob?.cancel()
+        uiState = uiState.copy(tag = cleaned)
+        load()
+    }
+
     fun search(query: String) {
         val cleaned = query.trim()
         if (cleaned == uiState.query) return
@@ -104,12 +116,12 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
         loadJob = viewModelScope.launch {
             try {
                 val loaded = read(snapshot)
-                if (uiState.query != snapshot.query) return@launch
+                if (!sameFilters(snapshot)) return@launch
                 uiState = loaded.copy(loading = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (uiState.query == snapshot.query) {
+                if (sameFilters(snapshot)) {
                     uiState = uiState.copy(loading = false, error = describe(error))
                 }
             }
@@ -124,16 +136,17 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
             try {
                 val rows = withContext(Dispatchers.IO) {
                     api.listLedgerEntries(
-                        snapshot.month, snapshot.kind, snapshot.category, snapshot.entries.size, snapshot.query,
+                        snapshot.month, snapshot.kind, snapshot.category, snapshot.entries.size,
+                        snapshot.query, snapshot.tag,
                     )
                 }
-                if (uiState.query != snapshot.query) return@launch
+                if (!sameFilters(snapshot)) return@launch
                 uiState = uiState.copy(loading = false,
                     entries = (snapshot.entries + rows).distinctBy { it.id }, hasMore = rows.size == PAGE_SIZE)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (uiState.query == snapshot.query) {
+                if (sameFilters(snapshot)) {
                     uiState = uiState.copy(loading = false, error = describe(error))
                 }
             }
@@ -249,22 +262,31 @@ class LedgerViewModel(private val api: MemoApiClient) : ViewModel() {
 
     private suspend fun read(snapshot: LedgerUiState): LedgerUiState = withContext(Dispatchers.IO) {
         val entries = api.listLedgerEntries(
-            snapshot.month, snapshot.kind, snapshot.category, query = snapshot.query,
+            snapshot.month, snapshot.kind, snapshot.category, query = snapshot.query, tag = snapshot.tag,
         )
         val summary = api.getLedgerSummary(snapshot.month)
         val categories = api.listLedgerCategories()
-        val hasFilter = snapshot.kind.isNotBlank() || snapshot.category.isNotBlank() || snapshot.query.isNotBlank()
+        val tags = api.listLedgerTags()
+        val hasFilter = snapshot.kind.isNotBlank() || snapshot.category.isNotBlank() ||
+            snapshot.query.isNotBlank() || snapshot.tag.isNotBlank()
         val filteredTotals = if (hasFilter) {
-            api.getLedgerTotals(snapshot.month, snapshot.kind, snapshot.category, snapshot.query)
+            api.getLedgerTotals(
+                snapshot.month, snapshot.kind, snapshot.category, snapshot.query, snapshot.tag,
+            )
         } else {
             null
         }
-        val daily = api.getLedgerDaily(snapshot.month, snapshot.kind, snapshot.category, snapshot.query)
+        val daily = api.getLedgerDaily(
+            snapshot.month, snapshot.kind, snapshot.category, snapshot.query, snapshot.tag,
+        )
         snapshot.copy(
             entries = entries, summary = summary, filteredTotals = filteredTotals,
-            categories = categories, daily = daily, hasMore = entries.size == PAGE_SIZE,
+            categories = categories, tags = tags, daily = daily, hasMore = entries.size == PAGE_SIZE,
         )
     }
+
+    private fun sameFilters(snapshot: LedgerUiState): Boolean =
+        uiState.query == snapshot.query && uiState.tag == snapshot.tag
 
     private fun describeQuickEntry(entry: LedgerEntry): String = listOfNotNull(
         "${entry.data.category} ${if (entry.data.kind == "income") "+" else "-"}" +

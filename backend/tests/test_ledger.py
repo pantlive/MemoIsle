@@ -10,9 +10,9 @@ from uuid import uuid4
 import pytest
 from app.auth_service import create_dev_session
 from app.database import Database
-from app.models import User
+from app.models import LedgerEntryTag, User
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 
 BASE = "/api/v1/ledger"
 
@@ -706,8 +706,9 @@ def test_existing_database_gains_ledger_table(tmp_path: Path) -> None:
         session.commit()
     database.dispose()
 
-    # 模拟升级前的库：没有记账表。
+    # 模拟升级前的库：没有记账表，也没有后来加上的标签表。
     with sqlite3.connect(database_path) as connection:
+        connection.execute("DROP TABLE IF EXISTS ledger_entry_tag")
         connection.execute("DROP TABLE ledger_entry")
 
     upgraded = Database(f"sqlite+pysqlite:///{database_path}")
@@ -733,6 +734,31 @@ def test_existing_database_gains_ledger_table(tmp_path: Path) -> None:
         } <= columns
         indexes = {index["name"] for index in inspector.get_indexes("ledger_entry")}
         assert "ix_ledger_entry_user_occurred" in indexes
+        assert "ledger_entry_tag" in inspector.get_table_names()
+        tag_columns = {
+            column["name"] for column in inspector.get_columns("ledger_entry_tag")
+        }
+        assert {
+            "id",
+            "entry_id",
+            "user_id",
+            "tag",
+            "position",
+        } <= tag_columns
+        tag_indexes = {
+            index["name"] for index in inspector.get_indexes("ledger_entry_tag")
+        }
+        assert "ix_ledger_entry_tag_user_tag" in tag_indexes
+        unique_names = {
+            item["name"]
+            for item in inspector.get_unique_constraints("ledger_entry_tag")
+        }
+        assert "uq_ledger_entry_tag_entry_tag" in unique_names
+        referred = {
+            fk["referred_table"]
+            for fk in inspector.get_foreign_keys("ledger_entry_tag")
+        }
+        assert referred == {"ledger_entry"}
         with upgraded.engine.connect() as connection:
             name = connection.exec_driver_sql(
                 "SELECT display_name FROM user WHERE id='u1'"
@@ -832,3 +858,350 @@ def test_ledger_concurrent_creation_respects_limit(
         results = list(pool.map(lambda _: attempt(), range(2)))
     assert sorted(results) == [False, True]
     assert len(client.get(f"{BASE}/entries").json()) == 2
+
+
+def _tag_rows(client: TestClient) -> list[tuple[str, str, int]]:
+    """读出全部标签行，确认删除时 ORM 级联真的清掉了它们。"""
+
+    with client.app.state.database.session_factory() as session:
+        rows = session.scalars(
+            select(LedgerEntryTag).order_by(LedgerEntryTag.position, LedgerEntryTag.tag)
+        ).all()
+        return [(row.entry_id, row.tag, row.position) for row in rows]
+
+
+def test_ledger_tags_round_trip_update_and_delete(client: TestClient) -> None:
+    """标签去空白、去 #、去重并保持顺序；修改整组替换，删除后标签行消失。"""
+
+    created = create(
+        client,
+        tags=[" #纽约旅游 ", "#买车", "买车", "  ", "#", "周末度假"],
+        amount_cents=8_800,
+        category="交通",
+    )
+    assert created["tags"] == ["纽约旅游", "买车", "周末度假"]
+    assert _tag_rows(client) == [
+        (created["id"], "纽约旅游", 0),
+        (created["id"], "买车", 1),
+        (created["id"], "周末度假", 2),
+    ]
+
+    updated = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(tags=["买车", "加油"], expected_version=1, category="交通"),
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["tags"] == ["买车", "加油"]
+    assert updated.json()["version"] == 2
+    assert _tag_rows(client) == [
+        (created["id"], "买车", 0),
+        (created["id"], "加油", 1),
+    ]
+
+    # 再改回原来的标签，顺序也要换过来。
+    reordered = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(tags=["周末度假", "买车"], expected_version=2),
+    )
+    assert reordered.status_code == 200, reordered.text
+    assert reordered.json()["tags"] == ["周末度假", "买车"]
+
+    deleted = client.delete(
+        f"{BASE}/entries/{created['id']}", params={"expected_version": 3}
+    )
+    assert deleted.status_code == 204
+    assert _tag_rows(client) == []
+
+
+@pytest.mark.parametrize(
+    ("tags", "message"),
+    [
+        (["标" * 21], "标签最多 20 个字"),
+        ([f"标签{index}" for index in range(11)], "最多 10 个标签"),
+        ("纽约旅游", "标签必须是列表"),
+        (["买车", 1], "标签必须是文本"),
+    ],
+)
+def test_ledger_rejects_invalid_tags(
+    client: TestClient, tags: object, message: str
+) -> None:
+    """超长、超数量或类型不对时返回 422，并且不写入。"""
+
+    response = client.post(f"{BASE}/entries", json=entry(tags=tags))
+    assert response.status_code == 422, response.text
+    assert message in response.text
+    assert client.get(f"{BASE}/entries").json() == []
+
+
+def test_ledger_accepts_tag_boundaries(client: TestClient) -> None:
+    """正好 10 个、每个 20 字的标签可以保存。"""
+
+    tags = [f"{index:02d}{'标' * 18}" for index in range(10)]
+    assert all(len(tag) == 20 for tag in tags)
+    created = create(client, tags=tags)
+    assert created["tags"] == tags
+
+
+def test_ledger_omitted_tags_stay_empty(client: TestClient) -> None:
+    """旧客户端不传 tags 时仍能记账，读出来是空列表。"""
+
+    payload = entry()
+    assert "tags" not in payload
+    created = create(client)
+    assert created["tags"] == []
+    updated = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(note="改备注", expected_version=1),
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["tags"] == []
+    assert updated.json()["note"] == "改备注"
+    cleared = client.post(f"{BASE}/entries", json=entry(tags=None, note="空标签"))
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["tags"] == []
+
+
+def test_ledger_update_omitted_tags_keeps_existing_rows(client: TestClient) -> None:
+    """旧客户端修改时不带 tags，已有标签和关联行都保留；显式传空列表才清空。"""
+
+    created = create(client, tags=["纽约旅游", "买车"], note="机票")
+    before = _tag_rows(client)
+    assert [row[1:] for row in before] == [("纽约旅游", 0), ("买车", 1)]
+
+    kept = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(note="改备注", expected_version=1),
+    )
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["note"] == "改备注"
+    assert kept.json()["tags"] == ["纽约旅游", "买车"]
+    kept_rows = _tag_rows(client)
+    assert len(kept_rows) == len(before)
+    assert kept_rows == before
+
+    cleared = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(tags=[], note="改备注", expected_version=2),
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["tags"] == []
+    assert _tag_rows(client) == []
+
+
+def test_ledger_filters_entries_totals_and_daily_by_tag(client: TestClient) -> None:
+    """按标签筛选列表、合计和每日统计，不传月份时跨月。"""
+
+    october = create(
+        client,
+        occurred_on="2026-10-02",
+        amount_cents=1_000,
+        category="交通",
+        tags=["纽约旅游"],
+    )
+    november = create(
+        client,
+        occurred_on="2026-11-20",
+        amount_cents=2_500,
+        category="餐饮",
+        tags=["纽约旅游", "周末度假"],
+    )
+    income = create(
+        client,
+        occurred_on="2026-11-01",
+        kind="income",
+        amount_cents=800,
+        currency="USD",
+        category="工资",
+        tags=["纽约旅游"],
+    )
+    car = create(
+        client,
+        occurred_on="2026-09-01",
+        amount_cents=3_000,
+        category="购物",
+        tags=["买车"],
+    )
+
+    listed = client.get(f"{BASE}/entries", params={"tag": " #纽约旅游 "}).json()
+    assert [item["id"] for item in listed] == [
+        november["id"],
+        income["id"],
+        october["id"],
+    ]
+    assert car["id"] not in {item["id"] for item in listed}
+    in_november = client.get(
+        f"{BASE}/entries", params={"month": "2026-11", "tag": "纽约旅游"}
+    ).json()
+    assert [item["id"] for item in in_november] == [november["id"], income["id"]]
+
+    assert client.get(f"{BASE}/totals", params={"tag": "纽约旅游"}).json() == [
+        {
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 3_500,
+            "balance_cents": -3_500,
+            "entry_count": 2,
+        },
+        {
+            "currency": "USD",
+            "income_cents": 800,
+            "expense_cents": 0,
+            "balance_cents": 800,
+            "entry_count": 1,
+        },
+    ]
+    assert client.get(f"{BASE}/daily", params={"tag": "纽约旅游"}).json() == [
+        {
+            "date": "2026-11-20",
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 2_500,
+            "balance_cents": -2_500,
+            "entry_count": 1,
+        },
+        {
+            "date": "2026-11-01",
+            "currency": "USD",
+            "income_cents": 800,
+            "expense_cents": 0,
+            "balance_cents": 800,
+            "entry_count": 1,
+        },
+        {
+            "date": "2026-10-02",
+            "currency": "CNY",
+            "income_cents": 0,
+            "expense_cents": 1_000,
+            "balance_cents": -1_000,
+            "entry_count": 1,
+        },
+    ]
+    assert client.get(f"{BASE}/daily", params={"tag": "   "}).status_code == 422
+    assert client.get(f"{BASE}/daily", params={"tag": "#"}).status_code == 422
+    assert client.get(f"{BASE}/entries", params={"tag": "不存在"}).json() == []
+
+
+def test_ledger_tag_usage_totals_and_order(client: TestClient) -> None:
+    """标签统计按最近使用倒序，同一天再按标签名；各币种支出收入分开。"""
+
+    create(
+        client,
+        occurred_on="2026-10-02",
+        amount_cents=1_000,
+        category="交通",
+        tags=["纽约旅游"],
+    )
+    create(
+        client,
+        occurred_on="2026-11-20",
+        amount_cents=2_500,
+        category="餐饮",
+        tags=["纽约旅游", "周末度假"],
+    )
+    create(
+        client,
+        occurred_on="2026-11-01",
+        kind="income",
+        amount_cents=800,
+        currency="USD",
+        category="工资",
+        tags=["纽约旅游"],
+    )
+    create(
+        client,
+        occurred_on="2026-09-01",
+        amount_cents=3_000,
+        category="购物",
+        tags=["买车"],
+    )
+
+    usage = client.get(f"{BASE}/tags")
+    assert usage.status_code == 200, usage.text
+    assert usage.json() == [
+        {
+            "tag": "周末度假",
+            "entry_count": 1,
+            "first_on": "2026-11-20",
+            "last_on": "2026-11-20",
+            "totals": [
+                {
+                    "currency": "CNY",
+                    "income_cents": 0,
+                    "expense_cents": 2_500,
+                    "balance_cents": -2_500,
+                    "entry_count": 1,
+                }
+            ],
+        },
+        {
+            "tag": "纽约旅游",
+            "entry_count": 3,
+            "first_on": "2026-10-02",
+            "last_on": "2026-11-20",
+            "totals": [
+                {
+                    "currency": "CNY",
+                    "income_cents": 0,
+                    "expense_cents": 3_500,
+                    "balance_cents": -3_500,
+                    "entry_count": 2,
+                },
+                {
+                    "currency": "USD",
+                    "income_cents": 800,
+                    "expense_cents": 0,
+                    "balance_cents": 800,
+                    "entry_count": 1,
+                },
+            ],
+        },
+        {
+            "tag": "买车",
+            "entry_count": 1,
+            "first_on": "2026-09-01",
+            "last_on": "2026-09-01",
+            "totals": [
+                {
+                    "currency": "CNY",
+                    "income_cents": 0,
+                    "expense_cents": 3_000,
+                    "balance_cents": -3_000,
+                    "entry_count": 1,
+                }
+            ],
+        },
+    ]
+
+
+def test_ledger_tags_are_account_scoped(client: TestClient) -> None:
+    """别的账号看不到这条流水的标签，也不能用同名标签筛出它。"""
+
+    owned = create(client, tags=["纽约旅游"], amount_cents=1_200)
+    other = other_account_headers(client)
+    assert client.get(f"{BASE}/tags").status_code == 401
+    assert client.get(f"{BASE}/tags", headers=other).json() == []
+    assert (
+        client.get(f"{BASE}/entries", params={"tag": "纽约旅游"}, headers=other).json()
+        == []
+    )
+    assert (
+        client.get(f"{BASE}/totals", params={"tag": "纽约旅游"}, headers=other).json()
+        == []
+    )
+    theirs = client.post(
+        f"{BASE}/entries",
+        json=entry(tags=["纽约旅游"], amount_cents=50, category="餐饮"),
+        headers=other,
+    )
+    assert theirs.status_code == 201, theirs.text
+    visible = client.get(f"{BASE}/tags", headers=other).json()
+    assert [item["tag"] for item in visible] == ["纽约旅游"]
+    assert visible[0]["entry_count"] == 1
+    assert visible[0]["totals"][0]["expense_cents"] == 50
+    client.app.state.settings = replace(client.app.state.settings, auth_dev_mode=True)
+    mine = client.get(f"{BASE}/tags").json()
+    assert [item["tag"] for item in mine] == ["纽约旅游"]
+    assert mine[0]["entry_count"] == 1
+    assert mine[0]["totals"][0]["expense_cents"] == 1_200
+    listed = client.get(f"{BASE}/entries", params={"tag": "纽约旅游"}).json()
+    assert [item["id"] for item in listed] == [owned["id"]]

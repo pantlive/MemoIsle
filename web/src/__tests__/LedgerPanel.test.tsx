@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerDaily, getLedgerSummary, getLedgerTotals,
-  listLedgerCategories, listLedgerEntries, quickCreateLedgerEntry, recognizeLedgerImage,
+  listLedgerCategories, listLedgerEntries, listLedgerTags, quickCreateLedgerEntry, recognizeLedgerImage,
   updateLedgerEntry,
 } from "../api";
 import { compressImageIfNeeded } from "../imageCompression";
@@ -15,7 +15,7 @@ import type { LedgerEntry, LedgerImageDraft } from "../types";
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
   createLedgerEntry: vi.fn(), deleteLedgerEntry: vi.fn(), getLedgerDaily: vi.fn(), getLedgerSummary: vi.fn(),
-  getLedgerTotals: vi.fn(), listLedgerCategories: vi.fn(), listLedgerEntries: vi.fn(),
+  getLedgerTotals: vi.fn(), listLedgerCategories: vi.fn(), listLedgerEntries: vi.fn(), listLedgerTags: vi.fn(),
   quickCreateLedgerEntry: vi.fn(), recognizeLedgerImage: vi.fn(), updateLedgerEntry: vi.fn(),
 }));
 
@@ -38,7 +38,7 @@ vi.mock("../imageCompression", () => ({
 const entry: LedgerEntry = {
   id: "11111111-1111-4111-8111-111111111111", version: 3, kind: "expense",
   amount_cents: 2550, currency: "CNY", occurred_on: "2026-11-03", category: "餐饮",
-  account: "现金", note: "午饭", created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z",
+  account: "现金", note: "午饭", tags: [], created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z",
 };
 let container: HTMLDivElement;
 let root: Root;
@@ -72,6 +72,7 @@ beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.open = false; });
   vi.mocked(listLedgerEntries).mockResolvedValue([entry]);
   vi.mocked(listLedgerCategories).mockResolvedValue([{ kind: "expense", category: "餐饮", entry_count: 1 }]);
+  vi.mocked(listLedgerTags).mockResolvedValue([]);
   vi.mocked(getLedgerSummary).mockResolvedValue({ month: "2026-11", totals: [{ currency: "CNY", income_cents: 0, expense_cents: 2550, balance_cents: -2550, entry_count: 1 }], categories: [] });
   vi.mocked(getLedgerTotals).mockResolvedValue([]);
   vi.mocked(getLedgerDaily).mockResolvedValue([]);
@@ -107,7 +108,7 @@ describe("记账界面", () => {
     await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     expect(updateLedgerEntry).toHaveBeenCalledWith(entry.id, {
       kind: "expense", amount_cents: 2550, currency: "CNY", occurred_on: "2026-11-03",
-      category: "餐饮", account: "现金", note: "午饭",
+      category: "餐饮", account: "现金", note: "午饭", tags: [],
     }, 3);
     expect(createLedgerEntry).not.toHaveBeenCalled();
     expect(container.querySelector("dialog")).toBeNull();
@@ -202,7 +203,7 @@ describe("记账界面", () => {
     const today = isoDateOf();
     const draft: LedgerImageDraft = {
       kind: "expense", amount_cents: 6000, currency: "CNY", occurred_on: today,
-      category: "餐饮", account: "微信", note: "图片：星巴克", parsed_by: "vision",
+      category: "餐饮", account: "微信", note: "图片：星巴克", tags: [], parsed_by: "vision",
     };
     vi.mocked(recognizeLedgerImage).mockResolvedValue(draft);
     const saved: LedgerEntry = {
@@ -230,7 +231,7 @@ describe("记账界面", () => {
     });
     expect(createLedgerEntry).toHaveBeenCalledWith({
       kind: "expense", amount_cents: 6000, currency: "CNY", occurred_on: today,
-      category: "餐饮", account: "微信", note: "图片：星巴克",
+      category: "餐饮", account: "微信", note: "图片：星巴克", tags: [],
     });
     expect(container.querySelector("dialog")).toBeNull();
   });
@@ -273,6 +274,44 @@ describe("记账界面", () => {
     expect(container.querySelector("#ledger-quick-error")?.textContent).toBe("还没有配置图片记账识别");
     expect(container.querySelector("dialog")).toBeNull();
     expect(createLedgerEntry).not.toHaveBeenCalled();
+  });
+
+  it("filters across months when a tag is selected", async () => {
+    vi.mocked(listLedgerTags).mockResolvedValue([{
+      tag: "纽约旅游", entry_count: 2, first_on: "2026-10-02", last_on: "2026-11-20",
+      totals: [{ currency: "CNY", income_cents: 0, expense_cents: 3500, balance_cents: -3500, entry_count: 2 }],
+    }]);
+    await act(async () => root.render(<LedgerPanel />));
+    expect(container.textContent).toContain("标签统计");
+    expect(container.textContent).toContain("支出 ¥35.00");
+    const select = container.querySelector<HTMLSelectElement>('[aria-label="流水标签"]')!;
+    expect(select).toBeTruthy();
+    await act(async () => {
+      select.value = "纽约旅游";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(listLedgerEntries).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "纽约旅游" }));
+    expect(vi.mocked(listLedgerEntries).mock.lastCall?.[0]?.month).toBeUndefined();
+    expect(getLedgerDaily).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "纽约旅游" }));
+    expect(vi.mocked(getLedgerDaily).mock.lastCall?.[0]?.month).toBeUndefined();
+    expect(getLedgerTotals).toHaveBeenCalledWith(expect.objectContaining({ tag: "纽约旅游" }));
+    expect(container.textContent).toContain("在全部月份中查看标签“纽约旅游”");
+  });
+
+  it("submits tags typed into the editor", async () => {
+    vi.mocked(updateLedgerEntry).mockResolvedValue(entry);
+    await act(async () => root.render(<LedgerPanel />));
+    await click("编辑");
+    const dialog = container.querySelector("dialog")!;
+    const input = dialog.querySelector<HTMLInputElement>('input[aria-label="标签"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " #纽约旅游，买车、买车 ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(updateLedgerEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({
+      tags: ["纽约旅游", "买车"],
+    }), 3);
   });
 
   it("filters the list from a category subtotal and shows filtered totals", async () => {

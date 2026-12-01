@@ -138,6 +138,8 @@
     <string name="ledger_error_category">分类需为 1–30 个字。</string>
     <string name="ledger_error_account">账户最多 30 个字。</string>
     <string name="ledger_error_note">备注最多 500 个字。</string>
+    <string name="ledger_error_tags_count">最多 10 个标签。</string>
+    <string name="ledger_error_tag_length">每个标签最多 20 个字。</string>
     <string name="relay_device_web">网页</string>
     <string name="relay_device_android">手机</string>
     <string name="relay_error_text_empty">请输入要发送的内容。</string>
@@ -501,6 +503,16 @@
     <string name="ledger_search_clear">清空搜索</string>
     <string name="ledger_search_scope">在全部月份中搜索“%1$s”</string>
     <string name="ledger_search_empty">没有找到匹配的流水</string>
+    <string name="ledger_tag_label">标签（选填）</string>
+    <string name="ledger_tag_hint">如：纽约旅游、买车</string>
+    <string name="ledger_tag_stats">标签统计</string>
+    <string name="ledger_tag_stats_collapse">收起标签统计</string>
+    <string name="ledger_tag_stats_expand">展开标签统计</string>
+    <string name="ledger_tag_filter">筛选标签 %1$s</string>
+    <string name="ledger_tag_amounts">%1$s 支出 %2$s · 收入 %3$s</string>
+    <string name="ledger_tag_range">%1$s 至 %2$s</string>
+    <string name="ledger_all_tags">全部标签</string>
+    <string name="ledger_tag_scope">在全部月份中查看标签“%1$s”</string>
     <plurals name="ledger_month_entry_count">
         <item quantity="other">本月 · %1$s 笔</item>
     </plurals>

@@ -146,6 +146,7 @@ def test_parse_keeps_stripped_sentence_as_note() -> None:
         "category": "餐饮",
         "account": None,
         "note": "今天早饭花了10元",
+        "tags": [],
     }
 
 

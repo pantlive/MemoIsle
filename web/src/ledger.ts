@@ -13,6 +13,8 @@ export const LEDGER_DEFAULT_CURRENCY = "CNY";
 export const LEDGER_CATEGORY_MAX_LENGTH = 30;
 export const LEDGER_ACCOUNT_MAX_LENGTH = 30;
 export const LEDGER_NOTE_MAX_LENGTH = 500;
+export const LEDGER_TAG_MAX_LENGTH = 20;
+export const LEDGER_MAX_TAGS = 10;
 
 export const LEDGER_CURRENCIES = ["CNY", "USD", "EUR", "HKD", "JPY", "GBP"] as const;
 
@@ -194,6 +196,26 @@ export function formatDayHeader(isoDate: string): string {
   if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return isoDate;
   if (getLanguage() === "zh") return `${month}月${day}日 ${ZH_WEEKDAYS[utc.getUTCDay()]}`;
   return `${EN_WEEKDAYS[utc.getUTCDay()]}, ${EN_MONTHS[month - 1]} ${day}`;
+}
+
+/**
+ * 把输入拆成标签。逗号、顿号和空白都是分隔符。
+ * 去掉首尾空白和开头的 #，丢掉空标签，并按输入顺序去重。超长的仍保留，交给界面提示。
+ */
+export function parseTagsInput(input: string): string[] {
+  const seen: string[] = [];
+  for (const part of input.split(/[,，、\s]+/)) {
+    let text = part.trim();
+    while (text.startsWith("#")) text = text.slice(1).trim();
+    if (!text || seen.includes(text)) continue;
+    seen.push(text);
+  }
+  return seen;
+}
+
+/** 编辑框回填：用顿号把标签接回去，再解析一次得到原来的列表。 */
+export function formatTags(tags: readonly string[] | null | undefined): string {
+  return (tags ?? []).join("、");
 }
 
 /** 新建时的分类候选：预置在前，用过的自定义分类按使用次数追加。 */

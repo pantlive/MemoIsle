@@ -790,6 +790,8 @@ export interface LedgerEntryInput {
   category: string;
   account: string | null;
   note: string | null;
+  /** 和分类分开，一笔可以挂多个，例如「纽约旅游」。 */
+  tags: string[];
 }
 
 export interface LedgerEntry extends LedgerEntryInput {
@@ -874,4 +876,15 @@ export interface LedgerCategoryUsage {
   kind: LedgerKind;
   category: string;
   entry_count: number;
+}
+
+/** 一个标签跨月份的使用情况和各币种收支。 */
+export interface LedgerTagUsage {
+  tag: string;
+  entry_count: number;
+  /** 最早一笔的日期 YYYY-MM-DD。 */
+  first_on: string;
+  /** 最近一笔的日期 YYYY-MM-DD。 */
+  last_on: string;
+  totals: LedgerCurrencyTotal[];
 }
