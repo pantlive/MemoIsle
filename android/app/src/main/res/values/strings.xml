@@ -309,8 +309,10 @@
     <string name="relay_msg_text_sent">Text sent to the web app. Open \"Transfer\" there within 10 minutes to receive it.</string>
     <string name="relay_msg_file_sent">\"%1$s\" (%2$s) was sent to the web app. Valid for 10 minutes.</string>
     <string name="relay_msg_file_saved">Saved \"%1$s\". It was deleted from the server.</string>
+    <string name="relay_msg_file_saved_downloads">Saved to Downloads: %1$s. It was deleted from the server.</string>
     <string name="relay_msg_image_copied">Image copied to the clipboard and deleted from the server.</string>
     <string name="relay_msg_clipboard_failed_saved">Couldn\'t write to the clipboard; saved \"%1$s\" instead.</string>
+    <string name="relay_msg_clipboard_failed_saved_downloads">Couldn\'t write to the clipboard; saved to Downloads: %1$s.</string>
     <string name="relay_msg_text_copied">Copied to the clipboard; the text was deleted from the server.</string>
     <string name="relay_msg_dismissed">Dismissed.</string>
     <string name="relay_error_gone">This item was already taken or has expired.</string>
@@ -429,6 +431,7 @@
     <string name="relay_ui_copying">Copying…</string>
     <string name="relay_ui_copy_image">Copy image</string>
     <string name="relay_ui_saving">Saving…</string>
+    <string name="relay_ui_save_as">Save as…</string>
     <string name="relay_ui_dismiss">Dismiss</string>
     <string name="relay_item_meta">From %1$s · %2$s · %3$s left</string>
 

@@ -117,4 +117,42 @@ class RelayTest {
             relayClipboardImageName("image/jpeg", calendar.timeInMillis),
         )
     }
+
+    @Test
+    fun buildsSafeDownloadFileNames() {
+        assertEquals("foo_bar_baz.txt", relayDownloadFileName("foo/bar:baz.txt", "text/plain"))
+        assertEquals(
+            "a_b_c_d_e_f_g_h_i.txt",
+            relayDownloadFileName("a\\b:c*d?e\"f<g>h|i.txt", null),
+        )
+        assertEquals("ok_name.pdf", relayDownloadFileName("ok\nname.pdf", "application/pdf"))
+        assertEquals("memoisle-relay", relayDownloadFileName(null, null))
+        assertEquals("memoisle-relay", relayDownloadFileName("   ...  ", "application/pdf"))
+        assertEquals("memoisle-relay", relayDownloadFileName("", "application/octet-stream"))
+        assertEquals("photo.png", relayDownloadFileName("photo", "image/png"))
+        assertEquals("memoisle-relay.jpg", relayDownloadFileName(null, "image/jpeg"))
+        assertEquals("shot.webp", relayDownloadFileName("shot", "image/webp; charset=binary"))
+        assertEquals("already.png", relayDownloadFileName("already.png", "image/png"))
+
+        val longName = "文档".repeat(80) + ".pdf"
+        val truncated = relayDownloadFileName(longName, "application/pdf")
+        assertTrue(truncated.endsWith(".pdf"))
+        assertTrue(truncated.length <= 120)
+        assertTrue(truncated.startsWith("文档"))
+
+        val longImage = "a".repeat(200)
+        val imageName = relayDownloadFileName(longImage, "image/png")
+        assertTrue(imageName.endsWith(".png"))
+        assertTrue(imageName.length <= 120)
+    }
+
+    @Test
+    fun normalizesDownloadMimeType() {
+        assertEquals("image/png", relayDownloadMimeType("image/png; charset=x"))
+        assertEquals("image/jpeg", relayDownloadMimeType("  image/jpeg  "))
+        assertEquals("application/pdf", relayDownloadMimeType("application/pdf"))
+        assertEquals("application/octet-stream", relayDownloadMimeType(null))
+        assertEquals("application/octet-stream", relayDownloadMimeType(""))
+        assertEquals("application/octet-stream", relayDownloadMimeType("  ; charset=x"))
+    }
 }

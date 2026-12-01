@@ -104,6 +104,36 @@ fun relayImageExtension(mime: String?): String = when (
     else -> "png"
 }
 
+private const val RELAY_DOWNLOAD_NAME_MAX = 120
+private const val RELAY_DOWNLOAD_NAME_DEFAULT = "memoisle-relay"
+private val RELAY_UNSAFE_FILENAME = Regex("""[/\\:*?"<>|\p{Cntrl}]""")
+
+/** 写入「下载」文件夹用的安全文件名：去掉非法字符，过长时截断并保留扩展名。 */
+fun relayDownloadFileName(filename: String?, mimeType: String?): String {
+    var name = filename.orEmpty().replace(RELAY_UNSAFE_FILENAME, "_").trim().trim('.')
+    if (name.isEmpty()) name = RELAY_DOWNLOAD_NAME_DEFAULT
+    val mime = mimeType.orEmpty().substringBefore(';').trim()
+    val isImage = mime.startsWith("image/", ignoreCase = true)
+    val extension = name.substringAfterLast('.', missingDelimiterValue = "")
+    if (isImage && extension.isEmpty()) {
+        name = "$name.${relayImageExtension(mimeType)}"
+    }
+    if (name.length <= RELAY_DOWNLOAD_NAME_MAX) return name
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.lastIndex) return name.take(RELAY_DOWNLOAD_NAME_MAX)
+    val ext = name.substring(dot)
+    val maxStem = (RELAY_DOWNLOAD_NAME_MAX - ext.length).coerceAtLeast(1)
+    val stem = name.take(maxStem).trimEnd('.', ' ').ifEmpty { RELAY_DOWNLOAD_NAME_DEFAULT }
+    val combined = stem + ext
+    return if (combined.length <= RELAY_DOWNLOAD_NAME_MAX) combined else combined.take(RELAY_DOWNLOAD_NAME_MAX)
+}
+
+/** MediaStore 只要主类型，空值按通用二进制处理。 */
+fun relayDownloadMimeType(mimeType: String?): String {
+    val trimmed = mimeType.orEmpty().substringBefore(';').trim()
+    return trimmed.ifEmpty { "application/octet-stream" }
+}
+
 fun relayClipboardImageName(mimeType: String?, timeMillis: Long): String {
     val stamp = Instant.ofEpochMilli(timeMillis)
         .atZone(ZoneId.systemDefault())
