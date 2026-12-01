@@ -2585,6 +2585,8 @@ LEDGER_DEFAULT_CURRENCY = "CNY"
 LEDGER_CATEGORY_MAX_LENGTH = 30
 LEDGER_ACCOUNT_MAX_LENGTH = 30
 LEDGER_NOTE_MAX_LENGTH = 500
+LEDGER_TAG_MAX_LENGTH = 20
+LEDGER_MAX_TAGS = 10
 LEDGER_MIN_DATE = date(1900, 1, 1)
 LEDGER_MAX_DATE = date(2100, 12, 31)
 _LEDGER_CURRENCY_PATTERN = re.compile(r"[A-Z]{3}")
@@ -2608,6 +2610,31 @@ def _ledger_date_in_range(value: date) -> date:
     if not LEDGER_MIN_DATE <= value <= LEDGER_MAX_DATE:
         raise ValueError("日期超出可记录范围")
     return value
+
+
+def normalize_ledger_tags(value: object) -> list[str]:
+    """去掉首尾空白和开头的 #，丢掉空标签，并按输入顺序去重。"""
+
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("标签必须是列表")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("标签必须是文本")
+        text = item.strip()
+        while text.startswith("#"):
+            text = text[1:].strip()
+        if not text:
+            continue
+        if len(text) > LEDGER_TAG_MAX_LENGTH:
+            raise ValueError(f"标签最多 {LEDGER_TAG_MAX_LENGTH} 个字")
+        if text not in cleaned:
+            cleaned.append(text)
+    if len(cleaned) > LEDGER_MAX_TAGS:
+        raise ValueError(f"最多 {LEDGER_MAX_TAGS} 个标签")
+    return cleaned
 
 
 def _optional_ledger_text(value: object, limit: int, name: str) -> str | None:
@@ -2634,6 +2661,7 @@ class LedgerEntryFields(BaseModel):
     category: str
     account: str | None = None
     note: str | None = None
+    tags: list[str] = []
 
     @field_validator("currency", mode="before")
     @classmethod
@@ -2685,6 +2713,13 @@ class LedgerEntryFields(BaseModel):
 
         return _optional_ledger_text(value, LEDGER_NOTE_MAX_LENGTH, "备注")
 
+    @field_validator("tags", mode="before")
+    @classmethod
+    def validate_tags(cls, value: object) -> list[str]:
+        """标签可选；不传或传空时记成没有标签。"""
+
+        return normalize_ledger_tags(value)
+
 
 class LedgerEntryCreate(LedgerEntryFields):
     """新记一笔。"""
@@ -2709,6 +2744,7 @@ class LedgerEntryRead(BaseModel):
     category: str
     account: str | None
     note: str | None
+    tags: list[str]
     version: int
     created_at: datetime
     updated_at: datetime
@@ -2778,6 +2814,16 @@ class LedgerCategoryUsage(BaseModel):
     kind: LedgerKind
     category: str
     entry_count: int
+
+
+class LedgerTagUsage(BaseModel):
+    """一个标签跨月份的使用情况和各币种收支。"""
+
+    tag: str
+    entry_count: int
+    first_on: date
+    last_on: date
+    totals: list[LedgerCurrencyTotal]
 
 
 LEDGER_QUICK_TEXT_MAX_LENGTH = 200

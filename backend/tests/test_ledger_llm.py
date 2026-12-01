@@ -127,6 +127,7 @@ def test_parses_model_json_and_sends_expected_request() -> None:
         "category": "餐饮",
         "account": None,
         "note": SENTENCE,
+        "tags": [],
     }
     [request] = recorder.requests
     assert str(request.url) == "http://127.0.0.1:11434/v1/chat/completions"

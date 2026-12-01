@@ -1467,6 +1467,39 @@ class LedgerEntry(Base):
         default=utc_now,
         onupdate=utc_now,
     )
+    tag_links: Mapped[list[LedgerEntryTag]] = relationship(
+        back_populates="entry",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="LedgerEntryTag.position",
+    )
+
+    @property
+    def tags(self) -> list[str]:
+        """按填写顺序返回标签名，供接口直接读取。"""
+
+        return [link.tag for link in self.tag_links]
+
+
+class LedgerEntryTag(Base):
+    """一笔流水上的一个标签。标签和分类分开，一笔可以挂多个。"""
+
+    __tablename__ = "ledger_entry_tag"
+    __table_args__ = (
+        UniqueConstraint("entry_id", "tag", name="uq_ledger_entry_tag_entry_tag"),
+        Index("ix_ledger_entry_tag_user_tag", "user_id", "tag"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entry_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("ledger_entry.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    tag: Mapped[str] = mapped_column(String(20), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entry: Mapped[LedgerEntry] = relationship(back_populates="tag_links")
 
 
 class BookmarkFolderCategory(Base):

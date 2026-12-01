@@ -115,10 +115,13 @@ import com.memoisle.app.data.formatCents
 import com.memoisle.app.data.formatLedgerDayHeader
 import com.memoisle.app.data.formatLedgerMoney
 import com.memoisle.app.data.formatLedgerSigned
+import com.memoisle.app.data.formatLedgerTags
 import com.memoisle.app.data.groupLedgerEntriesByDate
 import com.memoisle.app.data.ledgerDayHeaderIndexes
 import com.memoisle.app.data.ledgerEntryCardCorners
 import com.memoisle.app.data.ledgerEntrySubtitle
+import com.memoisle.app.data.LedgerTagUsage
+import com.memoisle.app.data.parseLedgerTags
 import com.memoisle.app.data.buildLedgerShareContent
 import com.memoisle.app.data.ledgerExpenseCategories
 import com.memoisle.app.data.ledgerIncomeCategories
@@ -266,8 +269,8 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
         delay(300)
         viewModel.search(searchQuery)
     }
-    // 月份、方向、分类或搜索词变化后，未加载到的日期高亮不再对应同一份列表。
-    LaunchedEffect(state.month, state.kind, state.category, state.query) {
+    // 月份、方向、分类、标签或搜索词变化后，未加载到的日期高亮不再对应同一份列表。
+    LaunchedEffect(state.month, state.kind, state.category, state.tag, state.query) {
         highlightedDay = null
     }
     BackHandler { onClose() }
@@ -285,6 +288,8 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
         hasFilteredTotals = state.filteredTotals != null,
         showEmpty = showEmpty,
         groups = entryGroups,
+        hasTagStats = state.tags.isNotEmpty(),
+        hasTagScope = state.tag.isNotBlank(),
     )
     val dailyByDate = state.daily.groupBy { it.date }
     fun openDay(date: String) {
@@ -296,7 +301,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             scope.launch { listState.animateScrollToItem(index) }
         }
     }
-    val canShare = !disabled && !sharing && state.query.isBlank() && summary != null &&
+    val canShare = !disabled && !sharing && state.query.isBlank() && state.tag.isBlank() && summary != null &&
         !(state.entries.isEmpty() && summary.totals.isEmpty())
     // 识别失败时不清空，方便改一改再记。
     val submitQuick = { viewModel.quickAdd(quickText) { quickText = "" } }
@@ -485,6 +490,19 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     )
                 }
             }
+            if (state.tags.isNotEmpty()) {
+                item(key = "tag-stats") {
+                    Box(Modifier.padding(bottom = 12.dp)) {
+                        LedgerTagStatsCard(
+                            tags = state.tags,
+                            selected = state.tag,
+                            onTagClick = { tag ->
+                                if (!state.busy) viewModel.filterTag(if (state.tag == tag) "" else tag)
+                            },
+                        )
+                    }
+                }
+            }
             if (state.daily.isNotEmpty()) {
                 item(key = "daily-totals") {
                     Box(Modifier.padding(bottom = 12.dp)) {
@@ -532,50 +550,88 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            if (state.tag.isNotBlank()) item {
+                Text(
+                    stringResource(R.string.ledger_tag_scope, state.tag),
+                    modifier = Modifier.padding(bottom = 8.dp),
+                    color = TextMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf(
-                        "" to R.string.ledger_filter_all,
-                        "expense" to R.string.ledger_kind_expense,
-                        "income" to R.string.ledger_kind_income,
-                    ).forEach { (value, label) ->
-                        MemoFilterChip(
-                            label = stringResource(label),
-                            selected = state.kind == value,
-                            onClick = { if (!state.busy) viewModel.filter(value, "") },
-                        )
-                    }
-                    Box {
-                        MemoFilterChip(
-                            label = stringResource(
-                                R.string.ledger_filter_category,
-                                state.category.ifBlank { stringResource(R.string.ledger_filter_all) },
-                            ),
-                            selected = state.category.isNotBlank(),
-                            onClick = { if (!state.busy) categoryExpanded = true },
-                            leadingIcon = Icons.Outlined.ArrowDropDown,
-                        )
-                        DropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.ledger_all_categories)) },
-                                onClick = { categoryExpanded = false; viewModel.filter(state.kind, "") },
+                val tagNames = buildList {
+                    if (state.tag.isNotBlank()) add(state.tag)
+                    state.tags.forEach { usage -> if (usage.tag !in this) add(usage.tag) }
+                }
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(
+                            "" to R.string.ledger_filter_all,
+                            "expense" to R.string.ledger_kind_expense,
+                            "income" to R.string.ledger_kind_income,
+                        ).forEach { (value, label) ->
+                            MemoFilterChip(
+                                label = stringResource(label),
+                                selected = state.kind == value,
+                                onClick = { if (!state.busy) viewModel.filter(value, "") },
                             )
-                            state.categories.filter { state.kind.isBlank() || it.kind == state.kind }
-                                .map { it.category }
-                                .distinct()
-                                .forEach { category ->
-                                    DropdownMenuItem(
-                                        text = { Text(category) },
-                                        onClick = { categoryExpanded = false; viewModel.filter(state.kind, category) },
-                                    )
-                                }
+                        }
+                        Box {
+                            MemoFilterChip(
+                                label = stringResource(
+                                    R.string.ledger_filter_category,
+                                    state.category.ifBlank { stringResource(R.string.ledger_filter_all) },
+                                ),
+                                selected = state.category.isNotBlank(),
+                                onClick = { if (!state.busy) categoryExpanded = true },
+                                leadingIcon = Icons.Outlined.ArrowDropDown,
+                            )
+                            DropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ledger_all_categories)) },
+                                    onClick = { categoryExpanded = false; viewModel.filter(state.kind, "") },
+                                )
+                                state.categories.filter { state.kind.isBlank() || it.kind == state.kind }
+                                    .map { it.category }
+                                    .distinct()
+                                    .forEach { category ->
+                                        DropdownMenuItem(
+                                            text = { Text(category) },
+                                            onClick = { categoryExpanded = false; viewModel.filter(state.kind, category) },
+                                        )
+                                    }
+                            }
+                        }
+                    }
+                    if (tagNames.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MemoFilterChip(
+                                label = stringResource(R.string.ledger_all_tags),
+                                selected = state.tag.isBlank(),
+                                onClick = { if (!state.busy) viewModel.filterTag("") },
+                            )
+                            tagNames.forEach { tag ->
+                                MemoFilterChip(
+                                    label = tag,
+                                    selected = state.tag == tag,
+                                    onClick = {
+                                        if (!state.busy) viewModel.filterTag(if (state.tag == tag) "" else tag)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -591,10 +647,10 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                 EmptyState(
                     icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                     title = stringResource(
-                        if (state.query.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty,
+                        if (state.query.isBlank() && state.tag.isBlank()) R.string.ledger_empty_month else R.string.ledger_search_empty,
                     ),
                     message = stringResource(
-                        if (state.query.isBlank()) R.string.ledger_quick_placeholder else R.string.ledger_search_hint,
+                        if (state.query.isBlank() && state.tag.isBlank()) R.string.ledger_quick_placeholder else R.string.ledger_search_hint,
                     ),
                 )
             }
@@ -629,6 +685,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
             parsedBy = if (editing == null) imageSource else null,
             month = state.month, busy = state.busy, serverError = state.error,
             usedCategories = state.categories.map { it.kind to it.category },
+            usedTags = state.tags.map { it.tag },
             onDismiss = { editorOpen = false },
             onSave = { input -> viewModel.save(editing, input) { editorOpen = false } },
             onDelete = editing?.let { entry ->
@@ -807,6 +864,82 @@ private fun LedgerFilteredTotalsCard(totals: List<LedgerCurrencyTotal>) {
 }
 
 @Composable
+private fun LedgerTagStatsCard(
+    tags: List<LedgerTagUsage>,
+    selected: String,
+    onTagClick: (String) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        border = BorderStroke(1.dp, Border),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                colors = ButtonDefaults.textButtonColors(contentColor = TextMuted),
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(stringResource(R.string.ledger_tag_stats))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.ledger_tag_stats_collapse else R.string.ledger_tag_stats_expand,
+                    ),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded) {
+                tags.forEach { usage ->
+                    val isSelected = selected == usage.tag
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(if (isSelected) TealSoft else Color.Transparent, RoundedCornerShape(8.dp))
+                            .clickable(
+                                onClickLabel = stringResource(R.string.ledger_tag_filter, usage.tag),
+                                role = Role.Button,
+                                onClick = { onTagClick(usage.tag) },
+                            )
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                    ) {
+                        Text(
+                            usage.tag,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) DeepTeal else TextStrong,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        usage.totals.forEach { total ->
+                            Text(
+                                stringResource(
+                                    R.string.ledger_tag_amounts,
+                                    total.currency,
+                                    formatCents(total.expenseCents),
+                                    formatCents(total.incomeCents),
+                                ),
+                                color = TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.ledger_tag_range, usage.firstOn, usage.lastOn),
+                            color = TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LedgerDayHeader(date: String, totals: List<LedgerDailyTotal>, locale: Locale) {
     Row(
         Modifier
@@ -937,6 +1070,7 @@ private fun LedgerSummaryMetric(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LedgerEntryRow(
     entry: LedgerEntry,
@@ -1020,6 +1154,26 @@ private fun LedgerEntryRow(
                 maxLines = 1,
             )
         }
+        if (entry.data.tags.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.padding(start = 66.dp, end = 14.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                entry.data.tags.forEach { tag ->
+                    Text(
+                        "#$tag",
+                        modifier = Modifier
+                            .background(TealSoft, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        color = DeepTeal,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         if (!isLast) {
             HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = Border)
         }
@@ -1036,6 +1190,7 @@ private fun LedgerEditor(
     busy: Boolean,
     serverError: UiText?,
     usedCategories: List<Pair<String, String>>,
+    usedTags: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (LedgerEntryInput) -> Unit,
     onDelete: (() -> Unit)? = null,
@@ -1050,6 +1205,7 @@ private fun LedgerEditor(
     var date by rememberSaveable { mutableStateOf(seed?.occurredOn ?: if (month == currentLedgerMonth()) LocalDate.now().toString() else "$month-01") }
     var category by rememberSaveable { mutableStateOf(seed?.category ?: defaultExpenseCategory) }
     var account by rememberSaveable { mutableStateOf(seed?.account.orEmpty()) }
+    var tagsText by rememberSaveable { mutableStateOf(formatLedgerTags(seed?.tags.orEmpty())) }
     var note by rememberSaveable { mutableStateOf(seed?.note.orEmpty()) }
     var error by remember { mutableStateOf<UiText?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -1061,7 +1217,7 @@ private fun LedgerEditor(
         if (cents == null) error = UiText.res(R.string.ledger_error_amount_input)
         else {
             val data = LedgerEntryInput(kind, cents, normalizeLedgerCurrency(currency), date.trim(), category.trim(),
-                account.trim().ifBlank { null }, note.trim().ifBlank { null })
+                account.trim().ifBlank { null }, note.trim().ifBlank { null }, parseLedgerTags(tagsText))
             error = ledgerValidationError(data)
             if (error == null) onSave(data)
         }
@@ -1185,6 +1341,35 @@ private fun LedgerEditor(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        OutlinedTextField(
+            value = tagsText,
+            onValueChange = { tagsText = it },
+            label = { Text(stringResource(R.string.ledger_tag_label)) },
+            placeholder = { Text(stringResource(R.string.ledger_tag_hint)) },
+            enabled = !busy,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (usedTags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val selectedTags = parseLedgerTags(tagsText)
+                usedTags.distinct().forEach { tag ->
+                    MemoFilterChip(
+                        label = tag,
+                        selected = tag in selectedTags,
+                        onClick = {
+                            if (busy) return@MemoFilterChip
+                            val current = parseLedgerTags(tagsText).toMutableList()
+                            if (tag in current) current.remove(tag) else current.add(tag)
+                            tagsText = formatLedgerTags(current)
+                        },
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },

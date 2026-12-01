@@ -18,7 +18,7 @@ from app.ledger_llm import (
     parse_with_llm,
 )
 from app.ledger_parser import parse_ledger_sentence
-from app.models import LedgerEntry, User, utc_now
+from app.models import LedgerEntry, LedgerEntryTag, User, utc_now
 from app.schemas import (
     LedgerCategoryTotal,
     LedgerCategoryUsage,
@@ -30,6 +30,8 @@ from app.schemas import (
     LedgerParsedBy,
     LedgerQuickCreate,
     LedgerSummary,
+    LedgerTagUsage,
+    normalize_ledger_tags,
 )
 from app.service import escape_like_pattern
 
@@ -80,6 +82,15 @@ def _query_amount_cents(text: str) -> int | None:
     return int(yuan) * 100 + (int(fraction.ljust(2, "0")) if fraction else 0)
 
 
+def normalize_tag_filter(tag: str | None) -> str | None:
+    """把查询里的标签收成和入库相同的写法；空的或只有 # 时不算筛选。"""
+
+    if tag is None or not tag.strip():
+        return None
+    cleaned = normalize_ledger_tags([tag])
+    return cleaned[0] if cleaned else None
+
+
 def _entry_filters(
     user_id: str,
     *,
@@ -87,8 +98,9 @@ def _entry_filters(
     kind: LedgerKind | None = None,
     category: str | None = None,
     query: str | None = None,
+    tag: str | None = None,
 ) -> list[object]:
-    """按月份、方向、分类和关键词拼出流水筛选条件。"""
+    """按月份、方向、分类、关键词和标签拼出流水筛选条件。"""
 
     conditions: list[object] = [LedgerEntry.user_id == user_id]
     if month is not None:
@@ -111,6 +123,18 @@ def _entry_filters(
         if amount_cents is not None:
             matched = matched | (LedgerEntry.amount_cents == amount_cents)
         conditions.append(matched)
+    cleaned_tag = normalize_tag_filter(tag)
+    if cleaned_tag is not None:
+        # 标签在关联表里，同一账号、标签相等才算命中。
+        conditions.append(
+            select(LedgerEntryTag.id)
+            .where(
+                LedgerEntryTag.entry_id == LedgerEntry.id,
+                LedgerEntryTag.user_id == user_id,
+                LedgerEntryTag.tag == cleaned_tag,
+            )
+            .exists()
+        )
     return conditions
 
 
@@ -122,16 +146,22 @@ def list_entries(
     kind: LedgerKind | None = None,
     category: str | None = None,
     query: str | None = None,
+    tag: str | None = None,
     limit: int = DEFAULT_LIST_LIMIT,
     offset: int = 0,
 ) -> list[LedgerEntry]:
-    """按月份、方向、分类和关键词筛选，按发生日期和记录时间倒序。"""
+    """按月份、方向、分类、关键词和标签筛选，按发生日期和记录时间倒序。"""
 
     statement = (
         select(LedgerEntry)
         .where(
             *_entry_filters(
-                user_id, month=month, kind=kind, category=category, query=query
+                user_id,
+                month=month,
+                kind=kind,
+                category=category,
+                query=query,
+                tag=tag,
             )
         )
         .order_by(
@@ -177,7 +207,7 @@ def create_entry(
         version=1,
         created_at=now,
         updated_at=now,
-        **payload.model_dump(),
+        **payload.model_dump(exclude={"tags"}),
     )
     result = session.execute(
         insert(LedgerEntry).from_select(
@@ -190,8 +220,52 @@ def create_entry(
     if result.rowcount == 0:
         session.rollback()
         raise LedgerLimitError
+    _insert_tags(session, user_id, entry_id, payload.tags)
     commit_with_retry(session)
     return _get_entry(session, user_id, entry_id)
+
+
+def _insert_tags(
+    session: Session, user_id: str, entry_id: str, tags: list[str]
+) -> None:
+    """在同一事务里写入标签行。空列表不插。"""
+
+    if not tags:
+        return
+    session.execute(
+        insert(LedgerEntryTag),
+        [
+            {
+                "id": str(uuid4()),
+                "entry_id": entry_id,
+                "user_id": user_id,
+                "tag": tag,
+                "position": position,
+            }
+            for position, tag in enumerate(tags)
+        ],
+    )
+
+
+def _replace_entry_tags(entry: LedgerEntry, user_id: str, tags: list[str]) -> None:
+    """按给定顺序整体替换标签。没变的标签沿用原行，避免唯一约束冲突。"""
+
+    current = {link.tag: link for link in entry.tag_links}
+    replaced: list[LedgerEntryTag] = []
+    for position, tag in enumerate(tags):
+        link = current.get(tag)
+        if link is None:
+            link = LedgerEntryTag(
+                id=str(uuid4()),
+                entry_id=entry.id,
+                user_id=user_id,
+                tag=tag,
+                position=position,
+            )
+        else:
+            link.position = position
+        replaced.append(link)
+    entry.tag_links = replaced
 
 
 def create_entry_from_sentence(
@@ -233,8 +307,11 @@ def update_entry(
     entry = _get_entry(session, user_id, entry_id)
     if entry.version != payload.expected_version:
         raise LedgerVersionConflictError(entry)
-    for field, value in payload.model_dump(exclude={"expected_version"}).items():
+    for field, value in payload.model_dump(
+        exclude={"expected_version", "tags"}
+    ).items():
         setattr(entry, field, value)
+    _replace_entry_tags(entry, user_id, payload.tags)
     entry.version += 1
     try:
         commit_with_retry(session)
@@ -277,6 +354,7 @@ def summarize_filtered(
     kind: LedgerKind | None = None,
     category: str | None = None,
     query: str | None = None,
+    tag: str | None = None,
 ) -> list[LedgerCurrencyTotal]:
     """按当前筛选条件统计各币种收入、支出、结余和条数；结余＝收入−支出。"""
 
@@ -289,7 +367,12 @@ def summarize_filtered(
         )
         .where(
             *_entry_filters(
-                user_id, month=month, kind=kind, category=category, query=query
+                user_id,
+                month=month,
+                kind=kind,
+                category=category,
+                query=query,
+                tag=tag,
             )
         )
         .group_by(LedgerEntry.currency, LedgerEntry.kind)
@@ -321,6 +404,7 @@ def summarize_daily(
     kind: LedgerKind | None = None,
     category: str | None = None,
     query: str | None = None,
+    tag: str | None = None,
 ) -> list[LedgerDailyTotal]:
     """按日期和币种统计收入、支出、结余和条数。
 
@@ -337,7 +421,12 @@ def summarize_daily(
         )
         .where(
             *_entry_filters(
-                user_id, month=month, kind=kind, category=category, query=query
+                user_id,
+                month=month,
+                kind=kind,
+                category=category,
+                query=query,
+                tag=tag,
             )
         )
         .group_by(LedgerEntry.occurred_on, LedgerEntry.currency, LedgerEntry.kind)
@@ -443,3 +532,88 @@ def list_categories(session: Session, user_id: str) -> list[LedgerCategoryUsage]
         LedgerCategoryUsage(kind=kind, category=category, entry_count=entry_count)
         for kind, category, entry_count in rows
     ]
+
+
+class _TagBucket:
+    """一个标签在汇总过程中的临时计数。"""
+
+    def __init__(self, first_on: date, last_on: date) -> None:
+        self.entry_count = 0
+        self.first_on = first_on
+        self.last_on = last_on
+        self.currencies: dict[str, dict[str, int]] = {}
+
+    def add(
+        self,
+        currency: str,
+        kind: str,
+        amount: int,
+        count: int,
+        first_on: date,
+        last_on: date,
+    ) -> None:
+        self.entry_count += count
+        if first_on < self.first_on:
+            self.first_on = first_on
+        if last_on > self.last_on:
+            self.last_on = last_on
+        bucket = self.currencies.setdefault(
+            currency, {"income": 0, "expense": 0, "count": 0}
+        )
+        bucket[kind] += amount
+        bucket["count"] += count
+
+    def to_usage(self, tag: str) -> LedgerTagUsage:
+        totals = [
+            LedgerCurrencyTotal(
+                currency=currency,
+                income_cents=values["income"],
+                expense_cents=values["expense"],
+                balance_cents=values["income"] - values["expense"],
+                entry_count=values["count"],
+            )
+            for currency, values in sorted(self.currencies.items())
+        ]
+        return LedgerTagUsage(
+            tag=tag,
+            entry_count=self.entry_count,
+            first_on=self.first_on,
+            last_on=self.last_on,
+            totals=totals,
+        )
+
+
+def list_tags(session: Session, user_id: str) -> list[LedgerTagUsage]:
+    """按标签汇总各币种收支，并给出条数和最早、最晚日期。最近用过的在前。"""
+
+    rows = session.execute(
+        select(
+            LedgerEntryTag.tag,
+            LedgerEntry.currency,
+            LedgerEntry.kind,
+            func.sum(LedgerEntry.amount_cents),
+            func.count(),
+            func.min(LedgerEntry.occurred_on),
+            func.max(LedgerEntry.occurred_on),
+        )
+        .join(LedgerEntry, LedgerEntry.id == LedgerEntryTag.entry_id)
+        .where(
+            LedgerEntryTag.user_id == user_id,
+            LedgerEntry.user_id == user_id,
+        )
+        .group_by(LedgerEntryTag.tag, LedgerEntry.currency, LedgerEntry.kind)
+    ).all()
+
+    grouped: dict[str, _TagBucket] = {}
+    for tag, currency, kind, amount, count, first_on, last_on in rows:
+        bucket = grouped.get(tag)
+        if bucket is None:
+            bucket = _TagBucket(first_on=first_on, last_on=last_on)
+            grouped[tag] = bucket
+        bucket.add(currency, kind, int(amount or 0), int(count), first_on, last_on)
+
+    usages = [bucket.to_usage(tag) for tag, bucket in grouped.items()]
+    # 最近使用在前；同一天按标签名稳定排序。
+    usages.sort(key=lambda item: item.tag)
+    usages.sort(key=lambda item: item.last_on, reverse=True)
+    return usages

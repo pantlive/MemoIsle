@@ -145,6 +145,8 @@
     <string name="ledger_error_category">The category must be 1–30 characters.</string>
     <string name="ledger_error_account">The account can be at most 30 characters.</string>
     <string name="ledger_error_note">The note can be at most 500 characters.</string>
+    <string name="ledger_error_tags_count">Use at most 10 tags.</string>
+    <string name="ledger_error_tag_length">Each tag can be at most 20 characters.</string>
     <string name="relay_device_web">Web</string>
     <string name="relay_device_android">Phone</string>
     <string name="relay_error_text_empty">Enter something to send.</string>
@@ -510,6 +512,16 @@
     <string name="ledger_search_clear">Clear search</string>
     <string name="ledger_search_scope">Searching all months for \"%1$s\"</string>
     <string name="ledger_search_empty">No matching entries</string>
+    <string name="ledger_tag_label">Tags (optional)</string>
+    <string name="ledger_tag_hint">e.g. New York trip, car</string>
+    <string name="ledger_tag_stats">By tag</string>
+    <string name="ledger_tag_stats_collapse">Collapse tag totals</string>
+    <string name="ledger_tag_stats_expand">Expand tag totals</string>
+    <string name="ledger_tag_filter">Filter tag %1$s</string>
+    <string name="ledger_tag_amounts">%1$s expense %2$s · income %3$s</string>
+    <string name="ledger_tag_range">%1$s to %2$s</string>
+    <string name="ledger_all_tags">All tags</string>
+    <string name="ledger_tag_scope">Showing tag \"%1$s\" across all months</string>
     <plurals name="ledger_month_entry_count">
         <item quantity="one">This month · %1$s entry</item>
         <item quantity="other">This month · %1$s entries</item>

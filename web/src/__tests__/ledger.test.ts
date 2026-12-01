@@ -11,11 +11,13 @@ import {
   formatMoney,
   formatMonthLabel,
   formatSignedAmount,
+  formatTags,
   groupEntriesByDate,
   isValidMonth,
   isoDateOf,
   monthOf,
   parseAmountToCents,
+  parseTagsInput,
   shiftMonth,
 } from "../ledger";
 import type { LedgerEntry } from "../types";
@@ -112,7 +114,7 @@ describe("months", () => {
 function dayEntry(id: string, occurredOn: string): LedgerEntry {
   return {
     id, version: 1, kind: "expense", amount_cents: 100, currency: "CNY", occurred_on: occurredOn,
-    category: "餐饮", account: null, note: null, created_at: "2026-11-26T00:00:00Z", updated_at: "2026-11-26T00:00:00Z",
+    category: "餐饮", account: null, note: null, tags: [], created_at: "2026-11-26T00:00:00Z", updated_at: "2026-11-26T00:00:00Z",
   };
 }
 
@@ -129,6 +131,21 @@ describe("groupEntriesByDate", () => {
     const later = dayEntry("e", "2026-11-26");
     expect(groupEntriesByDate([early, later]).map((group) => group.date)).toEqual(["2026-11-03", "2026-11-26"]);
     expect(groupEntriesByDate([])).toEqual([]);
+  });
+});
+
+describe("parseTagsInput", () => {
+  it("splits on commas, enumeration marks and spaces, then strips hashes and duplicates", () => {
+    expect(parseTagsInput(" #纽约旅游，买车、买车  周末度假 ")).toEqual(["纽约旅游", "买车", "周末度假"]);
+    expect(parseTagsInput("# #买车")).toEqual(["买车"]);
+    expect(parseTagsInput("")).toEqual([]);
+    expect(parseTagsInput("#")).toEqual([]);
+    expect(parseTagsInput("  ，、  ")).toEqual([]);
+    expect(parseTagsInput("买车,买车")).toEqual(["买车"]);
+    expect(parseTagsInput("纽约旅游 买车")).toEqual(["纽约旅游", "买车"]);
+    expect(formatTags(["纽约旅游", "买车"])).toBe("纽约旅游、买车");
+    expect(parseTagsInput(formatTags(["纽约旅游", "买车"]))).toEqual(["纽约旅游", "买车"]);
+    expect(formatTags(null)).toBe("");
   });
 });
 

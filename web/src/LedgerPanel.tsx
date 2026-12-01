@@ -2,18 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import {
   ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerDaily, getLedgerSummary, getLedgerTotals,
-  listLedgerCategories, listLedgerEntries, quickCreateLedgerEntry, recognizeLedgerImage,
+  listLedgerCategories, listLedgerEntries, listLedgerTags, quickCreateLedgerEntry, recognizeLedgerImage,
   updateLedgerEntry,
 } from "./api";
 import Icon from "./Icon";
 import { compressImageIfNeeded } from "./imageCompression";
 import {
   categoryOptions, centsToAmountInput, formatDayHeader, formatEntryDate, formatMoney, formatMonthLabel,
-  formatSignedAmount, groupEntriesByDate, isoDateOf, LEDGER_CURRENCIES, ledgerKindLabels, monthOf,
-  parseAmountToCents, shiftMonth,
+  formatSignedAmount, formatTags, groupEntriesByDate, isoDateOf, LEDGER_CURRENCIES, LEDGER_MAX_TAGS,
+  LEDGER_TAG_MAX_LENGTH, ledgerKindLabels, monthOf, parseAmountToCents, parseTagsInput, shiftMonth,
 } from "./ledger";
 import type {
-  LedgerCategoryUsage, LedgerCurrencyTotal, LedgerDailyTotal, LedgerEntry, LedgerEntryInput, LedgerImageParsedBy, LedgerKind, LedgerSummary,
+  LedgerCategoryUsage, LedgerCurrencyTotal, LedgerDailyTotal, LedgerEntry, LedgerEntryInput, LedgerImageParsedBy, LedgerKind, LedgerSummary, LedgerTagUsage,
 } from "./types";
 import { t } from "./i18n";
 import { useI18n } from "./I18nProvider";
@@ -46,13 +46,14 @@ interface MutationOptions<T> {
   onError?: (message: string) => void;
 }
 
-function LedgerEditor({ entry, draft = null, parsedBy = null, month, categories, busy, error, onClose, onSave }: {
+function LedgerEditor({ entry, draft = null, parsedBy = null, month, categories, tagOptions, busy, error, onClose, onSave }: {
   entry: LedgerEntry | null;
   /** 图片识别出的草稿；有 entry 时忽略，保存仍走新建。 */
   draft?: LedgerEntryInput | null;
   parsedBy?: LedgerImageParsedBy | null;
   month: string;
   categories: LedgerCategoryUsage[];
+  tagOptions: string[];
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -68,6 +69,7 @@ function LedgerEditor({ entry, draft = null, parsedBy = null, month, categories,
   const [category, setCategory] = useState(initial?.category ?? t("餐饮"));
   const [account, setAccount] = useState(initial?.account ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
+  const [tagsText, setTagsText] = useState(formatTags(initial?.tags));
   const [validation, setValidation] = useState("");
 
   useEffect(() => {
@@ -88,9 +90,14 @@ function LedgerEditor({ entry, draft = null, parsedBy = null, month, categories,
       setValidation(t("请填写分类和三位字母币种。"));
       return;
     }
+    const tags = parseTagsInput(tagsText);
+    if (tags.length > LEDGER_MAX_TAGS || tags.some((tag) => [...tag].length > LEDGER_TAG_MAX_LENGTH)) {
+      setValidation(t("标签最多 10 个，每个最多 20 个字。"));
+      return;
+    }
     setValidation("");
     onSave({ kind, amount_cents: cents, currency: currency.trim().toUpperCase(), occurred_on: date,
-      category: category.trim(), account: account.trim() || null, note: note.trim() || null });
+      category: category.trim(), account: account.trim() || null, note: note.trim() || null, tags });
   }
 
   return <dialog ref={dialog} className="ledger-dialog" aria-labelledby="ledger-editor-title"
@@ -110,6 +117,8 @@ function LedgerEditor({ entry, draft = null, parsedBy = null, month, categories,
         <label>{t("分类")}<input list="ledger-category-options" value={category} onChange={(event) => setCategory(event.target.value)} maxLength={30} required /></label>
         <datalist id="ledger-category-options">{categoryOptions(kind, categories).map((value) => <option key={value} value={value} />)}</datalist>
         <label>{t("账户（选填）")}<input value={account} onChange={(event) => setAccount(event.target.value)} maxLength={30} placeholder={t("如现金、银行卡")} /></label>
+        <label className="ledger-wide">{t("标签（选填）")}<input aria-label={t("标签")} list="ledger-tag-options" value={tagsText} onChange={(event) => setTagsText(event.target.value)} placeholder={t("如：纽约旅游、买车")} /></label>
+        <datalist id="ledger-tag-options">{tagOptions.map((value) => <option key={value} value={value} />)}</datalist>
         <label className="ledger-wide">{t("备注（选填）")}<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} rows={3} /></label>
       </fieldset>
       {(validation || error) && <p role="alert" className="ledger-error">{validation || error}</p>}
@@ -123,6 +132,7 @@ export default function LedgerPanel() {
   const [month, setMonth] = useState(monthOf);
   const [kind, setKind] = useState<LedgerKind | "">("");
   const [category, setCategory] = useState("");
+  const [tag, setTag] = useState("");
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
@@ -131,6 +141,7 @@ export default function LedgerPanel() {
   const [daily, setDaily] = useState<LedgerDailyTotal[]>([]);
   const [highlightedDay, setHighlightedDay] = useState("");
   const [categories, setCategories] = useState<LedgerCategoryUsage[]>([]);
+  const [tagUsages, setTagUsages] = useState<LedgerTagUsage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -161,25 +172,29 @@ export default function LedgerPanel() {
     // 切换月份或筛选时立即移除旧数据，避免把上月金额当成当月。
     setEntries([]); setSummary(null); setFilteredTotals(null); setDaily([]); setHighlightedDay(""); setHasMore(false);
     try {
+      const crossMonth = Boolean(appliedQuery || tag);
       const filters = {
-        ...(appliedQuery ? { query: appliedQuery } : { month }),
-        kind: kind || undefined, category: category || undefined,
+        ...(crossMonth ? {} : { month }),
+        kind: kind || undefined, category: category || undefined, ...(appliedQuery ? { query: appliedQuery } : {}),
+        ...(tag ? { tag } : {}),
       };
-      const [rows, totals, used, filtered, days] = await Promise.all([
+      const hasFilter = Boolean(kind || category || appliedQuery || tag);
+      const [rows, totals, used, tags, filtered, days] = await Promise.all([
         listLedgerEntries({ ...filters, limit: PAGE_SIZE }),
-        getLedgerSummary(month), listLedgerCategories(),
-        kind || category || appliedQuery ? getLedgerTotals(filters) : Promise.resolve(null),
+        getLedgerSummary(month), listLedgerCategories(), listLedgerTags(),
+        hasFilter ? getLedgerTotals(filters) : Promise.resolve(null),
         getLedgerDaily(filters),
       ]);
       if (id !== requestId.current) return;
-      setEntries(rows); setSummary(totals); setCategories(used); setFilteredTotals(filtered); setDaily(days);
+      setEntries(rows); setSummary(totals); setCategories(used); setTagUsages(tags);
+      setFilteredTotals(filtered); setDaily(days);
       setHasMore(rows.length === PAGE_SIZE);
     } catch (failure) {
       if (id === requestId.current) setError(t("无法读取记账数据：{value}", { value: describe(failure) }));
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [month, kind, category, appliedQuery]);
+  }, [month, kind, category, tag, appliedQuery]);
 
   useEffect(() => { void reload(); return () => { requestId.current++; }; }, [reload]);
 
@@ -188,8 +203,10 @@ export default function LedgerPanel() {
     setLoading(true); setError("");
     try {
       const rows = await listLedgerEntries({
-        ...(appliedQuery ? { query: appliedQuery } : { month }),
-        kind: kind || undefined, category: category || undefined, limit: PAGE_SIZE, offset: entries.length,
+        ...(appliedQuery || tag ? {} : { month }),
+        kind: kind || undefined, category: category || undefined,
+        ...(appliedQuery ? { query: appliedQuery } : {}), ...(tag ? { tag } : {}),
+        limit: PAGE_SIZE, offset: entries.length,
       });
       if (id !== requestId.current) return;
       setEntries((current) => [...current, ...rows.filter((row) => !current.some((item) => item.id === row.id))]);
@@ -261,6 +278,8 @@ export default function LedgerPanel() {
   }
 
   const usedCategories = [...new Set(categories.filter((item) => !kind || item.kind === kind).map((item) => item.category))];
+  const tagOptions = [...new Set([...(tag ? [tag] : []), ...tagUsages.map((item) => item.tag)])];
+  const crossMonth = Boolean(appliedQuery || tag);
   const entryGroups = useMemo(() => groupEntriesByDate(entries), [entries]);
   const dailyByDate = useMemo(() => {
     const grouped = new Map<string, LedgerDailyTotal[]>();
@@ -333,6 +352,19 @@ export default function LedgerPanel() {
         </button>
       </li>;
     })}</ul></details>}
+    {tagUsages.length > 0 && <details className="ledger-card"><summary>{t("标签统计")}</summary><ul className="ledger-tag-totals">{tagUsages.map((usage) => {
+      const selected = tag === usage.tag;
+      return <li key={usage.tag}>
+        <button type="button" className={selected ? "ledger-tag-filter is-selected" : "ledger-tag-filter"}
+          aria-pressed={selected} disabled={busy}
+          aria-label={t("筛选标签{tag}", { tag: usage.tag })}
+          onClick={() => setTag(selected ? "" : usage.tag)}>
+          <span>{usage.tag}</span>
+          <span className="ledger-tag-amounts">{usage.totals.map((total) => <span key={total.currency}>{t("{currency} 支出 {expense} · 收入 {income}", { currency: total.currency, expense: formatMoney(total.expense_cents, total.currency), income: formatMoney(total.income_cents, total.currency) })}</span>)}</span>
+          <small>{t("{first_on} 至 {last_on}", { first_on: usage.first_on, last_on: usage.last_on })}</small>
+        </button>
+      </li>;
+    })}</ul></details>}
     {dailyByDate.size > 0 && <details className="ledger-card ledger-daily"><summary>{t("每日统计")}</summary><ul className="ledger-daily-list">{[...dailyByDate.entries()].map(([date, rows]) => <li key={date}>
       <button type="button" className={highlightedDay === date ? "is-highlighted" : undefined}
         aria-label={t("查看 {date} 的流水", { date: formatDayHeader(date) })}
@@ -351,9 +383,11 @@ export default function LedgerPanel() {
       </span></label>
       <label>{t("方向")}<select aria-label={t("流水方向")} value={kind} disabled={busy} onChange={(event) => { setKind(event.target.value as LedgerKind | ""); setCategory(""); }}><option value="">{t("全部收支")}</option><option value="expense">{t("支出")}</option><option value="income">{t("收入")}</option></select></label>
       <label>{t("分类")}<select aria-label={t("流水分类")} value={category} disabled={busy} onChange={(event) => setCategory(event.target.value)}><option value="">{t("全部分类")}</option>{usedCategories.map((value) => <option key={value}>{value}</option>)}</select></label>
+      <label>{t("标签")}<select aria-label={t("流水标签")} value={tag} disabled={busy} onChange={(event) => setTag(event.target.value)}><option value="">{t("全部标签")}</option>{tagOptions.map((value) => <option key={value}>{value}</option>)}</select></label>
       <small>{t("汇总包含当月全部收支")}</small>
     </div>
     {appliedQuery && <p className="ledger-search-scope">{t("在全部月份中搜索“{value}”", { value: appliedQuery })}</p>}
+    {tag && <p className="ledger-search-scope">{t("在全部月份中查看标签“{value}”", { value: tag })}</p>}
     {filteredTotals !== null && <section className="ledger-filtered" aria-label={t("筛选合计")}>
       <h2>{t("筛选合计")}</h2>
       <div className="ledger-totals">{filteredTotals.map((total) => <article className="ledger-card" key={total.currency}>
@@ -363,14 +397,14 @@ export default function LedgerPanel() {
           <div><dt>{t("结余")}</dt><dd>{formatMoney(total.balance_cents, total.currency)}</dd></div>
         </dl></article>)}</div>
     </section>}
-    {!loading && !error && !entries.length && <div className="ledger-empty"><Icon name="ledger" size={32} /><p>{appliedQuery ? t("没有找到匹配的流水") : t("这个月还没有符合条件的流水")}</p>{!appliedQuery && <span>{t("记下第一笔，开始了解自己的收支。")}</span>}</div>}
+    {!loading && !error && !entries.length && <div className="ledger-empty"><Icon name="ledger" size={32} /><p>{crossMonth ? t("没有找到匹配的流水") : t("这个月还没有符合条件的流水")}</p>{!crossMonth && <span>{t("记下第一笔，开始了解自己的收支。")}</span>}</div>}
     <ul className="ledger-entries">{entryGroups.map((group) => <li className="ledger-day-group" key={group.date}>
       <div className="ledger-day" id={`ledger-day-${group.date}`}>
         <h3>{formatDayHeader(group.date)}</h3>
         <p className="ledger-day-totals">{(dailyByDate.get(group.date) ?? []).map((row) => <span key={row.currency}>{t("{currency} 收入 {income} · 支出 {expense}", { currency: row.currency, income: formatMoney(row.income_cents, row.currency), expense: formatMoney(row.expense_cents, row.currency) })}</span>)}</p>
       </div>
       <ul className="ledger-day-entries">{group.entries.map((entry) => <li className="ledger-row" key={entry.id}>
-        <div className="ledger-row-info"><strong>{entry.category}</strong><small><time dateTime={entry.occurred_on}>{formatEntryDate(entry.occurred_on)}</time>{entry.account ? ` · ${entry.account}` : ""}</small>{entry.note && <p>{entry.note}</p>}</div>
+        <div className="ledger-row-info"><strong>{entry.category}</strong><small><time dateTime={entry.occurred_on}>{formatEntryDate(entry.occurred_on)}</time>{entry.account ? ` · ${entry.account}` : ""}</small>{!!entry.tags?.length && <ul className="ledger-tags">{entry.tags.map((item) => <li key={item}>{item}</li>)}</ul>}{entry.note && <p>{entry.note}</p>}</div>
         <strong className={entry.kind === "income" ? "ledger-income" : ""}>{formatSignedAmount(entry.kind, entry.amount_cents, entry.currency)}</strong>
         <div className="ledger-actions"><button disabled={busy || loading} aria-label={t("编辑{category} {occurred_on}", { category: entry.category, occurred_on: entry.occurred_on })} onClick={() => { setDialogError(""); setEditor({ entry }); }}>{t("编辑")}</button><button className="danger-text" disabled={busy || loading} aria-label={t("删除{category} {occurred_on}", { category: entry.category, occurred_on: entry.occurred_on })} onClick={() => {
           if (window.confirm(t("确定永久删除 {occurred_on} 的「{category}」{value}？", { occurred_on: entry.occurred_on, category: entry.category, value: formatMoney(entry.amount_cents, entry.currency) }))) void mutate(() => deleteLedgerEntry(entry.id, entry.version));
@@ -378,6 +412,6 @@ export default function LedgerPanel() {
       </li>)}</ul>
     </li>)}</ul>
     {hasMore && <button disabled={loading || busy} onClick={() => void loadMore()}>{t("加载更多流水")}</button>}
-    {editor && <LedgerEditor entry={editor.entry} draft={editor.draft} parsedBy={editor.parsedBy} month={month} categories={categories} busy={busy} error={dialogError} onClose={() => setEditor(null)} onSave={(input) => void mutate(() => editor.entry ? updateLedgerEntry(editor.entry.id, input, editor.entry.version) : createLedgerEntry(input))} />}
+    {editor && <LedgerEditor entry={editor.entry} draft={editor.draft} parsedBy={editor.parsedBy} month={month} categories={categories} tagOptions={tagOptions} busy={busy} error={dialogError} onClose={() => setEditor(null)} onSave={(input) => void mutate(() => editor.entry ? updateLedgerEntry(editor.entry.id, input, editor.entry.version) : createLedgerEntry(input))} />}
   </section>;
 }

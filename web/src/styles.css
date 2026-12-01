@@ -9616,6 +9616,22 @@ summary:focus-visible {
 .ledger-category-totals .ledger-category-filter.is-selected {
   border-color: var(--primary); color: var(--primary); font-weight: 600;
 }
+.ledger-tag-totals { list-style: none; padding: 0; margin: 0; }
+.ledger-tag-totals li { padding-top: 8px; }
+.ledger-tag-filter {
+  display: grid; width: 100%; gap: 4px 12px; justify-content: space-between; align-items: baseline;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr); text-align: left;
+}
+.ledger-tag-filter small { grid-column: 1 / -1; }
+.ledger-tag-amounts { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: flex-end; min-width: 0; color: var(--muted); font-size: 13px; }
+.ledger-tag-filter.is-selected { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.ledger-tag-filter.is-selected .ledger-tag-amounts,
+.ledger-tag-filter.is-selected small { color: inherit; font-weight: 500; }
+.ledger-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.ledger-tags li {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 0 8px; border-radius: 999px;
+  background: var(--primary-soft); color: var(--primary); font-size: 12px; line-height: 1.7;
+}
 .ledger-filtered { display: grid; gap: 10px; }
 .ledger-filtered > h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .ledger-entries { display: grid; gap: 8px; }

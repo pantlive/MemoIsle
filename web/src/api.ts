@@ -31,6 +31,7 @@ import type {
   LedgerKind,
   LedgerQuickResult,
   LedgerSummary,
+  LedgerTagUsage,
   LinkHealthAction,
   RelayDevice,
   RelayItem,
@@ -886,6 +887,7 @@ export async function listLedgerEntries(filters: {
   month?: string;
   kind?: LedgerKind;
   category?: string;
+  tag?: string;
   query?: string;
   limit?: number;
   offset?: number;
@@ -894,6 +896,7 @@ export async function listLedgerEntries(filters: {
   if (filters.month) params.set("month", filters.month);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.category) params.set("category", filters.category);
+  if (filters.tag) params.set("tag", filters.tag);
   if (filters.query) params.set("q", filters.query);
   if (filters.limit) params.set("limit", String(filters.limit));
   if (filters.offset) params.set("offset", String(filters.offset));
@@ -979,31 +982,39 @@ export async function getLedgerTotals(filters: {
   month?: string;
   kind?: LedgerKind;
   category?: string;
+  tag?: string;
   query?: string;
 } = {}): Promise<LedgerCurrencyTotal[]> {
   const params = new URLSearchParams();
   if (filters.month) params.set("month", filters.month);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.category) params.set("category", filters.category);
+  if (filters.tag) params.set("tag", filters.tag);
   if (filters.query) params.set("q", filters.query);
   const query = params.toString();
   return request<LedgerCurrencyTotal[]>(`/ledger/totals${query ? `?${query}` : ""}`);
 }
 
-/** 按天统计各币种合计。传参与 getLedgerTotals 相同；月份和关键词都没有时服务端返回 422。 */
+/** 按天统计各币种合计。传参与 getLedgerTotals 相同；月份、关键词和标签都没有时服务端返回 422。 */
 export async function getLedgerDaily(filters: {
   month?: string;
   kind?: LedgerKind;
   category?: string;
+  tag?: string;
   query?: string;
 } = {}): Promise<LedgerDailyTotal[]> {
   const params = new URLSearchParams();
   if (filters.month) params.set("month", filters.month);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.category) params.set("category", filters.category);
+  if (filters.tag) params.set("tag", filters.tag);
   if (filters.query) params.set("q", filters.query);
   const query = params.toString();
   return request<LedgerDailyTotal[]>(`/ledger/daily${query ? `?${query}` : ""}`);
+}
+
+export async function listLedgerTags(): Promise<LedgerTagUsage[]> {
+  return request<LedgerTagUsage[]>("/ledger/tags");
 }
 
 export async function listLedgerCategories(): Promise<LedgerCategoryUsage[]> {

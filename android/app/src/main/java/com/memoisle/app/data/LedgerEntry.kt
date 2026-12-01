@@ -14,6 +14,8 @@ import com.memoisle.app.R
 import com.memoisle.app.ui.UiText
 
 const val LEDGER_MAX_AMOUNT_CENTS = 100_000_000_000L
+const val LEDGER_TAG_MAX_LENGTH = 20
+const val LEDGER_MAX_TAGS = 10
 /** 预置分类（字符串资源 id）：按当前界面语言显示，分类是自由文本，选中后按显示的文字保存。 */
 val ledgerExpenseCategories = listOf(
     R.string.ledger_category_food,
@@ -36,12 +38,18 @@ data class LedgerEntryInput(
     val category: String,
     val account: String? = null,
     val note: String? = null,
+    val tags: List<String> = emptyList(),
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("kind", kind).put("amount_cents", amountCents)
-        .put("currency", currency).put("occurred_on", occurredOn)
-        .put("category", category).put("account", account ?: JSONObject.NULL)
-        .put("note", note ?: JSONObject.NULL)
+    fun toJson(): JSONObject {
+        val tagList = JSONArray()
+        tags.forEach { tagList.put(it) }
+        return JSONObject()
+            .put("kind", kind).put("amount_cents", amountCents)
+            .put("currency", currency).put("occurred_on", occurredOn)
+            .put("category", category).put("account", account ?: JSONObject.NULL)
+            .put("note", note ?: JSONObject.NULL)
+            .put("tags", tagList)
+    }
 
     companion object {
         fun fromJson(json: JSONObject): LedgerEntryInput = LedgerEntryInput(
@@ -50,8 +58,16 @@ data class LedgerEntryInput(
             category = json.getString("category"),
             account = if (json.isNull("account")) null else json.getString("account"),
             note = if (json.isNull("note")) null else json.getString("note"),
+            tags = tagsFromJson(json),
         )
     }
+}
+
+/** 旧响应没有 tags 时按空列表处理，避免新客户端读旧数据失败。 */
+private fun tagsFromJson(json: JSONObject): List<String> {
+    if (!json.has("tags") || json.isNull("tags")) return emptyList()
+    val array = json.optJSONArray("tags") ?: return emptyList()
+    return List(array.length()) { index -> array.optString(index) }.filter { it.isNotBlank() }
 }
 
 data class LedgerEntry(
@@ -139,6 +155,26 @@ data class LedgerCategoryTotal(
     val amountCents: Long, val entryCount: Int,
 )
 
+/** 一个标签跨月份的使用情况和各币种收支。日期为 YYYY-MM-DD。 */
+data class LedgerTagUsage(
+    val tag: String,
+    val entryCount: Int,
+    val firstOn: String,
+    val lastOn: String,
+    val totals: List<LedgerCurrencyTotal>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): LedgerTagUsage {
+            val totals = json.getJSONArray("totals")
+            return LedgerTagUsage(
+                json.getString("tag"), json.getInt("entry_count"),
+                json.getString("first_on"), json.getString("last_on"),
+                List(totals.length()) { index -> LedgerCurrencyTotal.fromJson(totals.getJSONObject(index)) },
+            )
+        }
+    }
+}
+
 data class LedgerCategoryUsage(val kind: String, val category: String, val entryCount: Int) {
     companion object {
         fun fromJson(json: JSONObject): LedgerCategoryUsage = LedgerCategoryUsage(
@@ -208,12 +244,35 @@ fun formatLedgerSigned(kind: String, cents: Long): String {
     return if (kind == "income") "+$amount" else "-$amount"
 }
 
-/** 流水副标题：日期 · 账户 · 备注，空值跳过，换行压成空格。 */
-fun ledgerEntrySubtitle(data: LedgerEntryInput): String = listOfNotNull(
-    data.occurredOn.takeIf { it.isNotBlank() },
-    data.account?.trim()?.takeIf { it.isNotBlank() },
-    data.note?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotBlank() },
-).joinToString(" · ")
+/** 流水副标题：日期 · 账户 · 标签 · 备注，空值跳过，换行压成空格。 */
+fun ledgerEntrySubtitle(data: LedgerEntryInput): String {
+    val tagText = data.tags.map { it.trim() }.filter { it.isNotBlank() }
+        .takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" }
+    return listOfNotNull(
+        data.occurredOn.takeIf { it.isNotBlank() },
+        data.account?.trim()?.takeIf { it.isNotBlank() },
+        tagText,
+        data.note?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+}
+
+/**
+ * 把输入拆成标签。逗号、顿号和空白都是分隔符。
+ * 去掉首尾空白和开头的 #，丢掉空标签，并按输入顺序去重。
+ */
+fun parseLedgerTags(input: String): List<String> {
+    if (input.isBlank()) return emptyList()
+    val seen = LinkedHashSet<String>()
+    for (part in input.split(Regex("[,，、\\s]+"))) {
+        var text = part.trim()
+        while (text.startsWith("#")) text = text.removePrefix("#").trim()
+        if (text.isNotEmpty()) seen.add(text)
+    }
+    return seen.toList()
+}
+
+/** 编辑框回填：用顿号接上，再解析一次得到原来的列表。 */
+fun formatLedgerTags(tags: List<String>): String = tags.joinToString("、")
 
 fun ledgerKindLabel(kind: String): Int = if (kind == "income") R.string.ledger_kind_income else R.string.ledger_kind_expense
 fun currentLedgerMonth(): String = YearMonth.now().toString()
@@ -231,12 +290,16 @@ fun ledgerValidationError(data: LedgerEntryInput): UiText? {
     }
     if ((data.account?.codePointCount(0, data.account.length) ?: 0) > 30) return UiText.res(R.string.ledger_error_account)
     if ((data.note?.codePointCount(0, data.note.length) ?: 0) > 500) return UiText.res(R.string.ledger_error_note)
+    if (data.tags.size > LEDGER_MAX_TAGS) return UiText.res(R.string.ledger_error_tags_count)
+    if (data.tags.any { it.codePointCount(0, it.length) > LEDGER_TAG_MAX_LENGTH }) {
+        return UiText.res(R.string.ledger_error_tag_length)
+    }
     return null
 }
 
 fun normalizeLedgerCurrency(currency: String): String = currency.trim().uppercase(Locale.ROOT)
 
-/** 列表接口查询串。有关键词时不限月份，由服务端跨月搜索。 */
+/** 列表接口查询串。有关键词或标签时不限月份，由服务端跨月查询。 */
 fun ledgerEntriesQuery(
     month: String,
     kind: String = "",
@@ -244,47 +307,53 @@ fun ledgerEntriesQuery(
     query: String = "",
     offset: Int = 0,
     limit: Int = 500,
+    tag: String = "",
 ): String {
     val params = linkedMapOf<String, String>()
-    if (query.isBlank()) params["month"] = month
+    if (query.isBlank() && tag.isBlank()) params["month"] = month
     params["limit"] = limit.toString()
     params["offset"] = offset.toString()
     if (kind.isNotBlank()) params["kind"] = kind
     if (category.isNotBlank()) params["category"] = category
+    if (tag.isNotBlank()) params["tag"] = tag
     if (query.isNotBlank()) params["q"] = query
     return params.entries.joinToString("&") { (key, value) ->
         "$key=${URLEncoder.encode(value, "UTF-8")}"
     }
 }
 
-/** 筛选合计接口查询串。有关键词时不限月份；不带分页参数。 */
+/** 筛选合计接口查询串。有关键词或标签时不限月份；不带分页参数。 */
 fun ledgerTotalsQuery(
     month: String,
     kind: String = "",
     category: String = "",
     query: String = "",
+    tag: String = "",
 ): String {
     val params = linkedMapOf<String, String>()
-    if (query.isBlank()) params["month"] = month
+    if (query.isBlank() && tag.isBlank()) params["month"] = month
     if (kind.isNotBlank()) params["kind"] = kind
     if (category.isNotBlank()) params["category"] = category
+    if (tag.isNotBlank()) params["tag"] = tag
     if (query.isNotBlank()) params["q"] = query
     return params.entries.joinToString("&") { (key, value) ->
         "$key=${URLEncoder.encode(value, "UTF-8")}"
     }
 }
 
-/** 每日统计接口查询串。有关键词时不限月份；不带分页参数。 */
+/** 每日统计接口查询串。有关键词或标签时不限月份；不带分页参数。 */
 fun ledgerDailyQuery(
     month: String,
     kind: String = "",
     category: String = "",
     query: String = "",
+    tag: String = "",
 ): String {
     val params = linkedMapOf<String, String>()
-    if (query.isBlank()) params["month"] = month
+    if (query.isBlank() && tag.isBlank()) params["month"] = month
     if (kind.isNotBlank()) params["kind"] = kind
     if (category.isNotBlank()) params["category"] = category
+    if (tag.isNotBlank()) params["tag"] = tag
     if (query.isNotBlank()) params["q"] = query
     return params.entries.joinToString("&") { (key, value) ->
         "$key=${URLEncoder.encode(value, "UTF-8")}"
@@ -333,7 +402,7 @@ fun formatLedgerDayHeader(isoDate: String, locale: Locale): String {
 /**
  * 记账列表里每个日期标题的 LazyColumn 下标。
  * 前面的项必须和 LedgerScreen 的 LazyColumn 顺序一致：
- * 一句话、月份、加载中、提示、错误、月度卡片、每日统计、搜索、搜索范围、筛选、筛选合计、空状态。
+ * 一句话、月份、加载中、提示、错误、月度卡片、标签统计、每日统计、搜索、搜索范围、标签范围、筛选、筛选合计、空状态。
  */
 fun ledgerDayHeaderIndexes(
     loading: Boolean,
@@ -345,15 +414,19 @@ fun ledgerDayHeaderIndexes(
     hasFilteredTotals: Boolean,
     showEmpty: Boolean,
     groups: List<LedgerDateGroup>,
+    hasTagStats: Boolean = false,
+    hasTagScope: Boolean = false,
 ): Map<String, Int> {
     var index = 2
     if (loading) index += 1
     if (hasMessage) index += 1
     if (hasError) index += 1
     index += summaryCount
+    if (hasTagStats) index += 1
     if (hasDaily) index += 1
     index += 1
     if (hasSearchScope) index += 1
+    if (hasTagScope) index += 1
     index += 1
     if (hasFilteredTotals) index += 1
     if (showEmpty) index += 1
