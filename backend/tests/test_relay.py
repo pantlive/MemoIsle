@@ -182,6 +182,7 @@ def test_relay_requires_login(client: TestClient) -> None:
     assert send_file(client, b"x").status_code == 401
     assert client.get(f"{BASE}/inbox", params={"device": "web"}).status_code == 401
     assert client.get(f"{BASE}/items/abc/download").status_code == 401
+    assert client.get(f"{BASE}/items/abc/preview").status_code == 401
     assert client.delete(f"{BASE}/items/abc").status_code == 401
     assert client.app.state.relay_hub.total_items == 0
 
@@ -396,6 +397,83 @@ def test_relay_never_touches_database_or_disk(
             data = path.read_bytes()
             assert b"payload-not-on-disk" not in data
             assert b"payload-text" not in data
+
+
+def test_image_preview_does_not_consume_item(client: TestClient) -> None:
+    """图片可反复预览，预览不删内容；下载取走之后预览才 404。"""
+
+    png = b"\x89PNG\r\n\x1a\npreview-bytes"
+    created = send_file(
+        client,
+        png,
+        filename="截图.png",
+        target="web",
+        mime="image/png",
+        headers={"X-MemoIsle-Client": "mobile"},
+    ).json()
+    assert created["source"] == "android"
+    assert client.app.state.relay_hub.total_items == 1
+
+    first = client.get(f"{BASE}/items/{created['id']}/preview")
+    assert first.status_code == 200
+    assert first.content == png
+    assert first.headers["content-type"].startswith("image/png")
+    assert first.headers["cache-control"] == "no-store"
+    assert first.headers["x-content-type-options"] == "nosniff"
+    assert first.headers["content-disposition"].startswith("inline;")
+    assert f"filename*=UTF-8''{quote('截图.png')}" in first.headers[
+        "content-disposition"
+    ]
+    assert first.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    assert client.app.state.relay_hub.total_items == 1
+
+    second = client.get(f"{BASE}/items/{created['id']}/preview")
+    assert second.status_code == 200
+    assert second.content == png
+    assert client.app.state.relay_hub.total_items == 1
+    assert client.get(f"{BASE}/inbox", params={"device": "web"}).json()[0]["id"] == (
+        created["id"]
+    )
+
+    download = client.get(f"{BASE}/items/{created['id']}/download")
+    assert download.status_code == 200
+    assert download.content == png
+    assert client.get(f"{BASE}/items/{created['id']}/preview").status_code == 404
+    assert client.app.state.relay_hub.total_items == 0
+
+
+def test_preview_rejects_text_and_non_image(client: TestClient) -> None:
+    text = client.post(
+        f"{BASE}/text", json={"text": "不能预览", "target": "web"}
+    ).json()
+    pdf = send_file(client, b"%PDF-1.4", filename="报告.pdf", target="web").json()
+    for item_id in (text["id"], pdf["id"]):
+        response = client.get(f"{BASE}/items/{item_id}/preview")
+        assert response.status_code == 415
+        assert response.json()["detail"] == "只有图片可以预览"
+    assert client.app.state.relay_hub.total_items == 2
+
+
+def test_other_account_cannot_preview(client: TestClient) -> None:
+    mine = own_headers(client)
+    created = send_file(
+        client,
+        b"\x89PNG secret",
+        filename="a.png",
+        target="web",
+        mime="image/png",
+        headers=mine,
+    ).json()
+    other = other_account_headers(client)
+    assert client.get(
+        f"{BASE}/items/{created['id']}/preview", headers=other
+    ).status_code == 404
+    assert client.app.state.relay_hub.total_items == 1
+    assert client.get(
+        f"{BASE}/items/{created['id']}/preview", headers=mine
+    ).status_code == 200
 
 
 def test_filename_and_mime_are_sanitized() -> None:

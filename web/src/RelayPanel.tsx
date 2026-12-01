@@ -1,17 +1,44 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from "react";
 
 import {
-  ApiError, discardRelayItem, downloadRelayItem, pollRelayInbox, RELAY_WAIT_SECONDS,
-  sendRelayFile, sendRelayText,
+  ApiError, discardRelayItem, downloadRelayItem, pollRelayInbox, previewRelayItem,
+  RELAY_WAIT_SECONDS, sendRelayFile, sendRelayText,
 } from "./api";
 import Icon from "./Icon";
 import {
   clipboardImageFilename, formatBytes, formatRemaining, isRelayImage, pickClipboardImageType,
   relayDeviceLabels, relayFileError, relayTextError,
 } from "./relay";
+import RelayImagePreview from "./RelayImagePreview";
 import type { RelayItem } from "./types";
 import { t } from "./i18n";
 import { useI18n } from "./I18nProvider";
+
+type PreviewStatus = "loading" | "ready" | "failed";
+
+function RelayImageThumb({
+  name,
+  status,
+  url,
+  onOpen,
+}: {
+  name: string;
+  status: PreviewStatus | undefined;
+  url: string | undefined;
+  onOpen: () => void;
+}) {
+  const { t } = useI18n();
+  if (status === "ready" && url) {
+    return <button type="button" className="relay-thumb-button"
+      aria-label={t("预览 {name}", { name })} onClick={onOpen}>
+      <img className="relay-thumb" src={url} alt={name} />
+    </button>;
+  }
+  if (status === "failed") {
+    return <span className="relay-thumb-error">{t("无法预览")}</span>;
+  }
+  return <div className="relay-thumb-placeholder" aria-hidden="true" />;
+}
 
 const describe = (error: unknown): string => error instanceof Error ? error.message : t("操作失败，请重试。");
 const RETRY_BASE_MS = 2_000;
@@ -129,6 +156,11 @@ export default function RelayPanel() {
   // 首次收到时按服务端给的剩余秒数算出本地截止时间，倒计时不受两端时钟偏差影响。
   const deadlines = useRef(new Map<string, number>());
   const knownIds = useRef<string[]>([]);
+  const previewUrls = useRef(new Map<string, string>());
+  const previewAborts = useRef(new Map<string, AbortController>());
+  const previewAttempted = useRef(new Set<string>());
+  const [previewStatus, setPreviewStatus] = useState<Record<string, PreviewStatus>>({});
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
 
   const applyItems = useCallback((next: RelayItem[]) => {
     const receivedAt = Date.now();
@@ -191,6 +223,85 @@ export default function RelayPanel() {
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [items.length]);
+
+  const visible = items.filter((item) => (deadlines.current.get(item.id) ?? 0) > now);
+  const visibleImageKey = visible.filter(isRelayImage).map((item) => item.id).join(",");
+
+  const dropPreview = useCallback((id: string) => {
+    previewAborts.current.get(id)?.abort();
+    previewAborts.current.delete(id);
+    const url = previewUrls.current.get(id);
+    if (url) {
+      URL.revokeObjectURL(url);
+      previewUrls.current.delete(id);
+    }
+    previewAttempted.current.delete(id);
+  }, []);
+
+  useEffect(() => {
+    const wanted = new Set(visibleImageKey ? visibleImageKey.split(",") : []);
+    for (const id of [...previewAttempted.current]) {
+      if (!wanted.has(id)) dropPreview(id);
+    }
+    setPreviewStatus((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const id of Object.keys(next)) {
+        if (!wanted.has(id)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    const newcomers = [...wanted].filter((id) => !previewAttempted.current.has(id));
+    if (newcomers.length === 0) return;
+    setPreviewStatus((current) => {
+      const next = { ...current };
+      for (const id of newcomers) next[id] = "loading";
+      return next;
+    });
+    for (const id of newcomers) {
+      previewAttempted.current.add(id);
+      const controller = new AbortController();
+      previewAborts.current.set(id, controller);
+      void previewRelayItem(id, controller.signal)
+        .then((blob) => {
+          if (controller.signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          if (controller.signal.aborted) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          previewUrls.current.set(id, url);
+          previewAborts.current.delete(id);
+          setPreviewStatus((current) => ({ ...current, [id]: "ready" }));
+        })
+        .catch((caught: unknown) => {
+          if (controller.signal.aborted) return;
+          previewAborts.current.delete(id);
+          if (caught instanceof ApiError && caught.status === 404) {
+            removeLocal(id);
+            return;
+          }
+          setPreviewStatus((current) => ({ ...current, [id]: "failed" }));
+        });
+    }
+  }, [visibleImageKey, dropPreview, removeLocal]);
+
+  useEffect(() => () => {
+    for (const controller of previewAborts.current.values()) controller.abort();
+    previewAborts.current.clear();
+    for (const url of previewUrls.current.values()) URL.revokeObjectURL(url);
+    previewUrls.current.clear();
+    previewAttempted.current.clear();
+  }, []);
+
+  const previewItem = previewingId ? visible.find((item) => item.id === previewingId) : undefined;
+  const previewUrl = previewingId ? previewUrls.current.get(previewingId) : undefined;
+  useEffect(() => {
+    if (previewingId && !previewItem) setPreviewingId(null);
+  }, [previewingId, previewItem]);
 
   async function submitText(event?: FormEvent<HTMLFormElement>): Promise<void> {
     event?.preventDefault();
@@ -378,8 +489,6 @@ export default function RelayPanel() {
     void sendFiles(Array.from(event.dataTransfer.files));
   }
 
-  const visible = items.filter((item) => (deadlines.current.get(item.id) ?? 0) > now);
-
   return <section className="relay-panel" aria-label={t("传输")} onPaste={handlePaste}>
     <div className="page-heading"><div><h1>{t("传输")}</h1>
       <p className="page-subtitle">{t("网页和手机互传文字、图片、小文件；服务器只转发不保存，10 分钟内有效")}</p></div></div>
@@ -433,7 +542,15 @@ export default function RelayPanel() {
                 <small>{t("来自{value} · {value2} · 剩余 {value3}", { value: relayDeviceLabels[item.source], value2: formatBytes(item.size), value3: formatRemaining(remaining) })}</small>
                 {item.kind === "text"
                   ? <pre>{item.text}</pre>
-                  : <strong>{item.filename ?? "file"}</strong>}
+                  : <>
+                    {isRelayImage(item) && <RelayImageThumb
+                      name={item.filename ?? "file"}
+                      status={previewStatus[item.id]}
+                      url={previewUrls.current.get(item.id)}
+                      onOpen={() => setPreviewingId(item.id)}
+                    />}
+                    <strong>{item.filename ?? "file"}</strong>
+                  </>}
               </div>
               <div className="relay-actions">
                 {item.kind === "text"
@@ -454,5 +571,15 @@ export default function RelayPanel() {
           })}
         </ul>}
     </div>
+    {previewItem && previewUrl && (
+      <RelayImagePreview
+        src={previewUrl}
+        filename={previewItem.filename ?? "file"}
+        busy={busyId === previewItem.id}
+        onCopy={() => void copyImage(previewItem)}
+        onDownload={() => void download(previewItem)}
+        onClose={() => setPreviewingId(null)}
+      />
+    )}
   </section>;
 }

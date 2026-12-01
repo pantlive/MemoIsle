@@ -1176,6 +1176,9 @@ export const en = {
   " 复制图片": " Copy image",
   " 下载": " Download",
   "忽略": "Dismiss",
+  "预览失败（{status}）": "Preview failed ({status})",
+  "预览 {name}": "Preview {name}",
+  "无法预览": "Can't preview",
   // ResourceClassificationInsight.tsx
   "大模型列出的标签": "Tags listed by the LLM",
   "自动标签": "Auto tags",
