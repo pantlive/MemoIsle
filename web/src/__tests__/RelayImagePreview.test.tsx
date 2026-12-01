@@ -60,4 +60,92 @@ describe("RelayImagePreview", () => {
     await act(async () => { download!.click(); });
     expect(onDownload).toHaveBeenCalledTimes(1);
   });
+
+  it("点放大后 transform 为 1.25 倍，还原回到 1，双击切到 2 倍", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(
+        <RelayImagePreview
+          src="blob:preview"
+          filename="截图.png"
+          busy={false}
+          onClose={onClose}
+          onCopy={vi.fn()}
+          onDownload={vi.fn()}
+        />,
+      );
+    });
+
+    const image = () => container.querySelector<HTMLImageElement>(".relay-preview-image")!;
+    expect(image().style.transform).toContain("scale(1)");
+    expect(image().style.transform).not.toContain("scale(1.25)");
+    expect(container.textContent).toContain("100%");
+
+    const zoomIn = container.querySelector<HTMLButtonElement>('button[aria-label="放大"]')!;
+    const reset = container.querySelector<HTMLButtonElement>('button[aria-label="还原"]')!;
+    expect(reset.disabled).toBe(true);
+    await act(async () => { zoomIn.click(); });
+    expect(image().style.transform).toContain("scale(1.25)");
+    expect(container.textContent).toContain("125%");
+    expect(reset.disabled).toBe(false);
+
+    await act(async () => { reset.click(); });
+    expect(image().style.transform).toContain("scale(1)");
+    expect(image().style.transform).not.toContain("scale(1.25)");
+    expect(container.textContent).toContain("100%");
+
+    await act(async () => {
+      container.querySelector(".relay-preview-stage")!.dispatchEvent(
+        new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(image().style.transform).toContain("scale(2)");
+    expect(container.textContent).toContain("200%");
+  });
+
+  it("关闭再打开同一预览时倍数重置，键盘 + / 0 也能缩放", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(
+        <RelayImagePreview
+          src="blob:preview-a"
+          filename="截图.png"
+          busy={false}
+          onClose={onClose}
+          onCopy={vi.fn()}
+          onDownload={vi.fn()}
+        />,
+      );
+    });
+    const image = () => container.querySelector<HTMLImageElement>(".relay-preview-image")!;
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "+" }));
+    });
+    expect(image().style.transform).toContain("scale(1.25)");
+
+    await act(async () => {
+      root.render(
+        <RelayImagePreview
+          src="blob:preview-b"
+          filename="另一张.png"
+          busy={false}
+          onClose={onClose}
+          onCopy={vi.fn()}
+          onDownload={vi.fn()}
+        />,
+      );
+    });
+    expect(image().style.transform).toContain("scale(1)");
+    expect(image().style.transform).not.toContain("scale(1.25)");
+    expect(container.textContent).toContain("100%");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "=" }));
+    });
+    expect(image().style.transform).toContain("scale(1.25)");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "0" }));
+    });
+    expect(image().style.transform).not.toContain("scale(1.25)");
+  });
 });

@@ -11,6 +11,7 @@ import {
   sendRelayText,
 } from "../api";
 import { isStandaloneView, readAppRoute, routeHref } from "../appRoute";
+import { clampPan, clampZoomScale, nextZoomScale, previewTransform, ZOOM_MAX, ZOOM_MIN } from "../imageZoom";
 import {
   clipboardImageFilename, formatBytes, formatRemaining, isRelayImage, pickClipboardImageType,
   relayFileError, relayTextError,
@@ -181,5 +182,44 @@ describe("剪贴板图片", () => {
     expect(isRelayImage({ kind: "file", mime_type: "application/pdf" })).toBe(false);
     expect(isRelayImage({ kind: "file", mime_type: null })).toBe(false);
     expect(isRelayImage({ kind: "text", mime_type: "image/png" })).toBe(false);
+  });
+});
+
+describe("预览缩放纯函数", () => {
+  it("把倍数截断在 1 到 5 之间", () => {
+    expect(clampZoomScale(0.2)).toBe(ZOOM_MIN);
+    expect(clampZoomScale(1)).toBe(1);
+    expect(clampZoomScale(2.5)).toBe(2.5);
+    expect(clampZoomScale(6)).toBe(ZOOM_MAX);
+    expect(clampZoomScale(Number.NaN)).toBe(ZOOM_MIN);
+    expect(clampZoomScale(Number.POSITIVE_INFINITY)).toBe(ZOOM_MAX);
+  });
+
+  it("按 1.25 倍步进，方向跟随 delta 符号", () => {
+    expect(nextZoomScale(1, 1)).toBe(1.25);
+    expect(nextZoomScale(1.25, 1)).toBe(1.5625);
+    expect(nextZoomScale(1.25, -1)).toBe(1);
+    expect(nextZoomScale(1, -1)).toBe(1);
+    expect(nextZoomScale(5, 1)).toBe(5);
+    expect(nextZoomScale(4.1, 1)).toBe(5);
+    expect(nextZoomScale(1, 0)).toBe(1);
+    expect(nextZoomScale(2, Number.NaN)).toBe(2);
+  });
+
+  it("1 倍时位移归零，放大后限制在可视区边界内", () => {
+    const container = { width: 200, height: 100 };
+    const image = { width: 200, height: 100 };
+    expect(clampPan({ x: 40, y: -30 }, 1, container, image)).toEqual({ x: 0, y: 0 });
+    expect(clampPan({ x: 40, y: -30 }, 0.5, container, image)).toEqual({ x: 0, y: 0 });
+    // 2 倍时溢出 (400-200)/2 = 100、(200-100)/2 = 50
+    expect(clampPan({ x: 80, y: -20 }, 2, container, image)).toEqual({ x: 80, y: -20 });
+    expect(clampPan({ x: 180, y: -90 }, 2, container, image)).toEqual({ x: 100, y: -50 });
+    expect(clampPan({ x: -180, y: 90 }, 2, container, image)).toEqual({ x: -100, y: 50 });
+    expect(clampPan({ x: 10, y: 10 }, 2, { width: 400, height: 400 }, { width: 100, height: 100 }))
+      .toEqual({ x: 0, y: 0 });
+  });
+
+  it("transform 字符串包含位移和倍数", () => {
+    expect(previewTransform(1.25, { x: 8, y: -4 })).toBe("translate(8px, -4px) scale(1.25)");
   });
 });
