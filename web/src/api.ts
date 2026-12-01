@@ -1190,6 +1190,26 @@ export async function downloadRelayItem(id: string): Promise<Blob> {
   return response.blob();
 }
 
+/** 预览一条图片（服务端不删除），返回内容字节。 */
+export async function previewRelayItem(id: string, signal?: AbortSignal): Promise<Blob> {
+  const accessToken = getAccessToken();
+  const response = await fetch(`${API_BASE_URL}/relay/items/${encodeURIComponent(id)}/preview`, {
+    headers: {
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    const payload = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new ApiError(payload?.detail ?? t("预览失败（{status}）", { status: response.status }), response.status);
+  }
+  return response.blob();
+}
+
 export async function discardRelayItem(id: string): Promise<void> {
   await request<void>(`/relay/items/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

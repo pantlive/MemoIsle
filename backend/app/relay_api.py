@@ -2,6 +2,8 @@
 
 内容只在 :class:`app.relay_service.RelayHub` 的进程内存里暂放，接收端取走即删，
 无人接收时 10 分钟后自动清理；不写数据库、不落盘。
+
+预览接口只读取图片内容，不会删除；真正取走仍以下载接口为准。
 """
 
 from __future__ import annotations
@@ -222,6 +224,42 @@ async def download_item_route(
             "Content-Disposition": _content_disposition(item.filename or "file"),
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/items/{item_id}/preview")
+async def preview_item_route(
+    item_id: str,
+    session: SessionDependency,
+    user_id: UserDependency,
+    hub: HubDependency,
+) -> Response:
+    """查看图片内容，不从服务端删除；取走仍走下载接口。"""
+
+    _release_session(session)
+    try:
+        item = hub.get(user_id, item_id)
+    except RelayError as error:
+        raise _http_error(error) from error
+    mime = (item.mime_type or "").split(";", 1)[0].strip().lower()
+    if item.kind != "file" or not mime.startswith("image/"):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="只有图片可以预览",
+        )
+    return Response(
+        content=item.content,
+        media_type=item.mime_type,
+        headers={
+            "Content-Disposition": _content_disposition(
+                item.filename or "file", "inline"
+            ),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            ),
         },
     )
 

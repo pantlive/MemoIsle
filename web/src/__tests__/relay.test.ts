@@ -4,6 +4,7 @@ import {
   discardRelayItem,
   downloadRelayItem,
   pollRelayInbox,
+  previewRelayItem,
   relayFileUrl,
   relayInboxPath,
   sendRelayFile,
@@ -88,6 +89,38 @@ describe("传输接口参数", () => {
     for (const call of fetchMock.mock.calls) {
       expect((call[1]?.headers as Record<string, string>).Authorization).toBe("Bearer token-1");
     }
+  });
+
+  it("previewRelayItem 走 GET 预览地址，带登录凭证", async () => {
+    window.localStorage.setItem("memoisle_access_token", "token-1");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response("png-bytes", { status: 200 })
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const blob = await previewRelayItem("f/1");
+    expect(await blob.text()).toBe("png-bytes");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [previewCall] = fetchMock.mock.calls;
+    expect(String(previewCall[0])).toBe("/api/v1/relay/items/f%2F1/preview");
+    expect(previewCall[1]?.method).toBeUndefined();
+    expect((previewCall[1]?.headers as Record<string, string>).Authorization).toBe("Bearer token-1");
+  });
+
+  it("previewRelayItem 在 404 时抛 ApiError，401 时清掉令牌", async () => {
+    window.localStorage.setItem("memoisle_access_token", "token-1");
+    const fetchMock = vi.fn(async () => jsonResponse({ detail: "内容不存在、已被取走或已过期" }, 404));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(previewRelayItem("gone")).rejects.toMatchObject({
+      message: "内容不存在、已被取走或已过期",
+      status: 404,
+    });
+    expect(window.localStorage.getItem("memoisle_access_token")).toBe("token-1");
+
+    fetchMock.mockImplementation(async () => jsonResponse({}, 401));
+    await expect(previewRelayItem("x")).rejects.toMatchObject({ status: 401 });
+    expect(window.localStorage.getItem("memoisle_access_token")).toBeNull();
   });
 
   it("超限时抛出服务端的中文提示", async () => {
