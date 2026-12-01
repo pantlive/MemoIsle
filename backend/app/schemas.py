@@ -2716,17 +2716,20 @@ class LedgerEntryFields(BaseModel):
     @field_validator("tags", mode="before")
     @classmethod
     def validate_tags(cls, value: object) -> list[str]:
-        """标签可选；不传或传空时记成没有标签。"""
+        """规范化传来的标签。字段缺省时用模型默认值，不在这里决定更新是否保留旧标签。"""
 
         return normalize_ledger_tags(value)
 
 
 class LedgerEntryCreate(LedgerEntryFields):
-    """新记一笔。"""
+    """新记一笔。不传 tags 时记成没有标签。"""
 
 
 class LedgerEntryUpdate(LedgerEntryFields):
-    """整条替换，带上读取时的版本号。"""
+    """整条替换，带上读取时的版本号。
+
+    请求体没带 tags 时保留原标签；显式传入（包括空列表）才整体替换。
+    """
 
     expected_version: int = Field(ge=1)
 

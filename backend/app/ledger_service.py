@@ -302,7 +302,7 @@ def update_entry(
     entry_id: str,
     payload: LedgerEntryUpdate,
 ) -> LedgerEntry:
-    """按版本号整条替换。"""
+    """按版本号整条替换。请求没带 tags 时保留原标签。"""
 
     entry = _get_entry(session, user_id, entry_id)
     if entry.version != payload.expected_version:
@@ -311,7 +311,9 @@ def update_entry(
         exclude={"expected_version", "tags"}
     ).items():
         setattr(entry, field, value)
-    _replace_entry_tags(entry, user_id, payload.tags)
+    # 旧客户端不传 tags。默认空列表不能当成“清空”，只有字段真的出现才替换。
+    if "tags" in payload.model_fields_set:
+        _replace_entry_tags(entry, user_id, payload.tags)
     entry.version += 1
     try:
         commit_with_retry(session)

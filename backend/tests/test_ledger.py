@@ -961,6 +961,33 @@ def test_ledger_omitted_tags_stay_empty(client: TestClient) -> None:
     assert cleared.json()["tags"] == []
 
 
+def test_ledger_update_omitted_tags_keeps_existing_rows(client: TestClient) -> None:
+    """旧客户端修改时不带 tags，已有标签和关联行都保留；显式传空列表才清空。"""
+
+    created = create(client, tags=["纽约旅游", "买车"], note="机票")
+    before = _tag_rows(client)
+    assert [row[1:] for row in before] == [("纽约旅游", 0), ("买车", 1)]
+
+    kept = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(note="改备注", expected_version=1),
+    )
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["note"] == "改备注"
+    assert kept.json()["tags"] == ["纽约旅游", "买车"]
+    kept_rows = _tag_rows(client)
+    assert len(kept_rows) == len(before)
+    assert kept_rows == before
+
+    cleared = client.put(
+        f"{BASE}/entries/{created['id']}",
+        json=entry(tags=[], note="改备注", expected_version=2),
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["tags"] == []
+    assert _tag_rows(client) == []
+
+
 def test_ledger_filters_entries_totals_and_daily_by_tag(client: TestClient) -> None:
     """按标签筛选列表、合计和每日统计，不传月份时跨月。"""
 
