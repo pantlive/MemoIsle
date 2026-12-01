@@ -1179,6 +1179,10 @@ export const en = {
   "预览失败（{status}）": "Preview failed ({status})",
   "预览 {name}": "Preview {name}",
   "无法预览": "Can't preview",
+  "放大": "Zoom in",
+  "缩小": "Zoom out",
+  "还原": "Reset",
+  "{percent}%": "{percent}%",
   // ResourceClassificationInsight.tsx
   "大模型列出的标签": "Tags listed by the LLM",
   "自动标签": "Auto tags",
