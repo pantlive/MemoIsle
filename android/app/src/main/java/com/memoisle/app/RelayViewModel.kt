@@ -13,7 +13,12 @@ import androidx.lifecycle.viewModelScope
 import com.memoisle.app.data.RELAY_MAX_FILE_BYTES
 import com.memoisle.app.data.RELAY_WAIT_SECONDS
 import com.memoisle.app.data.RelayItem
+import com.memoisle.app.data.discardPendingDownload
+import com.memoisle.app.data.finishPendingDownload
 import com.memoisle.app.data.formatRelayBytes
+import com.memoisle.app.data.insertPendingDownload
+import com.memoisle.app.data.relayDownloadFileName
+import com.memoisle.app.data.relayDownloadMimeType
 import com.memoisle.app.data.relayFileError
 import com.memoisle.app.data.relayImageExtension
 import com.memoisle.app.data.relayTextError
@@ -24,10 +29,12 @@ import com.memoisle.app.ui.UiText
 import com.memoisle.app.ui.UiTextException
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -131,6 +138,101 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
         }
     }
 
+    /**
+     * Android 10+ 直接写到公共「下载」目录；低版本或插入失败时 [onFallback] 打开另存为。
+     * 回退时 busy 已清掉，另存为完成后再调 [saveFile] 不会被挡住。
+     */
+    fun saveToDownloads(item: RelayItem, contentResolver: ContentResolver, onFallback: () -> Unit) {
+        if (uiState.sending || uiState.busyId != null) return
+        startSaveToDownloads(
+            busyId = item.id,
+            displayName = relayDownloadFileName(item.filename, item.mimeType),
+            mimeType = relayDownloadMimeType(item.mimeType),
+            contentResolver = contentResolver,
+            onFallback = onFallback,
+            onNotFound = { removeLocal(item.id) },
+            afterSuccess = { removeLocal(item.id) },
+            successMessage = { name -> UiText.res(R.string.relay_msg_file_saved_downloads, name) },
+            write = { out -> api.downloadRelayItem(item.id, out) },
+        )
+    }
+
+    /** 剪贴板写入失败时，把已经取走的本地文件写进「下载」；同样失败再 [onFallback]。 */
+    fun saveCachedFileToDownloads(
+        file: File,
+        contentResolver: ContentResolver,
+        displayName: String,
+        mimeType: String? = null,
+        onFallback: () -> Unit,
+    ) {
+        val start = {
+            startSaveToDownloads(
+                busyId = displayName,
+                displayName = relayDownloadFileName(displayName, mimeType),
+                mimeType = relayDownloadMimeType(mimeType ?: mimeFromFileName(displayName)),
+                contentResolver = contentResolver,
+                onFallback = onFallback,
+                successMessage = { name -> UiText.res(R.string.relay_msg_clipboard_failed_saved_downloads, name) },
+                write = { out -> file.inputStream().use { input -> input.copyTo(out) } },
+            )
+        }
+        if (uiState.sending || uiState.busyId != null) {
+            val job = actionJob
+            if (job == null || !job.isActive) {
+                start()
+                return
+            }
+            job.invokeOnCompletion {
+                viewModelScope.launch(Dispatchers.Main.immediate) { start() }
+            }
+            return
+        }
+        start()
+    }
+
+    private fun startSaveToDownloads(
+        busyId: String?,
+        displayName: String,
+        mimeType: String,
+        contentResolver: ContentResolver,
+        onFallback: () -> Unit,
+        onNotFound: (() -> Unit)? = null,
+        afterSuccess: () -> Unit = {},
+        successMessage: (String) -> UiText,
+        write: suspend (OutputStream) -> Unit,
+    ) {
+        var fallback = false
+        runAction(busyId = busyId, onNotFound = onNotFound) {
+            val uri = withContext(Dispatchers.IO) {
+                insertPendingDownload(contentResolver, displayName, mimeType)
+            }
+            if (uri == null) {
+                fallback = true
+                return@runAction
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("Cannot write to Downloads")
+                    output.use { write(it) }
+                    finishPendingDownload(contentResolver, uri)
+                }
+            } catch (error: Exception) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    discardPendingDownload(contentResolver, uri)
+                }
+                throw error
+            }
+            afterSuccess()
+            uiState = uiState.copy(message = successMessage(displayName))
+        }
+        actionJob?.invokeOnCompletion { cause ->
+            if (fallback && cause == null) {
+                viewModelScope.launch(Dispatchers.Main.immediate) { onFallback() }
+            }
+        }
+    }
+
     /** 取走文件写进用户在 [uri] 选好的位置；失败时删掉空文件。 */
     fun saveFile(item: RelayItem, uri: Uri, contentResolver: ContentResolver) {
         runAction(busyId = item.id, onNotFound = { removeLocal(item.id) }) {
@@ -155,12 +257,11 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
      * 把图片下载到 [cacheDir]/relay_clipboard/，取走即删。
      * 写入前清掉该目录旧文件。成功后 [onReady] 把文件交给界面写入系统剪贴板。
      */
-    fun copyImage(item: RelayItem, cacheDir: File, onReady: (File) -> Unit) {
+    fun copyImage(item: RelayItem, cacheDir: File, onReady: (File) -> Boolean) {
         runAction(busyId = item.id, onNotFound = { removeLocal(item.id) }) {
             val file = withContext(Dispatchers.IO) { writeClipboardCache(cacheDir, item) }
             removeLocal(item.id)
-            onReady(file)
-            if (uiState.error == null) {
+            if (onReady(file)) {
                 uiState = uiState.copy(message = UiText.res(R.string.relay_msg_image_copied))
             }
         }

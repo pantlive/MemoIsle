@@ -116,6 +116,17 @@ fun RelayScreen(viewModel: RelayViewModel, onClose: () -> Unit) {
         }
     }
 
+    fun launchSaveAs(item: RelayItem, mime: String) {
+        pendingLocalFile = null
+        pendingSave = item
+        runCatching {
+            saveLauncher.launch((item.filename ?: "file") to mime)
+        }.onFailure {
+            pendingSave = null
+            viewModel.showError(UiText.res(R.string.relay_ui_no_file_manager))
+        }
+    }
+
     fun pasteClipboardImage() {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard == null) {
@@ -164,19 +175,27 @@ fun RelayScreen(viewModel: RelayViewModel, onClose: () -> Unit) {
                 clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, resources.getString(R.string.relay_ui_clip_label_image), uri))
             }.isSuccess
             if (!copied) {
-                pendingLocalFile = file
-                pendingSave = item
-                viewModel.showError(UiText.res(R.string.relay_ui_clipboard_failed_choose))
-                runCatching {
-                    saveLauncher.launch(
-                        (item.filename ?: file.name) to (item.mimeType ?: "image/*"),
-                    )
-                }.onFailure {
-                    pendingLocalFile = null
-                    pendingSave = null
-                    viewModel.showError(UiText.res(R.string.relay_ui_clipboard_failed_no_manager))
+                viewModel.saveCachedFileToDownloads(
+                    file,
+                    context.contentResolver,
+                    item.filename ?: file.name,
+                    item.mimeType,
+                ) {
+                    pendingLocalFile = file
+                    pendingSave = item
+                    viewModel.showError(UiText.res(R.string.relay_ui_clipboard_failed_choose))
+                    runCatching {
+                        saveLauncher.launch(
+                            (item.filename ?: file.name) to (item.mimeType ?: "image/*"),
+                        )
+                    }.onFailure {
+                        pendingLocalFile = null
+                        pendingSave = null
+                        viewModel.showError(UiText.res(R.string.relay_ui_clipboard_failed_no_manager))
+                    }
                 }
             }
+            copied
         }
     }
 
@@ -319,32 +338,22 @@ fun RelayScreen(viewModel: RelayViewModel, onClose: () -> Unit) {
                                     Text(if (itemBusy) stringResource(R.string.relay_ui_copying) else stringResource(R.string.relay_ui_copy_image))
                                 }
                                 OutlinedButton(enabled = !busy, onClick = {
-                                    pendingLocalFile = null
-                                    pendingSave = item
-                                    runCatching {
-                                        saveLauncher.launch(
-                                            (item.filename ?: "file") to
-                                                (item.mimeType ?: "image/*"),
-                                        )
-                                    }.onFailure {
-                                        pendingSave = null
-                                        viewModel.showError(UiText.res(R.string.relay_ui_no_file_manager))
+                                    viewModel.saveToDownloads(item, context.contentResolver) {
+                                        launchSaveAs(item, item.mimeType ?: "image/*")
                                     }
                                 }) { Text(if (itemBusy) stringResource(R.string.relay_ui_saving) else stringResource(R.string.common_save)) }
+                                TextButton(enabled = !busy, onClick = {
+                                    launchSaveAs(item, item.mimeType ?: "image/*")
+                                }) { Text(stringResource(R.string.relay_ui_save_as)) }
                             } else {
                                 Button(enabled = !busy, onClick = {
-                                    pendingLocalFile = null
-                                    pendingSave = item
-                                    runCatching {
-                                        saveLauncher.launch(
-                                            (item.filename ?: "file") to
-                                                (item.mimeType ?: "application/octet-stream"),
-                                        )
-                                    }.onFailure {
-                                        pendingSave = null
-                                        viewModel.showError(UiText.res(R.string.relay_ui_no_file_manager))
+                                    viewModel.saveToDownloads(item, context.contentResolver) {
+                                        launchSaveAs(item, item.mimeType ?: "application/octet-stream")
                                     }
                                 }) { Text(if (itemBusy) stringResource(R.string.relay_ui_saving) else stringResource(R.string.common_save)) }
+                                TextButton(enabled = !busy, onClick = {
+                                    launchSaveAs(item, item.mimeType ?: "application/octet-stream")
+                                }) { Text(stringResource(R.string.relay_ui_save_as)) }
                             }
                             TextButton(enabled = !busy, onClick = { viewModel.discard(item) }) { Text(stringResource(R.string.relay_ui_dismiss)) }
                         }

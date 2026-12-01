@@ -302,8 +302,10 @@
     <string name="relay_msg_text_sent">文字已发给网页，10 分钟内在网页打开「传输」即可接收。</string>
     <string name="relay_msg_file_sent">「%1$s」（%2$s）已发给网页，10 分钟内有效。</string>
     <string name="relay_msg_file_saved">已保存「%1$s」，服务端已删除这份内容。</string>
+    <string name="relay_msg_file_saved_downloads">已保存到「下载」文件夹：%1$s，服务端已删除这份内容。</string>
     <string name="relay_msg_image_copied">图片已复制到剪贴板，服务端已删除。</string>
     <string name="relay_msg_clipboard_failed_saved">无法写入剪贴板，已保存「%1$s」。</string>
+    <string name="relay_msg_clipboard_failed_saved_downloads">无法写入剪贴板，已保存到「下载」文件夹：%1$s。</string>
     <string name="relay_msg_text_copied">已复制到剪贴板，服务端已删除这段文字。</string>
     <string name="relay_msg_dismissed">已忽略。</string>
     <string name="relay_error_gone">这份内容已被取走或已过期。</string>
@@ -421,6 +423,7 @@
     <string name="relay_ui_copying">复制中…</string>
     <string name="relay_ui_copy_image">复制图片</string>
     <string name="relay_ui_saving">保存中…</string>
+    <string name="relay_ui_save_as">另存为…</string>
     <string name="relay_ui_dismiss">忽略</string>
     <string name="relay_item_meta">来自%1$s · %2$s · 剩余 %3$s</string>
 
