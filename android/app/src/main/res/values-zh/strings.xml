@@ -930,7 +930,7 @@
     <string name="vault_search_placeholder">按名称、用户名、网址或备注搜索</string>
     <string name="vault_paste_codes_placeholder">把网站给的恢复码整段粘贴进来，按空格、换行或逗号自动拆分</string>
     <string name="vault_codes_used_up">恢复码已用完</string>
-    <string name="vault_manage_on_web">忘记主密码、更改主密码和加密备份请在网页端操作。</string>
+    <string name="vault_manage_on_web">忘记主密码、更改主密码、绑定身份验证器和加密备份请在网页端操作。</string>
     <string name="vault_ip_blocked_title">当前网络不能打开密码库</string>
     <string name="vault_ref_deleted">引用的密钥已被删除，请重新选择</string>
     <string name="vault_use_saved_key">引用已保存的密钥</string>
@@ -953,6 +953,7 @@
     <string name="vault_code_available">可用</string>
     <string name="vault_ref_auto_update">原密钥更新后这里会自动使用新内容</string>
     <string name="vault_totp_code">动态码</string>
+    <string name="vault_totp_bind_on_web">想用动态码代替邮箱验证码？请在网页端密码库解锁后，到「安全设置 → 身份验证器」绑定。</string>
     <string name="vault_encrypting">加密保存中…</string>
     <string name="vault_expiry_optional">到期日（可选）</string>
     <string name="vault_expiry_renewal">到期 / 续费日期</string>

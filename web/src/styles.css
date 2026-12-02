@@ -6906,6 +6906,11 @@ button.template-node-copy {
   font-weight: 650;
 }
 
+.vault-security summary .vault-hint {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
 .vault-security h3 {
   margin: 4px 0 0;
   font-size: 15px;

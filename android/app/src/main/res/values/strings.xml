@@ -958,7 +958,7 @@
     <string name="vault_search_placeholder">Search by name, username, URL or notes</string>
     <string name="vault_paste_codes_placeholder">Paste the whole block of codes from the website; they\'re split on spaces, line breaks or commas</string>
     <string name="vault_codes_used_up">Recovery codes used up</string>
-    <string name="vault_manage_on_web">To reset or change the master password or make encrypted backups, use the web app.</string>
+    <string name="vault_manage_on_web">To reset or change the master password, bind an authenticator, or make encrypted backups, use the web app.</string>
     <string name="vault_ip_blocked_title">The vault can\'t be opened on this network</string>
     <string name="vault_ref_deleted">The referenced key was deleted; choose another</string>
     <string name="vault_use_saved_key">Use a saved key</string>
@@ -981,6 +981,7 @@
     <string name="vault_code_available">Available</string>
     <string name="vault_ref_auto_update">When the original key is updated, the new content is used here automatically</string>
     <string name="vault_totp_code">One-time code</string>
+    <string name="vault_totp_bind_on_web">Want to use a one-time code instead of email codes? Unlock the vault in the web app, then bind an authenticator under \"Security settings → Authenticator\".</string>
     <string name="vault_encrypting">Encrypting and saving…</string>
     <string name="vault_expiry_optional">Expiry date (optional)</string>
     <string name="vault_expiry_renewal">Expiry / renewal date</string>

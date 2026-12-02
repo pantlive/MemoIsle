@@ -64,7 +64,7 @@ import {
   touchVaultSession,
 } from "./vaultSession";
 import Icon from "./Icon";
-import { formatTotpSecret, vaultGate } from "./vaultAccess";
+import { formatTotpSecret, shouldShowTotpBindHint, vaultGate } from "./vaultAccess";
 import { currentLocale, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
 
@@ -410,7 +410,7 @@ export default function VaultPanel() {
       setGrantHours(access.hours);
       if (!access.granted) {
         setPhase("step_up");
-        setNotice(t("密码库已创建。打开条目前需要验证邮箱验证码或动态码。"));
+        setNotice(t("密码库已创建。打开条目前需要验证邮箱验证码或动态码。可在「安全设置」里绑定身份验证器。"));
         return;
       }
       setPhase("unlocked");
@@ -858,6 +858,11 @@ export default function VaultPanel() {
           <p>
             {t("这个浏览器需要每 {grantHours} 小时验证一次。验证码发到账号邮箱，也可以使用已绑定的身份验证器。 换浏览器、退出登录或授权过期需要重新验证。", { grantHours })}
           </p>
+          {shouldShowTotpBindHint(totpAvailable) && (
+            <small className="vault-hint">
+              {t("还没有绑定身份验证器。验证并解锁后，在「安全设置 → 身份验证器」里绑定，之后可以用动态码代替邮箱验证码。")}
+            </small>
+          )}
           {totpAvailable && (
             <div className="vault-field-tools" role="group" aria-label={t("验证方式")}>
               <button
@@ -1006,7 +1011,12 @@ export default function VaultPanel() {
             </div>
           </div>
           <details className="vault-card vault-security">
-            <summary>{t("安全设置")}</summary>
+            <summary>
+              {t("安全设置")}
+              {shouldShowTotpBindHint(security?.totp_enabled) && (
+                <span className="vault-hint">{t("（未绑定身份验证器）")}</span>
+              )}
+            </summary>
             <p>
               {t("网页端每 {webHours} 小时重新验证，配置白名单后才限制 IP，留空不限制。手机端每 {mobileHours} 小时验证一次，不限制 IP。", { webHours: security?.web_grant_hours ?? grantHours, mobileHours: security?.mobile_grant_hours ?? 24 })}
             </p>
