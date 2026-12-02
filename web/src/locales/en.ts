@@ -147,6 +147,8 @@ export const en = {
   "图片已在其他设备更新，已刷新为服务端版本，请重新选择替换文件。": "The image was updated on another device and refreshed to the server version. Choose the replacement file again.",
   "服务端未启用图片文字识别，请联系管理员开启后再试。": "Image text recognition isn't enabled on the server. Ask the administrator to turn it on.",
   "主导航": "Main navigation",
+  "收起侧边栏": "Collapse sidebar",
+  "展开侧边栏": "Expand sidebar",
   " 新建": " New",
   "将在后续里程碑开放": "Coming in a later milestone",
   "上次解锁时有 {vaultReminderCount} 条密码提醒": "{vaultReminderCount} password reminders at last unlock",

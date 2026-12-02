@@ -32,6 +32,7 @@ import {
   themeOptions,
   type ThemePreference,
 } from "./theme";
+import { readSidebarCollapsed, saveSidebarCollapsed } from "./sidebarPreference";
 import { parseClipboardWord } from "./clipboardWord";
 import { pendingHealthIssueCount } from "./linkHealth";
 import ReviewPanel, { type ReviewQueueFilter } from "./ReviewPanel";
@@ -257,6 +258,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const { t, preference: languagePreference, setPreference: setLanguagePreference } = useI18n();
   // 两个主题入口共用一份状态，存储失败时同步回退为跟随系统。
   const [themePreference, setThemePreference] = useState(readThemePreference);
+  // 侧栏折叠偏好保存在本机，存储不可用时保持展开。
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const currentThemeIndex = themeOptions.findIndex((option) => option.value === themePreference);
   const currentTheme = themeOptions[currentThemeIndex];
   const nextTheme = themeOptions[(currentThemeIndex + 1) % themeOptions.length];
@@ -274,6 +277,11 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     const saved = saveThemePreference(pref);
     applyTheme(saved);
     setThemePreference(saved);
+  }
+
+  function toggleSidebar(): void {
+    // 写入失败时以保存结果为最终状态，避免界面与刷新后的状态不一致。
+    setSidebarCollapsed(saveSidebarCollapsed(!sidebarCollapsed));
   }
 
   // 刷新、深链接与浏览器后退都从地址栏恢复视图和选中条目。
@@ -3885,11 +3893,22 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   }, []);
 
   return (
-    <div className="app-shell">
-      <aside className="side-navigation" aria-label={t("主导航")}>
+    <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
+      <aside className="side-navigation" id="side-navigation" aria-label={t("主导航")}>
         <div className="brand-block">
           <BrandLogo className="brand-mark" />
           <strong>MemoIsle</strong>
+          <button
+            className="sidebar-toggle"
+            onClick={toggleSidebar}
+            type="button"
+            aria-expanded={!sidebarCollapsed}
+            aria-controls="side-navigation"
+            aria-label={sidebarCollapsed ? t("展开侧边栏") : t("收起侧边栏")}
+            title={sidebarCollapsed ? t("展开侧边栏") : t("收起侧边栏")}
+          >
+            <Icon name="sidebar" size={18} />
+          </button>
         </div>
         <button className="new-button" onClick={focusCapture}>
           <Icon name="plus" size={18} />{t(" 新建")}
