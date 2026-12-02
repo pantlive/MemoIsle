@@ -7949,6 +7949,7 @@ summary:focus-visible {
   width: 232px;
   flex-direction: column;
   padding: 18px 12px 14px;
+  transition: width 150ms ease;
 }
 
 .brand-block {
@@ -7971,6 +7972,26 @@ summary:focus-visible {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+.sidebar-toggle {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  margin-left: auto;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 0;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.sidebar-toggle:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
 }
 
 .new-button {
@@ -8121,6 +8142,7 @@ summary:focus-visible {
   border-radius: 16px;
   background: var(--surface);
   box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
+  transition: left 150ms ease;
 }
 
 .top-bar {
@@ -9205,6 +9227,10 @@ summary:focus-visible {
     white-space: nowrap;
   }
 
+  .sidebar-toggle {
+    display: none;
+  }
+
   .new-button {
     width: 40px;
     font-size: 0;
@@ -9265,6 +9291,95 @@ summary:focus-visible {
   .main-content {
     padding-inline: 28px;
   }
+}
+
+/* ===== 桌面：手动折叠侧栏 =====
+   与 ≤1100px 的图标栏一致，折叠后只保留图标和悬停提示。 */
+
+.app-shell.sidebar-collapsed .side-navigation {
+  width: 68px;
+  align-items: center;
+  padding-inline: 10px;
+}
+
+.app-shell.sidebar-collapsed .brand-block {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 0;
+}
+
+.app-shell.sidebar-collapsed .brand-block strong,
+.app-shell.sidebar-collapsed .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle {
+  width: 36px;
+  height: 36px;
+  margin-left: 0;
+}
+
+.app-shell.sidebar-collapsed .new-button {
+  width: 40px;
+  font-size: 0;
+  gap: 0;
+}
+
+.app-shell.sidebar-collapsed .side-navigation nav {
+  width: 100%;
+  align-items: center;
+}
+
+.app-shell.sidebar-collapsed .nav-group {
+  width: 24px;
+  height: 1px;
+  margin: 10px auto;
+  overflow: hidden;
+  background: var(--border);
+  color: transparent;
+}
+
+.app-shell.sidebar-collapsed .nav-item {
+  width: 40px;
+  min-height: 38px;
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell.sidebar-collapsed .nav-count {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  min-width: 16px;
+  border-radius: 999px;
+  background: var(--primary);
+  padding: 0 4px;
+  color: var(--on-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.app-shell.sidebar-collapsed .account-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-inline: 0;
+}
+
+.app-shell.sidebar-collapsed .account-block > span:not(.avatar) {
+  display: none;
+}
+
+.app-shell.sidebar-collapsed .workspace {
+  left: 68px;
 }
 
 /* ===== 手机 ===== */
@@ -9949,4 +10064,11 @@ summary:focus-visible {
   .forget-layout { grid-template-columns: minmax(0, 1fr); }
   .forget-files li { grid-template-columns: 72px minmax(0, 1fr); }
   .forget-files li button { grid-column: span 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-navigation,
+  .workspace {
+    transition: none;
+  }
 }

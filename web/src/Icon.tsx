@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 // 所有界面图标共用视图框和描边，避免不同字体字形带来的粗细差异。
 const paths = {
   home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" /></>,
+  sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   inbox: <><path d="M4 4h16l2 11v5H2v-5Z" /><path d="M2 15h6l2 3h4l2-3h6" /></>,
   word: <><path d="m3 19 6-14 6 14M5 15h8M16 10h5M18.5 7v3c0 5-3 8-4 9M16 14c1 2 3 4 5 5" /></>,
   link: <><path d="M14 3h7v7M21 3 10 14" /><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></>,
