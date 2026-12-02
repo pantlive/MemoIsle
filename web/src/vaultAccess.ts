@@ -9,6 +9,11 @@ export function vaultGate(code: string | undefined): VaultGate | null {
   return null;
 }
 
+/** 只有明确知道还没绑定身份验证器时才提示绑定入口；状态未读到时不要误报。 */
+export function shouldShowTotpBindHint(totpEnabled: boolean | null | undefined): boolean {
+  return totpEnabled === false;
+}
+
 /** 身份验证器密钥每 4 个字符空一格，方便手动抄写。复制时仍用原始密钥。 */
 export function formatTotpSecret(secret: string): string {
   const compact = secret.replace(/\s+/g, "");

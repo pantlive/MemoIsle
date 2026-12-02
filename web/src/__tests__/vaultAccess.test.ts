@@ -7,7 +7,7 @@ import {
   updateVaultSecurity,
   verifyVaultAccess,
 } from "../api";
-import { formatTotpSecret, vaultGate } from "../vaultAccess";
+import { formatTotpSecret, shouldShowTotpBindHint, vaultGate } from "../vaultAccess";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -27,6 +27,15 @@ describe("密码库门禁阶段", () => {
     expect(vaultGate("vault_step_up_required")).toBe("step_up");
     expect(vaultGate("vault_code_invalid")).toBeNull();
     expect(vaultGate(undefined)).toBeNull();
+  });
+});
+
+describe("身份验证器绑定提示", () => {
+  it("只有明确未绑定时才提示", () => {
+    expect(shouldShowTotpBindHint(false)).toBe(true);
+    expect(shouldShowTotpBindHint(true)).toBe(false);
+    expect(shouldShowTotpBindHint(null)).toBe(false);
+    expect(shouldShowTotpBindHint(undefined)).toBe(false);
   });
 });
 

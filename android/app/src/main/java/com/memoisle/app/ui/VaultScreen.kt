@@ -379,6 +379,14 @@ fun VaultScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                         )
+                        if (!state.totpEnabled) {
+                            Text(
+                                stringResource(R.string.vault_totp_bind_on_web),
+                                color = TextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                         if (state.totpEnabled) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
