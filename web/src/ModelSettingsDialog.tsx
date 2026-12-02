@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import Icon from "./Icon";
-import { themeOptions, type ThemePreference } from "./theme";
+import {
+  accentOptions,
+  applyAccent,
+  readAccentPreference,
+  saveAccentPreference,
+  themeOptions,
+  type AccentPreference,
+  type ThemePreference,
+} from "./theme";
 
 import {
   androidDownloadUrl,
@@ -103,6 +111,14 @@ export default function ModelSettingsDialog({
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteNotice, setInviteNotice] = useState("");
+  // 主题色独立于明暗模式，由本组件自行持久化并应用。
+  const [accent, setAccent] = useState<AccentPreference>(readAccentPreference);
+
+  function changeAccent(pref: AccentPreference): void {
+    const saved = saveAccentPreference(pref);
+    applyAccent(saved);
+    setAccent(saved);
+  }
 
   async function handlePasswordChange(): Promise<void> {
     if (passwordBusy) return;
@@ -329,7 +345,7 @@ export default function ModelSettingsDialog({
             <div className="settings-section-heading">
               <div>
                 <h3 id="settings-appearance-title">{t("外观")}</h3>
-                <p>{t("选择页面主题，偏好会保存在当前浏览器。")}</p>
+                <p>{t("选择明暗模式和主题色，偏好会保存在当前浏览器。")}</p>
               </div>
             </div>
             <div className="view-switch theme-options" role="group" aria-label={t("主题偏好")}>
@@ -341,6 +357,21 @@ export default function ModelSettingsDialog({
                   aria-pressed={themePreference === option.value}
                   onClick={() => onThemeChange(option.value)}
                 >{option.label}</button>
+              ))}
+            </div>
+            <div className="accent-options" role="group" aria-label={t("主题色")}>
+              {accentOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="accent-option"
+                  aria-pressed={accent === option.value}
+                  title={option.label}
+                  onClick={() => changeAccent(option.value)}
+                >
+                  <span className="accent-swatch" style={{ background: option.swatch }} aria-hidden="true" />
+                  {option.label}
+                </button>
               ))}
             </div>
           </section>

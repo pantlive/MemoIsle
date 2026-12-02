@@ -16,6 +16,14 @@
           // 存储不可用时保持跟随系统。
         }
         if (pref !== "system") document.documentElement.dataset.theme = pref;
+        try {
+          const accent = localStorage.getItem("memoisle_accent");
+          if (["ocean", "amber", "rose", "violet"].includes(accent)) {
+            document.documentElement.dataset.accent = accent;
+          }
+        } catch {
+          // 存储不可用时使用默认主题色。
+        }
         const dark = pref === "dark" ||
           (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
         document.querySelector('meta[name="theme-color"]').content = dark ? "#0d100f" : "#f1f1ee";

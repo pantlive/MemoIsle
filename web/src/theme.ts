@@ -11,6 +11,53 @@ export const themeOptions = [
   { value: "dark", get label() { return t("深色"); }, icon: "moon" },
 ] as const;
 
+export type AccentPreference = "teal" | "ocean" | "amber" | "rose" | "violet";
+
+const accentStorageKey = "memoisle_accent";
+const defaultAccent: AccentPreference = "teal";
+
+// swatch 为设置面板的色块预览，取各主题色在浅色模式下的主色。
+export const accentOptions = [
+  { value: "teal", get label() { return t("青绿"); }, swatch: "#177a72" },
+  { value: "ocean", get label() { return t("海蓝"); }, swatch: "#1c68aa" },
+  { value: "amber", get label() { return t("琥珀"); }, swatch: "#9a560b" },
+  { value: "rose", get label() { return t("玫红"); }, swatch: "#b8365f" },
+  { value: "violet", get label() { return t("紫罗兰"); }, swatch: "#7248b0" },
+] as const;
+
+function isAccent(value: unknown): value is AccentPreference {
+  return accentOptions.some((option) => option.value === value);
+}
+
+export function readAccentPreference(): AccentPreference {
+  try {
+    const stored = localStorage.getItem(accentStorageKey);
+    return isAccent(stored) ? stored : defaultAccent;
+  } catch {
+    // 存储受限时使用默认主题色。
+    return defaultAccent;
+  }
+}
+
+export function saveAccentPreference(pref: AccentPreference): AccentPreference {
+  try {
+    localStorage.setItem(accentStorageKey, pref);
+    return pref;
+  } catch {
+    // 写入失败时，界面状态与回退的实际主题色保持一致。
+    return defaultAccent;
+  }
+}
+
+export function applyAccent(pref: AccentPreference): void {
+  const root = document.documentElement;
+  if (pref === defaultAccent) {
+    root.removeAttribute("data-accent");
+  } else {
+    root.dataset.accent = pref;
+  }
+}
+
 export function readThemePreference(): ThemePreference {
   try {
     const stored = localStorage.getItem(storageKey);
