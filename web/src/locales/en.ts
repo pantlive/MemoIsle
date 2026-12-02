@@ -1093,7 +1093,7 @@ export const en = {
   " 账户与偏好": " Account & preferences",
   "关闭设置": "Close settings",
   "外观": "Appearance",
-  "选择页面主题，偏好会保存在当前浏览器。": "Choose a theme; it's saved in this browser.",
+  "选择明暗模式和主题色，偏好会保存在当前浏览器。": "Choose a light/dark mode and an accent color; they're saved in this browser.",
   "主题偏好": "Theme",
   "修改登录密码": "Change password",
   "修改后所有设备需要重新登录。密码库使用独立的主密码。": "All devices will need to sign in again. The vault uses a separate master password.",
@@ -1755,6 +1755,12 @@ export const en = {
   "跟随系统": "Follow system",
   "浅色": "Light",
   "深色": "Dark",
+  "主题色": "Accent color",
+  "青绿": "Teal",
+  "海蓝": "Ocean",
+  "琥珀": "Amber",
+  "玫红": "Rose",
+  "紫罗兰": "Violet",
   // thumbnailCache.ts
   "缩略图缓存已清空": "Thumbnail cache cleared",
   // vault.ts

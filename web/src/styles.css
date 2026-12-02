@@ -118,6 +118,143 @@
   --avatar-foreground: 45% 78%;
 }
 
+/* ===== 主题色：与明暗模式互相独立，每种主题色在浅色和深色下各有一组取值。
+   深色规则必须排在全部浅色规则之后，同优先级时靠源码顺序覆盖。 ===== */
+
+:root[data-accent="ocean"] {
+  --primary: #1c68aa;
+  --primary-hover: #15538a;
+  --primary-soft: #e3edf8;
+  --on-primary: #ffffff;
+  --focus: #3b8fd6;
+}
+
+:root[data-accent="amber"] {
+  --primary: #9a560b;
+  --primary-hover: #7d4508;
+  --primary-soft: #f8ecd8;
+  --on-primary: #ffffff;
+  --focus: #d28a2c;
+}
+
+:root[data-accent="rose"] {
+  --primary: #b8365f;
+  --primary-hover: #962a4c;
+  --primary-soft: #f9e6ec;
+  --on-primary: #ffffff;
+  --focus: #d4577f;
+}
+
+:root[data-accent="violet"] {
+  --primary: #7248b0;
+  --primary-hover: #5c3893;
+  --primary-soft: #eee8f7;
+  --on-primary: #ffffff;
+  --focus: #9168cf;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-accent="ocean"] {
+    --primary: #7db8ee;
+    --primary-hover: #a5d0f6;
+    --primary-soft: #1b2e42;
+    --on-primary: #0e2237;
+    --focus: #7db8ee;
+  }
+  :root:not([data-theme="light"])[data-accent="amber"] {
+    --primary: #e8b062;
+    --primary-hover: #f2c887;
+    --primary-soft: #3a2e1a;
+    --on-primary: #2c1b04;
+    --focus: #e8b062;
+  }
+  :root:not([data-theme="light"])[data-accent="rose"] {
+    --primary: #f09ab5;
+    --primary-hover: #f7bcd0;
+    --primary-soft: #43222f;
+    --on-primary: #3a0f20;
+    --focus: #f09ab5;
+  }
+  :root:not([data-theme="light"])[data-accent="violet"] {
+    --primary: #c3a6ee;
+    --primary-hover: #d6c1f6;
+    --primary-soft: #33264a;
+    --on-primary: #22103d;
+    --focus: #c3a6ee;
+  }
+}
+
+:root[data-theme="dark"][data-accent="ocean"] {
+  --primary: #7db8ee;
+  --primary-hover: #a5d0f6;
+  --primary-soft: #1b2e42;
+  --on-primary: #0e2237;
+  --focus: #7db8ee;
+}
+
+:root[data-theme="dark"][data-accent="amber"] {
+  --primary: #e8b062;
+  --primary-hover: #f2c887;
+  --primary-soft: #3a2e1a;
+  --on-primary: #2c1b04;
+  --focus: #e8b062;
+}
+
+:root[data-theme="dark"][data-accent="rose"] {
+  --primary: #f09ab5;
+  --primary-hover: #f7bcd0;
+  --primary-soft: #43222f;
+  --on-primary: #3a0f20;
+  --focus: #f09ab5;
+}
+
+:root[data-theme="dark"][data-accent="violet"] {
+  --primary: #c3a6ee;
+  --primary-hover: #d6c1f6;
+  --primary-soft: #33264a;
+  --on-primary: #22103d;
+  --focus: #c3a6ee;
+}
+
+/* 设置里的主题色选择：圆形色块 + 名称，选中态用焦点色描边。 */
+.accent-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.accent-option {
+  display: inline-flex;
+  min-height: var(--control-height);
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 12px 0 8px;
+  color: var(--muted);
+}
+
+.accent-option:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.accent-option[aria-pressed="true"] {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+  color: var(--text);
+}
+
+.accent-swatch {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 15%);
+}
+
 * {
   box-sizing: border-box;
 }
