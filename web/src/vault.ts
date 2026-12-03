@@ -484,13 +484,38 @@ export function generatePassword(length = 20, useSymbols = true): string {
   }
 }
 
-// 网站给的恢复码通常按空格、换行或逗号分隔，粘贴整段即可。
+// 列表序号（"1."、"1)"、"1、"）；两列复制时序号会出现在行中间，所以按分隔符处理。
+const RECOVERY_ORDINAL = /(^|[\s,，;；])[0-9]{1,2}(?:[.)](?=\s|$)|[、）])/g;
+
+function splitRecoveryLine(line: string): string[] {
+  const segments = line.split(/\s+/).filter(Boolean);
+  const isFourDigits = (index: number) => /^[0-9]{4}$/.test(segments[index] ?? "");
+  const startsPair = (index: number) => isFourDigits(index) && isFourDigits(index + 1);
+  const isShort = (index: number) => index < segments.length && segments[index].length <= 5;
+  const codes: string[] = [];
+  let start = 0;
+  while (start < segments.length) {
+    let end = start + 1;
+    if (startsPair(start)) {
+      end = start + 2;
+    } else if (isShort(start)) {
+      while (isShort(end) && !startsPair(end)) end += 1;
+    }
+    codes.push(segments.slice(start, end).join(" "));
+    start = end;
+  }
+  return codes;
+}
+
+// 先按换行、逗号、分号切行并去掉序号；行内再按空白分段：两段 4 位数字（如 "0648 3528"）
+// 或连续的短段（不超过 5 个字符）算同一个码，更长的段各自成码。Android 端规则相同。
 export function parseRecoveryCodes(input: string, existing: RecoveryCode[] = []): RecoveryCode[] {
-  const seen = new Set(existing.map((item) => item.code));
+  const normalize = (code: string) => code.replace(/\s+/g, " ").trim();
+  const seen = new Set(existing.map((item) => normalize(item.code)));
   const added: RecoveryCode[] = [];
-  for (const piece of input.split(/[\s,，;；]+/)) {
-    const code = piece.trim();
-    if (!code || seen.has(code)) continue;
+  const lines = input.replace(RECOVERY_ORDINAL, "$1\n").split(/[\r\n,，;；]+/);
+  for (const code of lines.flatMap(splitRecoveryLine)) {
+    if (seen.has(code)) continue;
     seen.add(code);
     added.push({ code, used: false });
   }

@@ -6987,7 +6987,8 @@ button.template-node-copy {
   font-size: 12px;
 }
 
-.vault-field input,
+/* 复选框、单选框沿用全局 16px 样式；:where 保持原有优先级。 */
+.vault-field input:where(:not([type="checkbox"]):not([type="radio"])),
 .vault-field textarea,
 .vault-masked-block {
   width: 100%;
@@ -7004,7 +7005,7 @@ button.template-node-copy {
   resize: vertical;
 }
 
-.vault-field input:focus,
+.vault-field input:where(:not([type="checkbox"]):not([type="radio"])):focus,
 .vault-field textarea:focus {
   border-color: var(--focus);
   outline: 0;
@@ -7347,6 +7348,7 @@ button.template-node-copy {
 
 .vault-code-list code {
   flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 

@@ -404,12 +404,45 @@ fun stampSecretChange(
     return if (after.isNotEmpty() && after != before) next.copy(changedAt = now.truncatedTo(ChronoUnit.MILLIS).toString()) else next
 }
 
-/** 网站给的恢复码通常按空格、换行或逗号分隔，粘贴整段即可。 */
+// 与 Web 端的 \s 范围一致：Java 的 \s 默认不含不换行空格、全角空格。
+private const val RECOVERY_SPACE = """[\s\p{Z}\uFEFF]"""
+private val recoverySpaces = Regex("$RECOVERY_SPACE+")
+private val recoveryLineBreaks = Regex("""[\r\n,，;；]+""")
+private val recoveryFourDigits = Regex("[0-9]{4}")
+
+// 列表序号（"1."、"1)"、"1、"）；两列复制时序号会出现在行中间，所以按分隔符处理。
+private val recoveryOrdinal = Regex("""(^|$RECOVERY_SPACE|[,，;；])[0-9]{1,2}(?:[.)](?=$RECOVERY_SPACE|$)|[、）])""")
+
+private fun splitRecoveryLine(line: String): List<String> {
+    val segments = line.split(recoverySpaces).filter { it.isNotEmpty() }
+    fun isFourDigits(index: Int) = segments.getOrNull(index)?.let(recoveryFourDigits::matches) == true
+    fun startsPair(index: Int) = isFourDigits(index) && isFourDigits(index + 1)
+    fun isShort(index: Int) = index < segments.size && segments[index].length <= 5
+    val codes = mutableListOf<String>()
+    var start = 0
+    while (start < segments.size) {
+        var end = start + 1
+        if (startsPair(start)) {
+            end = start + 2
+        } else if (isShort(start)) {
+            while (isShort(end) && !startsPair(end)) end += 1
+        }
+        codes.add(segments.subList(start, end).joinToString(" "))
+        start = end
+    }
+    return codes
+}
+
+/**
+ * 先按换行、逗号、分号切行并去掉序号；行内再按空白分段：两段 4 位数字（如 "0648 3528"）
+ * 或连续的短段（不超过 5 个字符）算同一个码，更长的段各自成码。Web 端规则相同。
+ */
 fun parseRecoveryCodes(input: String, existing: List<RecoveryCode> = emptyList()): List<RecoveryCode> {
-    val seen = existing.map { it.code }.toMutableSet()
-    val added = input.split(Regex("""[\s,，;；]+"""))
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && seen.add(it) }
+    val seen = existing.map { it.code.replace(recoverySpaces, " ").trim() }.toMutableSet()
+    val added = input.replace(recoveryOrdinal, "$1\n")
+        .split(recoveryLineBreaks)
+        .flatMap(::splitRecoveryLine)
+        .filter { seen.add(it) }
         .map { RecoveryCode(it, false) }
     return (existing + added).take(MAX_RECOVERY_CODES)
 }
