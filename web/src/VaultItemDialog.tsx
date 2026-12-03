@@ -214,7 +214,7 @@ function RecoveryCodeEditor({ codes, onChange, onCopy }: {
         value={pasted}
         onChange={(event) => setPasted(event.target.value)}
         rows={codes.length > 0 ? 2 : 5}
-        placeholder={t("把网站给的恢复码整段粘贴进来，按空格、换行或逗号自动拆分")}
+        placeholder={t("把网站给的恢复码整段粘贴进来，按换行或逗号拆分；「0648 3528」这类分组码会保留为一个")}
         spellCheck={false}
         autoComplete="off"
         className="vault-mono"

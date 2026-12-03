@@ -101,6 +101,20 @@ class VaultTest {
     }
 
     @Test
+    fun groupedRecoveryCodesStayTogether() {
+        fun parse(input: String) = parseRecoveryCodes(input).map { it.code }
+        assertEquals(listOf("0648 3528"), parse("0648 3528"))
+        assertEquals(
+            listOf("0648 3528", "1111 2222", "3333 4444", "5555 6666"),
+            parse("1. 0648 3528\t\t 6. 1111 2222\r\n 2. 3333 4444\t\t 7. 5555 6666"),
+        )
+        assertEquals(listOf("0648 3528", "1234 5678"), parse("0648 3528 1234 5678"))
+        assertEquals(listOf("0648 3528", "1111 2222", "abcd efgh"), parse("1) 0648\u00a03528，2、1111\u30002222；abcd   efgh"))
+        val existing = listOf(RecoveryCode("0648  3528", true))
+        assertEquals(existing, parseRecoveryCodes("0648 3528", existing))
+    }
+
+    @Test
     fun secretChangeStampsTime() {
         val now = Instant.parse("2026-10-16T00:00:00Z")
         val before = VaultItemData(kind = VAULT_KIND_LOGIN, title = "a", password = "old")

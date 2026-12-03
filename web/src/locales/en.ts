@@ -1447,7 +1447,7 @@ export const en = {
   "已用": "Used",
   "删除恢复码 {code}": "Delete recovery code {code}",
   "添加恢复码": "Add recovery codes",
-  "把网站给的恢复码整段粘贴进来，按空格、换行或逗号自动拆分": "Paste the recovery codes from the website; they're split by spaces, newlines, or commas",
+  "把网站给的恢复码整段粘贴进来，按换行或逗号拆分；「0648 3528」这类分组码会保留为一个": "Paste the recovery codes from the website; they're split by newlines or commas, and grouped codes like \"0648 3528\" stay as one",
   "请输入 3 位英文字母，例如 USD 或 CNY；留空使用 USD。": "Enter 3 letters, e.g. USD or CNY; leave blank for USD.",
   "有未保存的修改，确定放弃吗？": "You have unsaved changes. Discard them?",
   "还没有填写": "not set",

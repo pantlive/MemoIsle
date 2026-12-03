@@ -928,7 +928,7 @@
     <string name="vault_reminders_done">提醒都处理完了。</string>
     <string name="vault_reminders">提醒</string>
     <string name="vault_search_placeholder">按名称、用户名、网址或备注搜索</string>
-    <string name="vault_paste_codes_placeholder">把网站给的恢复码整段粘贴进来，按空格、换行或逗号自动拆分</string>
+    <string name="vault_paste_codes_placeholder">把网站给的恢复码整段粘贴进来，按换行或逗号拆分；「0648 3528」这类分组码会保留为一个</string>
     <string name="vault_codes_used_up">恢复码已用完</string>
     <string name="vault_manage_on_web">忘记主密码、更改主密码、绑定身份验证器和加密备份请在网页端操作。</string>
     <string name="vault_ip_blocked_title">当前网络不能打开密码库</string>

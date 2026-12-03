@@ -956,7 +956,7 @@
     <string name="vault_reminders_done">All reminders are handled.</string>
     <string name="vault_reminders">Reminders</string>
     <string name="vault_search_placeholder">Search by name, username, URL or notes</string>
-    <string name="vault_paste_codes_placeholder">Paste the whole block of codes from the website; they\'re split on spaces, line breaks or commas</string>
+    <string name="vault_paste_codes_placeholder">Paste the whole block of codes from the website; they\'re split on line breaks or commas, and grouped codes like “0648 3528” stay as one</string>
     <string name="vault_codes_used_up">Recovery codes used up</string>
     <string name="vault_manage_on_web">To reset or change the master password, bind an authenticator, or make encrypted backups, use the web app.</string>
     <string name="vault_ip_blocked_title">The vault can\'t be opened on this network</string>
