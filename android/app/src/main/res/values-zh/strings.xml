@@ -302,6 +302,11 @@
     <string name="relay_poll_session_expired">登录已失效，请重新登录。</string>
     <string name="relay_poll_reconnecting">与服务器的连接中断，正在重试…</string>
     <string name="relay_msg_text_sent">文字已发给网页，10 分钟内在网页打开「传输」即可接收。</string>
+    <string name="relay_msg_incoming">收到新的传输内容</string>
+    <string name="relay_open">打开传输</string>
+    <plurals name="relay_unread_cd">
+        <item quantity="other">传输，%d 条未读</item>
+    </plurals>
     <string name="relay_msg_file_sent">「%1$s」（%2$s）已发给网页，10 分钟内有效。</string>
     <string name="relay_msg_file_saved">已保存「%1$s」，服务端已删除这份内容。</string>
     <string name="relay_msg_file_saved_downloads">已保存到「下载」文件夹：%1$s，服务端已删除这份内容。</string>
@@ -420,7 +425,7 @@
     <string name="relay_ui_choose_file">选择文件</string>
     <string name="relay_ui_file_limit">单个文件不超过 20 MB。</string>
     <string name="relay_ui_received">收到的内容</string>
-    <string name="relay_ui_keep_open">保持此页打开即可自动接收</string>
+    <string name="relay_ui_keep_open">应用在前台时自动接收</string>
     <string name="relay_ui_empty">暂时没有。在网页打开「传输」发送文字、图片或文件后，会自动出现在这里。</string>
     <string name="relay_ui_copying">复制中…</string>
     <string name="relay_ui_copy_image">复制图片</string>

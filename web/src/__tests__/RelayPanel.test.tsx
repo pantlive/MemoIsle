@@ -2,13 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadRelayItem, pollRelayInbox, previewRelayItem } from "../api";
+import { downloadRelayItem, previewRelayItem } from "../api";
 import RelayPanel from "../RelayPanel";
 import type { RelayItem } from "../types";
 
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
-  pollRelayInbox: vi.fn(),
   previewRelayItem: vi.fn(),
   downloadRelayItem: vi.fn(),
   discardRelayItem: vi.fn(),
@@ -33,20 +32,6 @@ const imageItem: RelayItem = {
 let container: HTMLDivElement;
 let root: Root;
 
-function hangUntilAbort<T>(signal?: AbortSignal): Promise<T> {
-  return new Promise((_resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException("The operation was aborted.", "AbortError"));
-      return;
-    }
-    const onAbort = () => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(new DOMException("The operation was aborted.", "AbortError"));
-    };
-    signal?.addEventListener("abort", onAbort);
-  });
-}
-
 async function waitFor(predicate: () => boolean, tries = 40): Promise<void> {
   for (let attempt = 0; attempt < tries; attempt += 1) {
     if (predicate()) return;
@@ -62,14 +47,6 @@ beforeEach(() => {
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   vi.mocked(previewRelayItem).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   vi.mocked(downloadRelayItem).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
-  let firstPoll = true;
-  vi.mocked(pollRelayInbox).mockImplementation(async (_wait, _known, signal) => {
-    if (firstPoll) {
-      firstPoll = false;
-      return [imageItem];
-    }
-    return hangUntilAbort(signal);
-  });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -84,7 +61,7 @@ afterEach(async () => {
 
 describe("传输预览缩放", () => {
   it("打开预览后可放大、还原、双击切到 2 倍，关闭再打开倍数重置", async () => {
-    await act(async () => { root.render(<RelayPanel />); });
+    await act(async () => { root.render(<RelayPanel inbox={{ items: [imageItem], receivedAt: Date.now(), pollError: null }} />); });
     await waitFor(() => Boolean(container.querySelector('button[aria-label="预览 截图.png"]')));
 
     await act(async () => {
@@ -128,5 +105,33 @@ describe("传输预览缩放", () => {
     expect(previewDialog.textContent).toContain("复制图片");
     expect(previewDialog.textContent).toContain("下载");
     expect(previewDialog.textContent).toContain("关闭");
+  });
+
+  it("打开传输页时不会重新开始计算缓存条目的有效期", async () => {
+    const receivedAt = Date.now() - (imageItem.expires_in + 1) * 1_000;
+    await act(async () => { root.render(<RelayPanel inbox={{ items: [imageItem], receivedAt, pollError: null }} />); });
+    expect(container.querySelector(".relay-empty")).toBeTruthy();
+    expect(previewRelayItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("桌面通知授权", () => {
+  const permissionButton = () => [...container.querySelectorAll("button")]
+    .find((button) => button.textContent === "开启桌面通知");
+
+  it("仅在尚未选择权限时显示，授权后隐藏", async () => {
+    const requestPermission = vi.fn().mockResolvedValue("granted");
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+    await act(async () => { root.render(<RelayPanel inbox={{ items: [], receivedAt: 0, pollError: null }} />); });
+    expect(permissionButton()).toBeDefined();
+    await act(async () => { permissionButton()?.click(); });
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(permissionButton()).toBeUndefined();
+  });
+
+  it.each(["granted", "denied", undefined])("权限为 %s 时不显示入口", async (permission) => {
+    vi.stubGlobal("Notification", permission === undefined ? undefined : { permission });
+    await act(async () => { root.render(<RelayPanel inbox={{ items: [], receivedAt: 0, pollError: null }} />); });
+    expect(permissionButton()).toBeUndefined();
   });
 });

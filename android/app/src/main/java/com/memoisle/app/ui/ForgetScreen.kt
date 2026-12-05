@@ -115,7 +115,11 @@ private class CreateForgetDocument : ActivityResultContract<Pair<String, String>
  * 在线易忘事项：文字、多张图片和多个文件。不缓存到本地数据库。
  */
 @Composable
-fun ForgetScreen(viewModel: ForgetViewModel, onClose: () -> Unit) {
+fun ForgetScreen(
+    viewModel: ForgetViewModel,
+    onClose: () -> Unit,
+    relayAction: @Composable () -> Unit = {},
+) {
     val state = viewModel.uiState
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -210,6 +214,7 @@ fun ForgetScreen(viewModel: ForgetViewModel, onClose: () -> Unit) {
                     }
                 },
             ) {
+                relayAction()
                 IconButton(enabled = !state.busy, onClick = { viewModel.load(query) }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_refresh))
                 }

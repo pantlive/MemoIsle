@@ -57,6 +57,10 @@ data class RelayItem(
 private fun JSONObject.optNullableString(name: String): String? =
     if (!has(name) || isNull(name)) null else getString(name)
 
+/** 找出本轮新出现的条目，移除和重新排序都不会触发提醒。 */
+fun newRelayIds(prev: Collection<String>, next: Collection<String>): Set<String> =
+    next.toSet() - prev.toSet()
+
 fun relayDeviceLabel(device: String): UiText = when (device) {
     RELAY_DEVICE_WEB -> UiText.res(R.string.relay_device_web)
     RELAY_DEVICE_ANDROID -> UiText.res(R.string.relay_device_android)

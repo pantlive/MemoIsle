@@ -144,7 +144,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
+fun LedgerScreen(
+    viewModel: LedgerViewModel,
+    onClose: () -> Unit,
+    relayAction: @Composable () -> Unit = {},
+) {
     val state = viewModel.uiState
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<LedgerEntry?>(null) }
@@ -329,6 +333,7 @@ fun LedgerScreen(viewModel: LedgerViewModel, onClose: () -> Unit) {
                     }
                 },
             ) {
+                relayAction()
                 IconButton(enabled = !disabled, onClick = viewModel::load) {
                     Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.common_refresh))
                 }

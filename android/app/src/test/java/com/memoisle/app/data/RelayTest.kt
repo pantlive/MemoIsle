@@ -11,6 +11,16 @@ import org.junit.Test
 
 class RelayTest {
     @Test
+    fun detectsOnlyNewRelayIds() {
+        assertEquals(
+            setOf("c", "d"),
+            newRelayIds(listOf("a", "b", "gone"), listOf("b", "c", "a", "c", "d")),
+        )
+        assertEquals(emptySet<String>(), newRelayIds(listOf("a"), emptyList()))
+        assertEquals(setOf("a"), newRelayIds(emptyList(), listOf("a")))
+    }
+
+    @Test
     fun parsesTextItem() {
         val item = RelayItem.fromJson(
             JSONObject(

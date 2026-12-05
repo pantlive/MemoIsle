@@ -309,6 +309,12 @@
     <string name="relay_poll_session_expired">Your session expired. Please sign in again.</string>
     <string name="relay_poll_reconnecting">Connection to the server was lost. Retrying…</string>
     <string name="relay_msg_text_sent">Text sent to the web app. Open \"Transfer\" there within 10 minutes to receive it.</string>
+    <string name="relay_msg_incoming">New transfer received</string>
+    <string name="relay_open">Open Transfer</string>
+    <plurals name="relay_unread_cd">
+        <item quantity="one">Transfer, %d unread item</item>
+        <item quantity="other">Transfer, %d unread items</item>
+    </plurals>
     <string name="relay_msg_file_sent">\"%1$s\" (%2$s) was sent to the web app. Valid for 10 minutes.</string>
     <string name="relay_msg_file_saved">Saved \"%1$s\". It was deleted from the server.</string>
     <string name="relay_msg_file_saved_downloads">Saved to Downloads: %1$s. It was deleted from the server.</string>
@@ -428,7 +434,7 @@
     <string name="relay_ui_choose_file">Choose file</string>
     <string name="relay_ui_file_limit">Up to 20 MB per file.</string>
     <string name="relay_ui_received">Received</string>
-    <string name="relay_ui_keep_open">Keep this page open to receive automatically</string>
+    <string name="relay_ui_keep_open">Receive automatically while the app is in the foreground</string>
     <string name="relay_ui_empty">Nothing yet. Send text, images or files from \"Transfer\" in the web app and they\'ll appear here.</string>
     <string name="relay_ui_copying">Copying…</string>
     <string name="relay_ui_copy_image">Copy image</string>
