@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from "react";
 
 import {
-  ApiError, discardRelayItem, downloadRelayItem, pollRelayInbox, previewRelayItem,
-  RELAY_WAIT_SECONDS, sendRelayFile, sendRelayText,
+  ApiError, discardRelayItem, downloadRelayItem, previewRelayItem, sendRelayFile, sendRelayText,
 } from "./api";
 import Icon from "./Icon";
 import {
@@ -10,6 +9,7 @@ import {
   relayDeviceLabels, relayFileError, relayTextError,
 } from "./relay";
 import RelayImagePreview from "./RelayImagePreview";
+import type { RelayInbox } from "./relayWatcher";
 import type { RelayItem } from "./types";
 import { t } from "./i18n";
 import { useI18n } from "./I18nProvider";
@@ -41,30 +41,6 @@ function RelayImageThumb({
 }
 
 const describe = (error: unknown): string => error instanceof Error ? error.message : t("操作失败，请重试。");
-const RETRY_BASE_MS = 2_000;
-const RETRY_MAX_MS = 30_000;
-
-/** 页面隐藏时挂起，重新可见或面板关闭（signal 中止）后继续。 */
-function waitUntilVisible(signal: AbortSignal): Promise<void> {
-  if (!document.hidden || signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = () => {
-      document.removeEventListener("visibilitychange", handle);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const handle = () => { if (!document.hidden) finish(); };
-    document.addEventListener("visibilitychange", handle);
-    signal.addEventListener("abort", finish);
-  });
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => { window.clearTimeout(timer); resolve(); }, { once: true });
-  });
-}
 
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -139,15 +115,17 @@ async function blobAsPng(blob: Blob, fallbackMime: string | null): Promise<Blob>
 
 /**
  * 网页与手机互传文字、图片或小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * 面板打开期间循环长轮询收件箱，页面隐藏时暂停。
+ * 收件箱由工作台统一轮询，面板负责展示和取走内容。
  */
-export default function RelayPanel() {
+export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [pollError, setPollError] = useState("");
+  const [notificationPermission, setNotificationPermission] = useState(
+    () => window.Notification?.permission,
+  );
   const [items, setItems] = useState<RelayItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -155,15 +133,13 @@ export default function RelayPanel() {
   const fileInput = useRef<HTMLInputElement>(null);
   // 首次收到时按服务端给的剩余秒数算出本地截止时间，倒计时不受两端时钟偏差影响。
   const deadlines = useRef(new Map<string, number>());
-  const knownIds = useRef<string[]>([]);
   const previewUrls = useRef(new Map<string, string>());
   const previewAborts = useRef(new Map<string, AbortController>());
   const previewAttempted = useRef(new Set<string>());
   const [previewStatus, setPreviewStatus] = useState<Record<string, PreviewStatus>>({});
   const [previewingId, setPreviewingId] = useState<string | null>(null);
 
-  const applyItems = useCallback((next: RelayItem[]) => {
-    const receivedAt = Date.now();
+  const applyItems = useCallback((next: RelayItem[], receivedAt: number) => {
     const ids = new Set(next.map((item) => item.id));
     for (const id of deadlines.current.keys()) {
       if (!ids.has(id)) deadlines.current.delete(id);
@@ -173,49 +149,26 @@ export default function RelayPanel() {
         deadlines.current.set(item.id, receivedAt + item.expires_in * 1000);
       }
     }
-    knownIds.current = next.map((item) => item.id);
     setItems(next);
-    setNow(receivedAt);
+    setNow(Date.now());
   }, []);
 
   const removeLocal = useCallback((id: string) => {
-    setItems((current) => {
-      const next = current.filter((item) => item.id !== id);
-      knownIds.current = next.map((item) => item.id);
-      return next;
-    });
+    setItems((current) => current.filter((item) => item.id !== id));
     deadlines.current.delete(id);
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const stopped = () => controller.signal.aborted;
-    void (async () => {
-      let failures = 0;
-      while (!stopped()) {
-        await waitUntilVisible(controller.signal);
-        if (stopped()) return;
-        try {
-          const next = await pollRelayInbox(RELAY_WAIT_SECONDS, knownIds.current, controller.signal);
-          if (stopped()) return;
-          failures = 0;
-          setPollError("");
-          applyItems(next);
-        } catch (caught) {
-          if (stopped()) return;
-          // 登录失效由全局处理（请求层已清掉令牌），这里不再重试。
-          if (caught instanceof ApiError && caught.status === 401) {
-            setPollError(t("登录已失效，请重新登录。"));
-            return;
-          }
-          failures += 1;
-          setPollError(t("与服务器的连接中断，正在重试…"));
-          await sleep(Math.min(RETRY_MAX_MS, RETRY_BASE_MS * failures), controller.signal);
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, [applyItems]);
+    applyItems(inbox.items, inbox.receivedAt);
+  }, [applyItems, inbox.items, inbox.receivedAt]);
+
+  const enableDesktopNotifications = async (): Promise<void> => {
+    try {
+      setNotificationPermission(await window.Notification.requestPermission());
+    } catch (caught) {
+      setError(describe(caught));
+    }
+  };
 
   // 有待接收内容时每秒刷新倒计时。
   useEffect(() => {
@@ -491,7 +444,11 @@ export default function RelayPanel() {
 
   return <section className="relay-panel" aria-label={t("传输")} onPaste={handlePaste}>
     <div className="page-heading"><div><h1>{t("传输")}</h1>
-      <p className="page-subtitle">{t("网页和手机互传文字、图片、小文件；服务器只转发不保存，10 分钟内有效")}</p></div></div>
+      <p className="page-subtitle">{t("网页和手机互传文字、图片、小文件；服务器只转发不保存，10 分钟内有效")}</p></div>
+      {notificationPermission === "default" && (
+        <button type="button" onClick={() => void enableDesktopNotifications()}>{t("开启桌面通知")}</button>
+      )}
+    </div>
 
     <form className="relay-card relay-send" onSubmit={(event) => void submitText(event)}>
       <h2>{t("发给手机")}</h2>
@@ -531,7 +488,7 @@ export default function RelayPanel() {
     </form>
 
     <div className="relay-card">
-      <h2>{t("收到的内容 ")}<small>{pollError || t("保持此页打开即可自动接收")}</small></h2>
+      <h2>{t("收到的内容 ")}<small>{t(inbox.pollError ?? "登录期间自动接收")}</small></h2>
       {visible.length === 0 ? <p className="relay-empty">{t("暂时没有。在手机上打开「传输」发送文字、图片或文件后，会自动出现在这里。")}</p>
         : <ul className="relay-items">
           {visible.map((item) => {

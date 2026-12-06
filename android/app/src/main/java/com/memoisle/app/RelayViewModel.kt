@@ -17,6 +17,7 @@ import com.memoisle.app.data.discardPendingDownload
 import com.memoisle.app.data.finishPendingDownload
 import com.memoisle.app.data.formatRelayBytes
 import com.memoisle.app.data.insertPendingDownload
+import com.memoisle.app.data.newRelayIds
 import com.memoisle.app.data.relayDownloadFileName
 import com.memoisle.app.data.relayDownloadMimeType
 import com.memoisle.app.data.relayFileError
@@ -38,6 +39,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class RelayUiState(
@@ -50,22 +53,41 @@ data class RelayUiState(
     val message: UiText? = null,
     /** 收件箱连接状态提示，例如断网重试中。 */
     val pollError: UiText? = null,
+    val unreadCount: Int = 0,
+    val incomingNotice: UiText? = null,
 )
 
 /**
  * 手机与网页互传文字、图片或小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * 界面可见期间循环长轮询收件箱；退出登录时 [reset]。
+ * Activity 在前台期间全局长轮询收件箱；退出登录时 [reset]。
  */
 class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
     var uiState by mutableStateOf(RelayUiState())
         private set
     private var pollJob: Job? = null
+    private val pollLock = Mutex()
     private var actionJob: Job? = null
+    private var hasInboxBaseline = false
+    private var screenVisible = false
 
     fun reset() {
         stopPolling()
         actionJob?.cancel()
+        hasInboxBaseline = false
+        screenVisible = false
         uiState = RelayUiState()
+    }
+
+    fun setScreenVisible(visible: Boolean) {
+        screenVisible = visible
+    }
+
+    fun clearUnread() {
+        uiState = uiState.copy(unreadCount = 0, incomingNotice = null)
+    }
+
+    fun consumeIncomingNotice() {
+        uiState = uiState.copy(incomingNotice = null)
     }
 
     fun clearMessage() {
@@ -83,13 +105,29 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
             while (isActive) {
                 try {
                     val known = uiState.items.map { it.id }
-                    val items = withContext(Dispatchers.IO) { api.pollRelayInbox(RELAY_WAIT_SECONDS, known) }
+                    // 首轮立即读取快照。前后台快速切换时，等上一条请求退出后才重开。
+                    val wait = if (hasInboxBaseline) RELAY_WAIT_SECONDS else 0
+                    val items = pollLock.withLock { api.pollRelayInbox(wait, known) }
+                    // 退到后台后这条请求可能才返回，这时不再记未读，也不当成断线。
+                    if (!isActive) return@launch
                     failures = 0
+                    if (hasInboxBaseline && !screenVisible) {
+                        val added = newRelayIds(known, items.map { it.id }).size
+                        if (added > 0) {
+                            uiState = uiState.copy(
+                                unreadCount = uiState.unreadCount + added,
+                                incomingNotice = UiText.res(R.string.relay_msg_incoming),
+                            )
+                        }
+                    }
+                    hasInboxBaseline = true
                     applyItems(items)
                     if (uiState.pollError != null) uiState = uiState.copy(pollError = null)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    // 主动断开长轮询时，连接被掐断会表现为网络错误。
+                    if (!isActive) return@launch
                     if (error is ApiException && error.statusCode == 401) {
                         uiState = uiState.copy(pollError = UiText.res(R.string.relay_poll_session_expired))
                         return@launch

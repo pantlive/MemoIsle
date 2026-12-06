@@ -53,7 +53,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.memoisle.app.R
 import com.memoisle.app.RelayViewModel
@@ -80,7 +79,7 @@ private class CreateRelayDocument : ActivityResultContract<Pair<String, String>,
 
 /**
  * 手机与网页互传文字、图片、小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * 页面可见时自动接收，App 退到后台时暂停。
+ * 收件箱由 Activity 在前台统一轮询；本页只标记自己可见，并清掉未读。
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -200,18 +199,15 @@ fun RelayScreen(viewModel: RelayViewModel, onClose: () -> Unit) {
     }
 
     BackHandler(onBack = onClose)
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> viewModel.startPolling()
-                Lifecycle.Event.ON_STOP -> viewModel.stopPolling()
-                else -> Unit
-            }
+    DisposableEffect(viewModel, lifecycleOwner) {
+        viewModel.setScreenVisible(true)
+        viewModel.clearUnread()
+        // Activity 已在轮询时，这次调用不会再启动一条请求。
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            viewModel.startPolling()
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopPolling()
+            viewModel.setScreenVisible(false)
         }
     }
     LaunchedEffect(state.message, state.error) {

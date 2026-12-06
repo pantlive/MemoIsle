@@ -39,6 +39,7 @@ import ReviewPanel, { type ReviewQueueFilter } from "./ReviewPanel";
 import QuickAccess from "./QuickAccess";
 import { lockVaultSession } from "./vaultSession";
 import { saveVaultReminderCount, useVaultReminderCount } from "./vaultReminderBadge";
+import { useRelayWatcher } from "./relayWatcher";
 import SpeechPronunciation from "./SpeechPronunciation";
 import WordDictionaryPreview from "./WordDictionaryPreview";
 import WordPronunciation from "./WordPronunciation";
@@ -391,7 +392,38 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const [vaultOpen, setVaultOpen] = useState(initialRoute.view === "vault");
   const [ledgerOpen, setLedgerOpen] = useState(initialRoute.view === "ledger");
   const [relayOpen, setRelayOpen] = useState(initialRoute.view === "relay");
+  const [relayUnread, setRelayUnread] = useState(0);
+  const [showRelayNotice, setShowRelayNotice] = useState(false);
   const [forgetOpen, setForgetOpen] = useState(initialRoute.view === "forget");
+  const openRelay = useCallback(() => {
+    setSelectedId(null);
+    setVaultOpen(false);
+    setLedgerOpen(false);
+    setForgetOpen(false);
+    setRelayOpen(true);
+  }, []);
+  // App 只在登录后挂载，收件箱在切换页面时持续使用同一条轮询。
+  const relayInbox = useRelayWatcher({
+    enabled: true,
+    relayOpen,
+    onNew: (count) => {
+      setRelayUnread((current) => current + count);
+      setShowRelayNotice(true);
+    },
+    onOpen: openRelay,
+  });
+  const relayUnreadLabel = relayUnread > 0 ? t("传输，{count} 条未读", { count: relayUnread }) : undefined;
+  const relayBadgeText = relayUnread > 99 ? "99+" : String(relayUnread);
+  useEffect(() => {
+    if (!relayOpen) return;
+    setRelayUnread(0);
+    setShowRelayNotice(false);
+  }, [relayOpen]);
+  useEffect(() => {
+    if (!showRelayNotice) return;
+    const timer = window.setTimeout(() => setShowRelayNotice(false), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [relayUnread, showRelayNotice]);
   const ledgerOpenRef = useRef(ledgerOpen);
   ledgerOpenRef.current = ledgerOpen;
   const relayOpenRef = useRef(relayOpen);
@@ -3934,6 +3966,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
               <button
                 className={active ? "nav-item active" : "nav-item"}
                 disabled={!enabled}
+                aria-label={item.action === "relay" ? relayUnreadLabel : undefined}
                 onClick={() => {
                   if (item.view === "word") {
                     enterWordCapture();
@@ -3956,11 +3989,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                     setForgetOpen(false);
                     setLedgerOpen(true);
                   } else if (item.action === "relay") {
-                    setSelectedId(null);
-                    setVaultOpen(false);
-                    setLedgerOpen(false);
-                    setForgetOpen(false);
-                    setRelayOpen(true);
+                    openRelay();
                   } else if (item.action === "forget") {
                     setSelectedId(null);
                     setVaultOpen(false);
@@ -3977,6 +4006,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                   <Icon name={item.icon} size={18} />
                 </span>
                 <span className="nav-label">{item.label}</span>
+                {item.action === "relay" && relayUnread > 0 && (
+                  <span className="relay-badge" aria-hidden="true">{relayBadgeText}</span>
+                )}
                 {item.view === "inbox" && memoCounts !== null && (
                   <span className="nav-count">{memoCounts.inbox_count}</span>
                 )}
@@ -4144,10 +4176,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
             <Icon name="forget" size={18} /><span className="top-bar-label">{t("易忘事项")}</span>
           </button>
           <button className={`trash-shortcut${relayOpen ? " active" : ""}`} type="button"
-            aria-label={t("传输")} onClick={() => {
-              setSelectedId(null); setVaultOpen(false); setLedgerOpen(false); setForgetOpen(false); setRelayOpen(true);
-            }}>
+            aria-label={relayUnreadLabel ?? t("传输")} onClick={openRelay}>
             <Icon name="swap" size={18} /><span className="top-bar-label">{t("传输")}</span>
+            {relayUnread > 0 && <span className="relay-badge" aria-hidden="true">{relayBadgeText}</span>}
           </button>
           <button
             className={`trash-shortcut${browserHistoryOpen ? " active" : ""}`}
@@ -4159,8 +4190,15 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
           </button>
         </header>
 
+        {showRelayNotice && !relayOpen && (
+          <div className="status-message relay-status">
+            <span role="status">{t("收到新的传输内容")}</span>
+            <button type="button" onClick={openRelay}>{t("打开传输")}</button>
+          </div>
+        )}
+
         <main className="main-content">
-          {forgetOpen ? <ForgetPanel /> : relayOpen ? <RelayPanel /> : ledgerOpen ? <LedgerPanel /> : vaultOpen ? <VaultPanel /> : <>
+          {forgetOpen ? <ForgetPanel /> : relayOpen ? <RelayPanel inbox={relayInbox} /> : ledgerOpen ? <LedgerPanel /> : vaultOpen ? <VaultPanel /> : <>
           <div className="page-heading">
             {activeType === "all" ? (
               <div>

@@ -17,6 +17,7 @@ import {
   relayFileError, relayTextError,
 } from "../relay";
 import { navigation } from "../workspaceViews";
+import { diffNewRelayIds } from "../relayWatcher";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -28,6 +29,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 afterEach(() => {
   vi.unstubAllGlobals();
   window.localStorage.clear();
+});
+
+describe("传输条目变更", () => {
+  it("只返回新增 ID，忽略移除、排序和重复 ID", () => {
+    expect(diffNewRelayIds(["a", "b", "gone"], ["b", "c", "a", "c", "d"])).toEqual(["c", "d"]);
+    expect(diffNewRelayIds(["a"], [])).toEqual([]);
+    expect(diffNewRelayIds([], ["a"])).toEqual(["a"]);
+  });
 });
 
 describe("传输页面路由", () => {

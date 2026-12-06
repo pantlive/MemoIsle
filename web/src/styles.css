@@ -1625,6 +1625,16 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
+.relay-status {
+  position: fixed;
+  right: 16px;
+  bottom: 20px;
+  z-index: 10;
+  max-width: calc(100% - 32px);
+  background: var(--surface);
+  box-shadow: 0 4px 18px var(--overlay);
+}
+
 .capture-footer {
   display: flex;
   align-items: center;
@@ -8288,12 +8298,9 @@ summary:focus-visible {
   display: none;
 }
 
-.vault-shortcut-badge {
-  position: absolute;
-  top: 2px;
-  right: 50%;
+.vault-shortcut-badge,
+.relay-badge {
   min-width: 15px;
-  transform: translateX(14px);
   border-radius: 999px;
   background: var(--warning);
   padding: 0 4px;
@@ -8302,6 +8309,18 @@ summary:focus-visible {
   font-weight: 700;
   line-height: 15px;
   text-align: center;
+}
+
+.vault-shortcut-badge,
+.trash-shortcut .relay-badge {
+  position: absolute;
+  top: 2px;
+  right: 50%;
+  transform: translateX(14px);
+}
+
+.nav-item .relay-badge {
+  margin-inline-start: auto;
 }
 
 .top-bar-label {
@@ -9275,6 +9294,13 @@ summary:focus-visible {
     text-align: center;
   }
 
+  .nav-item .relay-badge {
+    position: absolute;
+    top: 3px;
+    right: 1px;
+    margin: 0;
+  }
+
   .account-block {
     display: flex;
     flex-direction: column;
@@ -9367,6 +9393,13 @@ summary:focus-visible {
   font-weight: 700;
   line-height: 15px;
   text-align: center;
+}
+
+.app-shell.sidebar-collapsed .nav-item .relay-badge {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  margin: 0;
 }
 
 .app-shell.sidebar-collapsed .account-block {
@@ -9475,6 +9508,10 @@ summary:focus-visible {
 
   .vault-shortcut-badge {
     top: 3px;
+  }
+
+  .relay-status {
+    bottom: calc(80px + env(safe-area-inset-bottom));
   }
 
   .data-menu-list {

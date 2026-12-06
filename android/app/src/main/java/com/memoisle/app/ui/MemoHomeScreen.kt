@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +71,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -204,6 +206,13 @@ fun MemoHomeScreen(
     var showLedger by rememberSaveable { mutableStateOf(false) }
     var showRelay by rememberSaveable { mutableStateOf(false) }
     var showForget by rememberSaveable { mutableStateOf(false) }
+    val relayState = relayViewModel.uiState
+    fun openRelay() {
+        showVault = false
+        showLedger = false
+        showForget = false
+        showRelay = true
+    }
     var pendingPermanentDelete by remember { mutableStateOf<Memo?>(null) }
     var pendingMoveToTrash by remember { mutableStateOf<Memo?>(null) }
     var showReviewAnswer by rememberSaveable { mutableStateOf(false) }
@@ -612,6 +621,17 @@ fun MemoHomeScreen(
         }
     }
 
+    LaunchedEffect(relayState.incomingNotice) {
+        val notice = relayState.incomingNotice ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = notice.resolve(resources),
+            actionLabel = resources.getString(R.string.relay_open),
+            duration = SnackbarDuration.Short,
+        )
+        relayViewModel.consumeIncomingNotice()
+        if (result == SnackbarResult.ActionPerformed) openRelay()
+    }
+
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
             val sharedUrl = findSharedUrl(sharedText)
@@ -632,20 +652,26 @@ fun MemoHomeScreen(
         if (activeType == TYPE_RESOURCE) viewModel.loadQuickAccess()
     }
 
-    if (showForget) {
-        ForgetScreen(viewModel = forgetViewModel, onClose = { showForget = false })
-        return
-    }
     if (showRelay) {
         RelayScreen(viewModel = relayViewModel, onClose = { showRelay = false })
         return
     }
-    if (showLedger) {
-        LedgerScreen(viewModel = ledgerViewModel, onClose = { showLedger = false })
-        return
-    }
-    if (showVault) {
-        VaultScreen(viewModel = vaultViewModel, onClose = { showVault = false })
+    if (showForget || showLedger || showVault) {
+        val relayAction: @Composable () -> Unit = {
+            if (relayState.unreadCount > 0) RelayTopBarAction(relayState.unreadCount, ::openRelay)
+        }
+        Box(Modifier.fillMaxSize()) {
+            when {
+                showForget -> ForgetScreen(forgetViewModel, { showForget = false }, relayAction)
+                showLedger -> LedgerScreen(ledgerViewModel, { showLedger = false }, relayAction)
+                else -> VaultScreen(vaultViewModel, { showVault = false }, relayAction)
+            }
+            // 独立工具页有自己的顶栏和内容，也需要能显示传输提示。
+            SnackbarHost(
+                snackbarHostState,
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+            )
+        }
         return
     }
 
@@ -697,6 +723,7 @@ fun MemoHomeScreen(
             ) {
                 TopBarActions(
                     inboxCount = inboxCount,
+                    relayUnreadCount = relayState.unreadCount,
                     showInboxAction = !showInbox,
                     showTrashAction = !showTrash,
                     isRefreshing = uiState.isRefreshing,
@@ -717,12 +744,7 @@ fun MemoHomeScreen(
                         showAllMemos = false
                         selectedMemo = null
                     },
-                    onShowRelay = {
-                        showVault = false
-                        showLedger = false
-                        showForget = false
-                        showRelay = true
-                    },
+                    onShowRelay = ::openRelay,
                     onRefresh = viewModel::refresh,
                     onCheckUpdate = onCheckUpdate,
                     onShowLanguage = { showLanguageDialog = true },
@@ -1632,6 +1654,7 @@ fun MemoHomeScreen(
 @Composable
 private fun TopBarActions(
     inboxCount: Int,
+    relayUnreadCount: Int,
     showInboxAction: Boolean,
     showTrashAction: Boolean,
     isRefreshing: Boolean,
@@ -1663,9 +1686,7 @@ private fun TopBarActions(
             }
         }
     }
-    IconButton(onClick = onShowRelay) {
-        Icon(Icons.Outlined.SwapHoriz, contentDescription = stringResource(R.string.home_relay_cd))
-    }
+    RelayTopBarAction(relayUnreadCount, onShowRelay)
     IconButton(onClick = onRefresh, enabled = !isRefreshing) {
         if (isRefreshing) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
@@ -1731,6 +1752,28 @@ private fun TopBarActions(
                 onClick = {
                     menuOpen = false
                     onLogout()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RelayTopBarAction(unreadCount: Int, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        BadgedBox(
+            badge = {
+                if (unreadCount > 0) {
+                    Badge(containerColor = WarmAmberText) { Text(if (unreadCount > 99) "99+" else "$unreadCount") }
+                }
+            },
+        ) {
+            Icon(
+                Icons.Outlined.SwapHoriz,
+                contentDescription = if (unreadCount > 0) {
+                    pluralStringResource(R.plurals.relay_unread_cd, unreadCount, unreadCount)
+                } else {
+                    stringResource(R.string.home_relay_cd)
                 },
             )
         }

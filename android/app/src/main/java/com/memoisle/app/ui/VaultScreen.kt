@@ -228,6 +228,7 @@ private fun VaultItemData.matches(query: String): Boolean {
 fun VaultScreen(
     viewModel: VaultViewModel,
     onClose: () -> Unit,
+    relayAction: @Composable () -> Unit = {},
 ) {
     val state = viewModel.uiState
     val context = LocalContext.current
@@ -313,6 +314,7 @@ fun VaultScreen(
                     }
                 },
             ) {
+                relayAction()
                 if (state.phase == VaultPhase.UNLOCKED) {
                     TextButton(onClick = viewModel::lock) {
                         Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))

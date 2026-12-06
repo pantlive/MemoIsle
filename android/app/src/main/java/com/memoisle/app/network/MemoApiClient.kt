@@ -39,6 +39,9 @@ import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -1060,7 +1063,7 @@ class MemoApiClient(baseUrl: String) {
      * 长轮询收件箱：列表与 [knownIds] 相同时服务端最多等 [waitSeconds] 秒，
      * 有新内容或有内容被取走时立刻返回。readTimeout 留出余量，不会先于服务端超时。
      */
-    fun pollRelayInbox(waitSeconds: Int, knownIds: Collection<String> = emptyList()): List<RelayItem> {
+    suspend fun pollRelayInbox(waitSeconds: Int, knownIds: Collection<String> = emptyList()): List<RelayItem> {
         val wait = waitSeconds.coerceIn(0, RELAY_WAIT_SECONDS)
         val query = buildString {
             append("device=").append(RELAY_DEVICE_ANDROID).append("&wait=").append(wait)
@@ -1068,9 +1071,18 @@ class MemoApiClient(baseUrl: String) {
                 append("&known=").append(URLEncoder.encode(knownIds.joinToString(","), "UTF-8"))
             }
         }
-        val rows = JSONArray(
-            executeText("GET", "relay/inbox?$query", readTimeoutMs = (wait + 15) * 1_000),
-        )
+        val response = withContext(Dispatchers.IO) {
+            suspendCancellableCoroutine<String> { continuation ->
+                val connection = URL(normalizedBaseUrl + "relay/inbox?$query").openConnection() as HttpURLConnection
+                // 等待响应时也要能断开连接，避免退到后台后一直占用长轮询。
+                continuation.invokeOnCancellation { connection.disconnect() }
+                if (!continuation.isActive) return@suspendCancellableCoroutine
+                continuation.resumeWith(
+                    runCatching { executeText("GET", connection, readTimeoutMs = (wait + 15) * 1_000) },
+                )
+            }
+        }
+        val rows = JSONArray(response)
         return List(rows.length()) { RelayItem.fromJson(rows.getJSONObject(it)) }
     }
 
@@ -1163,9 +1175,14 @@ class MemoApiClient(baseUrl: String) {
         method: String,
         path: String,
         body: JSONObject? = null,
+    ): String = executeText(method, URL(normalizedBaseUrl + path).openConnection() as HttpURLConnection, body)
+
+    private fun executeText(
+        method: String,
+        connection: HttpURLConnection,
+        body: JSONObject? = null,
         readTimeoutMs: Int = 12_000,
     ): String {
-        val connection = URL(normalizedBaseUrl + path).openConnection() as HttpURLConnection
         connection.applyMemoIsleHeaders()
         return try {
             connection.requestMethod = method
