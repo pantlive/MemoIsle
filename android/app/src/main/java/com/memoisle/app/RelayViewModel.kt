@@ -58,8 +58,8 @@ data class RelayUiState(
 )
 
 /**
- * 手机与网页互传文字、图片或小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * Activity 在前台期间全局长轮询收件箱；退出登录时 [reset]。
+ * 手机与网页互传文字、图片或小文件。服务端只在内存里暂存，10 分钟内可重复获取。
+ * Activity 在前台期间全局长轮询收件箱；到期或主动忽略后删除，退出登录时 [reset]。
  */
 class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
     var uiState by mutableStateOf(RelayUiState())
@@ -189,13 +189,12 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
             contentResolver = contentResolver,
             onFallback = onFallback,
             onNotFound = { removeLocal(item.id) },
-            afterSuccess = { removeLocal(item.id) },
             successMessage = { name -> UiText.res(R.string.relay_msg_file_saved_downloads, name) },
             write = { out -> api.downloadRelayItem(item.id, out) },
         )
     }
 
-    /** 剪贴板写入失败时，把已经取走的本地文件写进「下载」；同样失败再 [onFallback]。 */
+    /** 剪贴板写入失败时，把已下载的本地副本写进「下载」；同样失败再 [onFallback]。 */
     fun saveCachedFileToDownloads(
         file: File,
         contentResolver: ContentResolver,
@@ -235,7 +234,6 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
         contentResolver: ContentResolver,
         onFallback: () -> Unit,
         onNotFound: (() -> Unit)? = null,
-        afterSuccess: () -> Unit = {},
         successMessage: (String) -> UiText,
         write: suspend (OutputStream) -> Unit,
     ) {
@@ -261,7 +259,6 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
                 }
                 throw error
             }
-            afterSuccess()
             uiState = uiState.copy(message = successMessage(displayName))
         }
         actionJob?.invokeOnCompletion { cause ->
@@ -271,7 +268,7 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
         }
     }
 
-    /** 取走文件写进用户在 [uri] 选好的位置；失败时删掉空文件。 */
+    /** 下载文件写进用户在 [uri] 选好的位置；失败时删掉空文件，原条目保留到到期或忽略。 */
     fun saveFile(item: RelayItem, uri: Uri, contentResolver: ContentResolver) {
         runAction(busyId = item.id, onNotFound = { removeLocal(item.id) }) {
             try {
@@ -286,26 +283,24 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
                 }
                 throw error
             }
-            removeLocal(item.id)
             uiState = uiState.copy(message = UiText.res(R.string.relay_msg_file_saved, item.filename ?: "file"))
         }
     }
 
     /**
-     * 把图片下载到 [cacheDir]/relay_clipboard/，取走即删。
+     * 把图片下载到 [cacheDir]/relay_clipboard/ 作为本地副本，服务端条目继续保留。
      * 写入前清掉该目录旧文件。成功后 [onReady] 把文件交给界面写入系统剪贴板。
      */
     fun copyImage(item: RelayItem, cacheDir: File, onReady: (File) -> Boolean) {
         runAction(busyId = item.id, onNotFound = { removeLocal(item.id) }) {
             val file = withContext(Dispatchers.IO) { writeClipboardCache(cacheDir, item) }
-            removeLocal(item.id)
             if (onReady(file)) {
                 uiState = uiState.copy(message = UiText.res(R.string.relay_msg_image_copied))
             }
         }
     }
 
-    /** 剪贴板写入失败时，把已经取走的本地文件保存到用户选的位置。 */
+    /** 剪贴板写入失败时，把已下载的本地副本保存到用户选的位置。 */
     fun saveCachedFile(file: File, uri: Uri, contentResolver: ContentResolver, displayName: String) {
         runAction {
             try {
@@ -324,15 +319,15 @@ class RelayViewModel(private val api: MemoApiClient) : ViewModel() {
         }
     }
 
-    /** 文本复制到剪贴板后从服务端移除；[copy] 由界面实现。 */
+    /** 文本只复制到本机剪贴板，原条目保留到到期或主动忽略；[copy] 由界面实现。 */
     fun copyText(item: RelayItem, copy: (String) -> Unit) {
         val text = item.text ?: return
+        if (uiState.sending || uiState.busyId != null) return
         copy(text)
-        runAction(busyId = item.id, onNotFound = { removeLocal(item.id) }) {
-            withContext(Dispatchers.IO) { api.discardRelayItem(item.id) }
-            removeLocal(item.id)
-            uiState = uiState.copy(message = UiText.res(R.string.relay_msg_text_copied))
-        }
+        uiState = uiState.copy(
+            error = null,
+            message = UiText.res(R.string.relay_msg_text_copied),
+        )
     }
 
     fun discard(item: RelayItem) {

@@ -22,7 +22,7 @@ function emptySize(): ZoomSize {
 }
 
 /**
- * 传输页收到图片后的全屏预览。复制和下载由面板现有逻辑负责（取走即删）。
+ * 传输页收到图片后的全屏预览。复制和下载由面板负责，保留原条目直到到期或忽略。
  * 缩放只作用在预览层，不带动背后的列表。
  */
 export default function RelayImagePreview({

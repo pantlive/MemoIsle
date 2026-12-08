@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadRelayItem, previewRelayItem } from "../api";
+import { ApiError, discardRelayItem, downloadRelayItem, previewRelayItem } from "../api";
 import RelayPanel from "../RelayPanel";
 import type { RelayItem } from "../types";
 
@@ -29,8 +29,35 @@ const imageItem: RelayItem = {
   text: null,
 };
 
+const textItem: RelayItem = {
+  ...imageItem,
+  id: "text-1",
+  kind: "text",
+  filename: null,
+  mime_type: null,
+  size: 6,
+  text: "待复制",
+};
+
+const fileItem: RelayItem = {
+  ...imageItem,
+  id: "file-1",
+  filename: "报告.pdf",
+  mime_type: "application/pdf",
+};
+
 let container: HTMLDivElement;
 let root: Root;
+let clipboardWriteText: ReturnType<typeof vi.fn>;
+let clipboardWrite: ReturnType<typeof vi.fn>;
+let clipboardDescriptor: PropertyDescriptor | undefined;
+
+function actionButton(label: string): HTMLButtonElement {
+  const button = [...container.querySelectorAll("button")]
+    .find((candidate) => candidate.textContent?.trim() === label);
+  expect(button, `missing button: ${label}`).toBeDefined();
+  return button!;
+}
 
 async function waitFor(predicate: () => boolean, tries = 40): Promise<void> {
   for (let attempt = 0; attempt < tries; attempt += 1) {
@@ -45,6 +72,14 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:relay-preview");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  clipboardWriteText = vi.fn().mockResolvedValue(undefined);
+  clipboardWrite = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: clipboardWriteText, write: clipboardWrite },
+  });
   vi.mocked(previewRelayItem).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   vi.mocked(downloadRelayItem).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   container = document.createElement("div");
@@ -55,6 +90,11 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  if (clipboardDescriptor) {
+    Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+  } else {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -112,6 +152,76 @@ describe("传输预览缩放", () => {
     await act(async () => { root.render(<RelayPanel inbox={{ items: [imageItem], receivedAt, pollError: null }} />); });
     expect(container.querySelector(".relay-empty")).toBeTruthy();
     expect(previewRelayItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("复制和下载后保留条目", () => {
+  it("文字复制后仍在列表中，可再次复制且不会调用忽略接口", async () => {
+    await act(async () => {
+      root.render(<RelayPanel inbox={{ items: [textItem], receivedAt: Date.now(), pollError: null }} />);
+    });
+
+    await act(async () => { actionButton("复制").click(); });
+    await waitFor(() => clipboardWriteText.mock.calls.length === 1 && !actionButton("复制").disabled);
+    expect(clipboardWriteText).toHaveBeenCalledWith("待复制");
+    expect(container.querySelector(".relay-item pre")?.textContent).toBe("待复制");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+
+    await act(async () => { actionButton("复制").click(); });
+    await waitFor(() => clipboardWriteText.mock.calls.length === 2);
+    expect(container.querySelector(".relay-item pre")?.textContent).toBe("待复制");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+  });
+
+  it("文件下载后仍在列表中，可重复下载且不会调用忽略接口", async () => {
+    await act(async () => {
+      root.render(<RelayPanel inbox={{ items: [fileItem], receivedAt: Date.now(), pollError: null }} />);
+    });
+
+    await act(async () => { actionButton("下载").click(); });
+    await waitFor(() => vi.mocked(downloadRelayItem).mock.calls.length === 1 && !actionButton("下载").disabled);
+    expect(container.textContent).toContain("报告.pdf");
+    expect(container.textContent).toContain("10 分钟内可再次下载");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+
+    await act(async () => { actionButton("下载").click(); });
+    await waitFor(() => vi.mocked(downloadRelayItem).mock.calls.length === 2);
+    expect(container.textContent).toContain("报告.pdf");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+  });
+
+  it("图片复制后仍在列表中，可重复复制且不会调用忽略接口", async () => {
+    vi.stubGlobal("ClipboardItem", class {
+      constructor(readonly items: Record<string, Promise<Blob>>) {}
+    });
+    await act(async () => {
+      root.render(<RelayPanel inbox={{ items: [imageItem], receivedAt: Date.now(), pollError: null }} />);
+    });
+
+    await act(async () => { actionButton("复制图片").click(); });
+    await waitFor(() => clipboardWrite.mock.calls.length === 1 && !actionButton("复制图片").disabled);
+    expect(container.textContent).toContain("截图.png");
+    expect(container.textContent).toContain("10 分钟内可再次复制");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+
+    await act(async () => { actionButton("复制图片").click(); });
+    await waitFor(() => clipboardWrite.mock.calls.length === 2);
+    expect(vi.mocked(downloadRelayItem)).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("截图.png");
+    expect(discardRelayItem).not.toHaveBeenCalled();
+  });
+
+  it("下载返回 404 时移除本地条目但不额外调用忽略接口", async () => {
+    vi.mocked(downloadRelayItem).mockRejectedValueOnce(new ApiError("gone", 404));
+    await act(async () => {
+      root.render(<RelayPanel inbox={{ items: [fileItem], receivedAt: Date.now(), pollError: null }} />);
+    });
+
+    await act(async () => { actionButton("下载").click(); });
+    await waitFor(() => container.querySelector(".relay-empty") !== null);
+    expect(container.querySelector(".relay-item")).toBeNull();
+    expect(container.textContent).toContain("这份内容已被忽略或已过期");
+    expect(discardRelayItem).not.toHaveBeenCalled();
   });
 });
 

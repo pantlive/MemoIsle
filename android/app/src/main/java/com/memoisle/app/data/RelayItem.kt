@@ -16,8 +16,8 @@ const val RELAY_DEVICE_WEB = "web"
 const val RELAY_DEVICE_ANDROID = "android"
 
 /**
- * 一条待接收的中转内容。服务端只在内存里暂放，取走即删、10 分钟后过期。
- * 文本直接带上 [text]，文件需要再调下载接口取走。
+ * 一条待接收的中转内容。服务端只在内存里暂放，10 分钟内可重复获取。
+ * 文本直接带上 [text]，文件需要再调下载接口；到期或主动忽略后删除。
  */
 data class RelayItem(
     val id: String,

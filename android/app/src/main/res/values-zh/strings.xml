@@ -308,14 +308,14 @@
         <item quantity="other">传输，%d 条未读</item>
     </plurals>
     <string name="relay_msg_file_sent">「%1$s」（%2$s）已发给网页，10 分钟内有效。</string>
-    <string name="relay_msg_file_saved">已保存「%1$s」，服务端已删除这份内容。</string>
-    <string name="relay_msg_file_saved_downloads">已保存到「下载」文件夹：%1$s，服务端已删除这份内容。</string>
-    <string name="relay_msg_image_copied">图片已复制到剪贴板，服务端已删除。</string>
+    <string name="relay_msg_file_saved">已保存「%1$s」，10 分钟内可再次下载。</string>
+    <string name="relay_msg_file_saved_downloads">已保存到「下载」文件夹：%1$s，10 分钟内可再次下载。</string>
+    <string name="relay_msg_image_copied">图片已复制到剪贴板，10 分钟内可再次复制。</string>
     <string name="relay_msg_clipboard_failed_saved">无法写入剪贴板，已保存「%1$s」。</string>
     <string name="relay_msg_clipboard_failed_saved_downloads">无法写入剪贴板，已保存到「下载」文件夹：%1$s。</string>
-    <string name="relay_msg_text_copied">已复制到剪贴板，服务端已删除这段文字。</string>
+    <string name="relay_msg_text_copied">已复制到剪贴板，10 分钟内可再次复制。</string>
     <string name="relay_msg_dismissed">已忽略。</string>
-    <string name="relay_error_gone">这份内容已被取走或已过期。</string>
+    <string name="relay_error_gone">这份内容已被忽略或已过期。</string>
     <string name="relay_error_cannot_read">无法读取「%1$s」</string>
     <string name="relay_error_file_over_limit">「%1$s」超过 20 MB，单个文件不能超过 20 MB。</string>
     <string name="relay_error_cannot_send">这个文件无法发送。</string>
@@ -408,14 +408,14 @@
     <string name="pron_play_uk">播放英式读音</string>
 
     <!-- 34_relay_ui -->
-    <string name="relay_ui_clipboard_failed_no_location">无法写入剪贴板，且未选择保存位置，内容可能已从服务器删除。</string>
+    <string name="relay_ui_clipboard_failed_no_location">无法写入剪贴板，也未另存本地副本；原条目在有效期内仍可重试。</string>
     <string name="relay_ui_no_clipboard_image">剪贴板里没有图片</string>
     <string name="relay_ui_clipboard_failed_choose">无法写入剪贴板，请选择保存位置以免内容丢失。</string>
     <string name="relay_ui_clipboard_failed_no_manager">无法写入剪贴板，也没有可用的文件管理器来保存文件。</string>
     <string name="relay_ui_no_file_manager">没有可用的文件管理器来保存文件。</string>
     <string name="relay_ui_clip_label_image">MemoIsle 图片</string>
     <string name="relay_ui_title">传输</string>
-    <string name="relay_ui_intro">手机和网页互传文字、图片、小文件；服务器只转发不保存，10 分钟内有效。</string>
+    <string name="relay_ui_intro">手机和网页互传文字、图片、小文件；10 分钟内可重复获取，到期自动删除。</string>
     <string name="relay_ui_send_to_web">发给网页</string>
     <string name="relay_ui_text_label">要发送的文字</string>
     <string name="relay_ui_text_placeholder">链接、验证码或一段文字</string>

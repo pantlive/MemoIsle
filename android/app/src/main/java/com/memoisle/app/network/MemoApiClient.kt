@@ -1061,7 +1061,7 @@ class MemoApiClient(baseUrl: String) {
 
     /**
      * 长轮询收件箱：列表与 [knownIds] 相同时服务端最多等 [waitSeconds] 秒，
-     * 有新内容或有内容被取走时立刻返回。readTimeout 留出余量，不会先于服务端超时。
+     * 有新内容或有内容被主动忽略时立刻返回。readTimeout 留出余量，不会先于服务端超时。
      */
     suspend fun pollRelayInbox(waitSeconds: Int, knownIds: Collection<String> = emptyList()): List<RelayItem> {
         val wait = waitSeconds.coerceIn(0, RELAY_WAIT_SECONDS)
@@ -1086,7 +1086,7 @@ class MemoApiClient(baseUrl: String) {
         return List(rows.length()) { RelayItem.fromJson(rows.getJSONObject(it)) }
     }
 
-    /** 取走一条内容写到 [output]；服务端随即删除，再取返回 404。 */
+    /** 下载一条内容写到 [output]；有效期内可重复下载，不删除条目也不续期。 */
     fun downloadRelayItem(id: String, output: OutputStream) {
         val connection = URL(normalizedBaseUrl + "relay/items/${URLEncoder.encode(id, "UTF-8")}/download")
             .openConnection() as HttpURLConnection

@@ -1,9 +1,9 @@
 """轻量文件与文本中转接口：Web 与 Android 互传，服务端只转发不存储。
 
-内容只在 :class:`app.relay_service.RelayHub` 的进程内存里暂放，接收端取走即删，
-无人接收时 10 分钟后自动清理；不写数据库、不落盘。
+内容只在 :class:`app.relay_service.RelayHub` 的进程内存里暂放，有效期内可反复获取，
+创建 10 分钟后自动清理，主动忽略时立即删除；不写数据库、不落盘。
 
-预览接口只读取图片内容，不会删除；真正取走仍以下载接口为准。
+预览和下载接口都只读取内容，不会删除或重置有效期。
 """
 
 from __future__ import annotations
@@ -186,8 +186,8 @@ async def inbox_route(
     """列出发给本端的内容。
 
     ``wait`` 大于 0 时开启长轮询：列表和 ``known``（逗号分隔、客户端已显示的 id）
-    相同就最多等这么多秒，有新内容或有内容被取走时立刻返回。文本直接带上内容，
-    文件只给元数据，需要再调下载接口取走。
+    相同就最多等这么多秒，有新内容或有内容被主动忽略时立刻返回。文本直接带上内容，
+    文件只给元数据，需要再调下载接口获取。
     """
 
     _release_session(session)
@@ -204,11 +204,11 @@ async def download_item_route(
     user_id: UserDependency,
     hub: HubDependency,
 ) -> Response:
-    """取走一条内容并立即从服务端删除，第二次再取返回 404。"""
+    """下载一条内容；有效期内可重复下载，不会删除或延长有效期。"""
 
     _release_session(session)
     try:
-        item = hub.take(user_id, item_id)
+        item = hub.get(user_id, item_id)
     except RelayError as error:
         raise _http_error(error) from error
     if item.kind == "text":
@@ -235,7 +235,7 @@ async def preview_item_route(
     user_id: UserDependency,
     hub: HubDependency,
 ) -> Response:
-    """查看图片内容，不从服务端删除；取走仍走下载接口。"""
+    """查看图片内容，不从服务端删除；下载也可在有效期内重复进行。"""
 
     _release_session(session)
     try:
@@ -271,7 +271,7 @@ async def discard_item_route(
     user_id: UserDependency,
     hub: HubDependency,
 ) -> Response:
-    """忽略（或复制完文本后移除）一条内容。"""
+    """主动忽略一条内容并立即从服务端删除。"""
 
     _release_session(session)
     try:

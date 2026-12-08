@@ -1124,7 +1124,7 @@ export function relayFileUrl(filename: string, target: RelayDevice = RELAY_PEER)
 
 /**
  * 收件箱地址。knownIds 是界面上已经显示的条目：服务端列表与它相同时会等到
- * 有新内容或有内容被取走才返回，列表里放着没处理的内容时也不会空转。
+ * 有新内容或有内容被主动忽略才返回，列表里放着没处理的内容时也不会空转。
  */
 export function relayInboxPath(
   waitSeconds: number,
@@ -1182,7 +1182,7 @@ export async function pollRelayInbox(
   return request<RelayItem[]>(relayInboxPath(waitSeconds, knownIds), { signal });
 }
 
-/** 取走一条内容（服务端随即删除），返回内容字节。 */
+/** 下载一条内容并返回字节；有效期内可重复下载，服务端不会删除或续期。 */
 export async function downloadRelayItem(id: string): Promise<Blob> {
   const accessToken = getAccessToken();
   const response = await fetch(`${API_BASE_URL}/relay/items/${encodeURIComponent(id)}/download`, {
