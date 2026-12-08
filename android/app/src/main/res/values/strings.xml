@@ -316,14 +316,14 @@
         <item quantity="other">Transfer, %d unread items</item>
     </plurals>
     <string name="relay_msg_file_sent">\"%1$s\" (%2$s) was sent to the web app. Valid for 10 minutes.</string>
-    <string name="relay_msg_file_saved">Saved \"%1$s\". It was deleted from the server.</string>
-    <string name="relay_msg_file_saved_downloads">Saved to Downloads: %1$s. It was deleted from the server.</string>
-    <string name="relay_msg_image_copied">Image copied to the clipboard and deleted from the server.</string>
+    <string name="relay_msg_file_saved">Saved \"%1$s\". You can download it again within 10 minutes.</string>
+    <string name="relay_msg_file_saved_downloads">Saved to Downloads: %1$s. You can download it again within 10 minutes.</string>
+    <string name="relay_msg_image_copied">Image copied to the clipboard. You can copy it again within 10 minutes.</string>
     <string name="relay_msg_clipboard_failed_saved">Couldn\'t write to the clipboard; saved \"%1$s\" instead.</string>
     <string name="relay_msg_clipboard_failed_saved_downloads">Couldn\'t write to the clipboard; saved to Downloads: %1$s.</string>
-    <string name="relay_msg_text_copied">Copied to the clipboard; the text was deleted from the server.</string>
+    <string name="relay_msg_text_copied">Copied to the clipboard. You can copy it again within 10 minutes.</string>
     <string name="relay_msg_dismissed">Dismissed.</string>
-    <string name="relay_error_gone">This item was already taken or has expired.</string>
+    <string name="relay_error_gone">This item was dismissed or has expired.</string>
     <string name="relay_error_cannot_read">Can\'t read \"%1$s\"</string>
     <string name="relay_error_file_over_limit">\"%1$s\" is over 20 MB; a single file can\'t exceed 20 MB.</string>
     <string name="relay_error_cannot_send">This file can\'t be sent.</string>
@@ -417,14 +417,14 @@
     <string name="pron_play_uk">Play UK pronunciation</string>
 
     <!-- 34_relay_ui -->
-    <string name="relay_ui_clipboard_failed_no_location">Couldn\'t write to the clipboard and no save location was chosen; the item may already be deleted from the server.</string>
+    <string name="relay_ui_clipboard_failed_no_location">Couldn\'t write to the clipboard or save the local copy. You can retry while the original item is still valid.</string>
     <string name="relay_ui_no_clipboard_image">There\'s no image on the clipboard</string>
     <string name="relay_ui_clipboard_failed_choose">Couldn\'t write to the clipboard. Choose a save location so the content isn\'t lost.</string>
     <string name="relay_ui_clipboard_failed_no_manager">Couldn\'t write to the clipboard, and no file manager is available to save the file.</string>
     <string name="relay_ui_no_file_manager">No file manager is available to save the file.</string>
     <string name="relay_ui_clip_label_image">MemoIsle image</string>
     <string name="relay_ui_title">Transfer</string>
-    <string name="relay_ui_intro">Send text, images and small files between your phone and the web app. The server only relays and doesn\'t store them; items are valid for 10 minutes.</string>
+    <string name="relay_ui_intro">Send text, images and small files between your phone and the web app. Items can be retrieved repeatedly for 10 minutes, then are deleted automatically.</string>
     <string name="relay_ui_send_to_web">Send to web</string>
     <string name="relay_ui_text_label">Text to send</string>
     <string name="relay_ui_text_placeholder">A link, a code or some text</string>

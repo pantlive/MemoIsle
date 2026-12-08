@@ -1,10 +1,10 @@
-"""轻量文件与文本中转：只在进程内存里暂放，取走即删，不写数据库也不落盘。
+"""轻量文件与文本中转：只在进程内存里暂放，有效期内可反复获取，不写数据库也不落盘。
 
 Web 和 Android 之间互传一段文字或一个小文件。服务端只做转发：
 
 - 内容放在当前进程内存里，按账号隔离；
-- 接收端下载或忽略后立刻删除，没人取的 ``RELAY_TTL`` 后自动清理；
-- 进程重启后未取走的内容全部丢失，所以只能单 worker 部署（见部署脚本）。
+- 接收端在有效期内可反复获取，主动忽略后立即删除，到期后自动清理；
+- 进程重启后未过期内容也会全部丢失，所以只能单 worker 部署（见部署脚本）。
 
 所有方法都必须在同一个事件循环线程里调用（接口全部是 ``async def``），
 因此这里不加线程锁。
@@ -60,7 +60,7 @@ class RelayNotFoundError(RelayError):
     status_code = 404
 
     def __init__(self) -> None:
-        super().__init__("内容不存在、已被取走或已过期")
+        super().__init__("内容不存在、已被忽略或已过期")
 
 
 @dataclass(slots=True)
@@ -193,10 +193,12 @@ class RelayHub:
         box = self._users.setdefault(user_id, _UserBox())
         if len(box.items) >= MAX_PENDING_ITEMS:
             raise RelayQuotaError(
-                f"待接收的内容已有 {MAX_PENDING_ITEMS} 条，请先在另一端接收或忽略"
+                f"待接收的内容已有 {MAX_PENDING_ITEMS} 条，请先忽略不需要的内容，或稍后再试"
             )
         if box.total_bytes + len(content) > MAX_PENDING_BYTES:
-            raise RelayQuotaError("待接收的内容合计超过 50 MB，请先在另一端接收或忽略")
+            raise RelayQuotaError(
+                "待接收的内容合计超过 50 MB，请先忽略不需要的内容，或稍后再试"
+            )
         now = self._clock()
         item = RelayItem(
             id=str(uuid4()),
@@ -238,7 +240,7 @@ class RelayHub:
     ) -> list[RelayItem]:
         """长轮询：待取内容和客户端已有的 ``known`` 不一样时立刻返回。
 
-        否则最多等 ``timeout`` 秒，期间有新内容或有内容被取走都会唤醒；
+        否则最多等 ``timeout`` 秒，期间有新内容或有内容被主动忽略都会唤醒；
         超时返回当前列表（没有内容时为空）。客户端把已经显示的 id 传进来，
         列表里放着没处理的内容时也不会每次立刻返回、空转打满服务端。
         """
@@ -277,7 +279,7 @@ class RelayHub:
         return item
 
     def take(self, user_id: str, item_id: str) -> RelayItem:
-        """取出并删除；同一条只能取一次。"""
+        """取出并删除；仅供 :meth:`discard` 主动忽略内容时使用。"""
 
         item = self.get(user_id, item_id)
         box = self._users[user_id]

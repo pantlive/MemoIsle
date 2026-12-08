@@ -78,8 +78,8 @@ private class CreateRelayDocument : ActivityResultContract<Pair<String, String>,
 }
 
 /**
- * 手机与网页互传文字、图片、小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * 收件箱由 Activity 在前台统一轮询；本页只标记自己可见，并清掉未读。
+ * 手机与网页互传文字、图片、小文件。服务端只在内存里暂存，10 分钟内可重复获取。
+ * 收件箱由 Activity 在前台统一轮询；到期或主动忽略后删除，本页只标记可见并清掉未读。
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable

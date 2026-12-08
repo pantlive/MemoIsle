@@ -1,4 +1,4 @@
-"""文件/文本中转：只在内存里转发，取走即删、按账号隔离、超限拒绝、到期清理。"""
+"""文件/文本中转：只在内存里转发、有效期内重复获取、按账号隔离、超限拒绝、到期清理。"""
 
 from __future__ import annotations
 
@@ -111,9 +111,13 @@ def test_source_follows_client_header(client: TestClient) -> None:
     assert inbox[0]["source"] == "android"
 
 
-def test_file_relay_is_taken_once(client: TestClient) -> None:
-    """文件下载一次后立即删除，第二次下载 404，中文文件名按 RFC 5987 返回。"""
+def test_file_relay_can_be_downloaded_repeatedly_until_expiry(
+    client: TestClient,
+) -> None:
+    """有效期内可重复下载且倒计时不重置，到期后内容和记录一起消失。"""
 
+    clock = FakeClock()
+    client.app.state.relay_hub._clock = clock
     content = b"%PDF-1.4 fake"
     response = send_file(client, content)
     assert response.status_code == 201, response.text
@@ -126,15 +130,40 @@ def test_file_relay_is_taken_once(client: TestClient) -> None:
     inbox = client.get(f"{BASE}/inbox", params={"device": "android"}).json()
     assert [item["id"] for item in inbox] == [created["id"]]
 
-    download = client.get(f"{BASE}/items/{created['id']}/download")
-    assert download.status_code == 200
-    assert download.content == content
-    assert download.headers["content-type"] == "application/pdf"
-    assert download.headers["cache-control"] == "no-store"
-    assert f"filename*=UTF-8''{quote('报告.pdf')}" in download.headers[
+    first = client.get(f"{BASE}/items/{created['id']}/download")
+    assert first.status_code == 200
+    assert first.content == content
+    assert first.headers["content-type"] == "application/pdf"
+    assert first.headers["cache-control"] == "no-store"
+    assert f"filename*=UTF-8''{quote('报告.pdf')}" in first.headers[
         "content-disposition"
     ]
 
+    clock.value += 60
+    second = client.get(f"{BASE}/items/{created['id']}/download")
+    assert second.status_code == 200
+    assert second.content == first.content
+    remaining = client.get(f"{BASE}/inbox", params={"device": "android"}).json()
+    assert [item["id"] for item in remaining] == [created["id"]]
+    assert remaining[0]["expires_in"] == inbox[0]["expires_in"] - 60
+    assert remaining[0]["expires_at"] == inbox[0]["expires_at"]
+    assert client.app.state.relay_hub.total_items == 1
+
+    clock.value += 540
+    assert client.get(f"{BASE}/items/{created['id']}/download").status_code == 404
+    assert client.get(f"{BASE}/inbox", params={"device": "android"}).json() == []
+    assert client.app.state.relay_hub.total_items == 0
+
+
+def test_discard_removes_downloaded_item(client: TestClient) -> None:
+    """下载不会移除条目，主动忽略后下载和收件箱都立即失效。"""
+
+    created = send_file(client, b"repeatable").json()
+    assert client.get(f"{BASE}/items/{created['id']}/download").status_code == 200
+    inbox = client.get(f"{BASE}/inbox", params={"device": "android"}).json()
+    assert [item["id"] for item in inbox] == [created["id"]]
+
+    assert client.delete(f"{BASE}/items/{created['id']}").status_code == 204
     assert client.get(f"{BASE}/items/{created['id']}/download").status_code == 404
     assert client.get(f"{BASE}/inbox", params={"device": "android"}).json() == []
     assert client.app.state.relay_hub.total_items == 0
@@ -400,7 +429,7 @@ def test_relay_never_touches_database_or_disk(
 
 
 def test_image_preview_does_not_consume_item(client: TestClient) -> None:
-    """图片可反复预览，预览不删内容；下载取走之后预览才 404。"""
+    """图片可反复预览和下载，只有主动忽略后预览才 404。"""
 
     png = b"\x89PNG\r\n\x1a\npreview-bytes"
     created = send_file(
@@ -440,7 +469,27 @@ def test_image_preview_does_not_consume_item(client: TestClient) -> None:
     download = client.get(f"{BASE}/items/{created['id']}/download")
     assert download.status_code == 200
     assert download.content == png
+    after_download = client.get(f"{BASE}/items/{created['id']}/preview")
+    assert after_download.status_code == 200
+    assert after_download.content == png
+    assert client.app.state.relay_hub.total_items == 1
+
+    assert client.delete(f"{BASE}/items/{created['id']}").status_code == 204
     assert client.get(f"{BASE}/items/{created['id']}/preview").status_code == 404
+    assert client.app.state.relay_hub.total_items == 0
+
+
+def test_expired_image_preview_and_download_return_404(client: TestClient) -> None:
+    clock = FakeClock()
+    client.app.state.relay_hub._clock = clock
+    created = send_file(
+        client, b"\x89PNG expired", filename="expired.png", mime="image/png"
+    ).json()
+    clock.value += 601
+
+    assert client.get(f"{BASE}/items/{created['id']}/preview").status_code == 404
+    assert client.get(f"{BASE}/items/{created['id']}/download").status_code == 404
+    assert client.get(f"{BASE}/inbox", params={"device": "android"}).json() == []
     assert client.app.state.relay_hub.total_items == 0
 
 

@@ -114,8 +114,8 @@ async function blobAsPng(blob: Blob, fallbackMime: string | null): Promise<Blob>
 }
 
 /**
- * 网页与手机互传文字、图片或小文件。服务端只在内存里转发，取走即删，10 分钟内有效。
- * 收件箱由工作台统一轮询，面板负责展示和取走内容。
+ * 网页与手机互传文字、图片或小文件。服务端只在内存里暂存，10 分钟内可重复获取。
+ * 收件箱由工作台统一轮询，面板负责展示和获取内容；到期或主动忽略后删除。
  */
 export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
   const { t } = useI18n();
@@ -338,12 +338,11 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
     try {
       const blob = await downloadRelayItem(item.id);
       saveBlob(blob, item.filename ?? "file");
-      removeLocal(item.id);
-      setNotice(t("已保存「{value}」，服务端已删除这份内容。", { value: item.filename ?? "file" }));
+      setNotice(t("已保存「{value}」，10 分钟内可再次下载。", { value: item.filename ?? "file" }));
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 404) {
         removeLocal(item.id);
-        setError(t("这份内容已被取走或已过期。"));
+        setError(t("这份内容已被忽略或已过期。"));
       } else {
         setError(describe(caught));
       }
@@ -352,26 +351,17 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
     }
   }
 
-  async function copyAndRemove(item: RelayItem): Promise<void> {
+  async function copyText(item: RelayItem): Promise<void> {
     if (item.text === null) return;
     setBusyId(item.id); setError("");
     try {
       await navigator.clipboard.writeText(item.text);
+      setNotice(t("已复制到剪贴板，10 分钟内可再次复制。"));
     } catch {
-      setBusyId(null);
       setError(t("浏览器不允许写入剪贴板，请手动选中文字复制。"));
-      return;
+    } finally {
+      setBusyId(null);
     }
-    try {
-      await discardRelayItem(item.id);
-    } catch (caught) {
-      if (!(caught instanceof ApiError && caught.status === 404)) {
-        setError(t("已复制，但没能从服务端移除：{value}", { value: describe(caught) }));
-      }
-    }
-    removeLocal(item.id);
-    setNotice(t("已复制到剪贴板，服务端已删除这段文字。"));
-    setBusyId(null);
   }
 
   async function copyImage(item: RelayItem): Promise<void> {
@@ -386,12 +376,11 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
       try {
         const blob = original ?? await pngPromise;
         saveBlob(blob, item.filename ?? "image");
-        removeLocal(item.id);
         setError(t("无法写入剪贴板，已改为下载。{value}", { value: reason ? ` ${reason}` : "" }));
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 404) {
           removeLocal(item.id);
-          setError(t("这份内容已被取走或已过期。"));
+          setError(t("这份内容已被忽略或已过期。"));
         } else {
           setError(describe(caught));
         }
@@ -405,13 +394,12 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
       }
       // ClipboardItem 必须在用户点击的同步栈里构造，Safari 才会保留用户手势。
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
-      removeLocal(item.id);
-      setNotice(t("图片已复制到剪贴板，服务端已删除。"));
+      setNotice(t("图片已复制到剪贴板，10 分钟内可再次复制。"));
     } catch (caught) {
       const downloadError = await pngPromise.then(() => null, (error: unknown) => error);
       if (downloadError instanceof ApiError && downloadError.status === 404) {
         removeLocal(item.id);
-        setError(t("这份内容已被取走或已过期。"));
+        setError(t("这份内容已被忽略或已过期。"));
       } else {
         await fallbackDownload(caught instanceof Error ? caught.message : t("写入失败。"));
       }
@@ -444,7 +432,7 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
 
   return <section className="relay-panel" aria-label={t("传输")} onPaste={handlePaste}>
     <div className="page-heading"><div><h1>{t("传输")}</h1>
-      <p className="page-subtitle">{t("网页和手机互传文字、图片、小文件；服务器只转发不保存，10 分钟内有效")}</p></div>
+      <p className="page-subtitle">{t("网页和手机互传文字、图片、小文件；10 分钟内可重复获取，到期自动删除")}</p></div>
       {notificationPermission === "default" && (
         <button type="button" onClick={() => void enableDesktopNotifications()}>{t("开启桌面通知")}</button>
       )}
@@ -511,7 +499,7 @@ export default function RelayPanel({ inbox }: { inbox: RelayInbox }) {
               </div>
               <div className="relay-actions">
                 {item.kind === "text"
-                  ? <button className="primary" disabled={busy} onClick={() => void copyAndRemove(item)}><Icon name="copy" size={16} />{t(" 复制")}</button>
+                  ? <button className="primary" disabled={busy} onClick={() => void copyText(item)}><Icon name="copy" size={16} />{t(" 复制")}</button>
                   : isRelayImage(item)
                     ? <>
                       <button className="primary" disabled={busy} onClick={() => void copyImage(item)}>
