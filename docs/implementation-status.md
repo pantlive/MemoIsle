@@ -334,6 +334,7 @@ Web / Android 搜索
 - 底部导航新增「易忘」，打开独立在线页面：浏览、搜索、编辑文字、用系统文件选择器（`OpenMultipleDocuments`）上传多个附件，并用系统「另存为」（`ACTION_CREATE_DOCUMENT`）保存附件；保存失败时删掉空文件。图片不超过 8 MB 时在页内预览，更大则提示另存。首版不做离线缓存，不改 `DATABASE_VERSION`。退出登录取消请求并清空内存状态。
 
 - 原生 Jetpack Compose，最低 API 26，目标 API 36。
+- 右上角「⋯」菜单新增「主题」：外观可选跟随系统 / 浅色 / 深色，主题色可选青绿、海蓝、琥珀、玫红、紫罗兰，与 Web 端组合一致，颜色取自 `web/src/styles.css`。选中后马上生效，不重建 Activity，状态栏和导航栏图标随深浅切换。选择只存在本机 `memoisle_theme` 偏好，不与服务端同步。配色集中在 `ui/MemoIsleTheme.kt`，原来的颜色常量改为从当前配色取值。`values-night` 提供深色启动背景，避免闪白屏。记账分享长图固定用浅色配色。
 - 界面使用 Material 图标与统一的字号、圆角和四类内容配色；顶栏随页面切换并收纳收件箱、同步与「⋯」菜单，非首页按返回先回首页；详情、新建单词/资料和密码库编辑为全屏页面，底部固定主操作，未修改时不可保存。
 - 提供邮箱密码登录/注册。服务端要求邀请时，注册页填写邀请码。Android 暂时不能生成邀请码，需在 Web 设置中生成后把邀请码或注册链接交给对方。微信、Google、Apple 登录暂缓；后端未开启第三方登录时，登录页不展示这些入口。重新启用后通过系统浏览器授权并以 `memoisle://auth/callback` 深链返回。第三方登录不能绕过邀请制新建账号。
 - 顶栏提供回收站入口：可恢复或永久删除，永久删除前二次确认；详情页可将内容移入回收站。
@@ -440,6 +441,7 @@ MemoIsle 页面并登录，使页面把当前用户凭证同步给扩展。
 | 图片记账 | Conda base `/home/lsl/miniconda3/bin/python -m pytest -q`（`backend` 下，758 项）；`web` 下 `PATH=/home/lsl/env/node-v24.16.0-linux-x64/bin:$PATH npm test && npm run lint && npm run build`（116 项，tsc 与 Vite 构建通过）；`android` 下 `./gradlew :app:testDebugUnitTest --offline`（70 项） | `test_ledger_image.py` 用 `httpx.MockTransport` 和注入的本地 OCR 覆盖视觉模型成功、视觉失败回退 OCR、OCR+文本模型、OCR+规则（实付优先于合计）、都没配且 OCR 不可用时 503、非图片 422、超过 20 MB 的 413、请求不发往 `MEMOISLE_LLM_*`、日志不含 OCR 文本、接口不写流水。Web 测了选图预填后确认才 `createLedgerEntry`。未接真实视觉模型，也未在浏览器或 Android 真机上点选图片。完整回归有 1 条已有的 422 状态常量弃用警告 |
 | 记账按日统计 | Conda base `/home/lsl/miniconda3/bin/python -m pytest -q`（`backend` 下）；`web` 下 `/home/lsl/env/node-v24.16.0-linux-x64/bin/npm test` 随后 `npm run build`；`android` 下 `./gradlew :app:testDebugUnitTest assembleDebug lintDebug --offline --no-daemon` | 后端 819 项通过（1 条既有的 422 状态常量弃用警告）；Web 157 项与 TypeScript/Vite 构建通过；Android 114 项单元测试（含原有 `LedgerShareTest` 11 项）、Debug APK 与 lint 通过。覆盖同日多币种收支、跨月边界、方向/分类/关键词筛选、账号隔离、缺月份且缺关键词时 422、无数据时空数组。未在浏览器或 Android 真机上点选每日统计和吸顶标题 |
 | 记账 Android UI | OpenJDK 17、Android SDK 36；在 `android` 下 `./gradlew :app:testDebugUnitTest assembleDebug lintDebug --offline --no-daemon`（复用 `~/.gradle` 已缓存的依赖和 sherpa-onnx AAR） | 116 项单元测试通过（含 `LedgerTest` 17 项：原有用例 + 首末条圆角、UTC 毫秒转日期不串天）、Debug APK、lint 0 error。没有在真机上做过 UI 验收 |
+| Android 多主题 | OpenJDK 17、Android SDK 36、Gradle 9.4.1；在 `android` 下 `./gradlew :app:testDebugUnitTest --rerun assembleDebug lintDebug --offline --no-daemon`（复用 `~/.gradle` 已缓存的依赖和 sherpa-onnx AAR） | 135 项单元测试通过（新增 `ThemeControllerTest` 6 项：标签解析、读写、默认值不落盘、存储报错回到默认值；`ThemePaletteTest` 5 项：10 种组合主色互不相同、主题色只改主色、深色背景暗于正文、正文/弱文字/主色按钮/危险按钮的 WCAG 对比度、浅色青绿与原取值一致；`StringsParityTest` 通过），Debug APK 与 lint 通过（无 error，警告均为既有）。没有在真机或模拟器上检查各页面的深色界面 |
 | Python 静态检查 | `ruff check backend` | 通过 |
 | 后端测试 | `pytest -q` | 全部通过，覆盖 AgentlyMail 两阶段调用、邮箱验证码、密码重置、登录限流、第三方登录、Bearer 会话、撤销、用户隔离、回收站恢复/永久删除和 30 天清理 |
 | Web 类型与生产构建 | `npm run build` | 通过 |

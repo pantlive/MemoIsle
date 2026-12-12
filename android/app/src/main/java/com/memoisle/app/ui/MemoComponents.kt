@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,6 +63,8 @@ data class MemoKindStyle(
     val soft: Color,
 )
 
+@Composable
+@ReadOnlyComposable
 fun memoKindStyle(type: String, isVoice: Boolean = false): MemoKindStyle = when (type) {
     TYPE_WORD -> MemoKindStyle(Icons.Outlined.Translate, R.string.kind_word, WordAccent, WordSoft)
     TYPE_RESOURCE -> MemoKindStyle(Icons.Outlined.Language, R.string.kind_resource, ResourceAccent, ResourceSoft)

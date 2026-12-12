@@ -79,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,7 +90,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -329,7 +329,7 @@ fun VaultScreen(
                 FloatingActionButton(
                     onClick = { choosingKind = true },
                     containerColor = DeepTeal,
-                    contentColor = Color.White,
+                    contentColor = OnPrimary,
                     shape = RoundedCornerShape(18.dp),
                 ) { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.vault_new_entry), modifier = Modifier.size(26.dp)) }
             }
@@ -480,7 +480,7 @@ fun VaultScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = DeepTeal),
                         ) {
                             if (state.busy) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = OnPrimary)
                                 Spacer(Modifier.width(8.dp))
                                 Text(stringResource(R.string.vault_unlocking))
                             } else {
@@ -665,6 +665,8 @@ private fun clearClipboardIfUnchanged(context: Context, value: String) {
 }
 
 /** 密码库条目的图标和配色，列表、新建选择和编辑页共用。 */
+@Composable
+@ReadOnlyComposable
 internal fun vaultKindStyle(kind: String): MemoKindStyle = when (kind) {
     VAULT_KIND_SECRET -> MemoKindStyle(Icons.Outlined.Key, VAULT_KIND_LABELS.getValue(kind), WordAccent, WordSoft)
     VAULT_KIND_SERVER -> MemoKindStyle(Icons.Outlined.Dns, VAULT_KIND_LABELS.getValue(kind), IdeaAccent, IdeaSoft)
@@ -672,8 +674,8 @@ internal fun vaultKindStyle(kind: String): MemoKindStyle = when (kind) {
     VAULT_KIND_SUBSCRIPTION -> MemoKindStyle(
         Icons.Outlined.AutoAwesome,
         VAULT_KIND_LABELS.getValue(kind),
-        Color(0xFF5B4B8A),
-        Color(0xFFEEEAF6),
+        VioletAccent,
+        VioletSoft,
     )
     else -> MemoKindStyle(Icons.Outlined.Password, VAULT_KIND_LABELS.getValue(VAULT_KIND_LOGIN), DeepTeal, TealSoft)
 }
@@ -739,8 +741,8 @@ private fun ReminderCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFCF6F6)),
-        border = BorderStroke(1.dp, Color(0xFFEBCFCF)),
+        colors = CardDefaults.cardColors(containerColor = DangerTint),
+        border = BorderStroke(1.dp, DangerBorder),
         shape = RoundedCornerShape(18.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

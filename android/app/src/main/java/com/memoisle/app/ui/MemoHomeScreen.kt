@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
@@ -105,6 +106,7 @@ import com.memoisle.app.ForgetViewModel
 import com.memoisle.app.LedgerViewModel
 import com.memoisle.app.MemoViewModel
 import com.memoisle.app.R
+import com.memoisle.app.ThemePreference
 import com.memoisle.app.RelayViewModel
 import com.memoisle.app.VaultViewModel
 import com.memoisle.app.audio.SherpaOnnxSpeechToText
@@ -157,6 +159,8 @@ fun MemoHomeScreen(
     onUpdateMessageShown: () -> Unit = {},
     languagePreference: AppLanguage = AppLanguage.SYSTEM,
     onLanguageChange: (AppLanguage) -> Unit = {},
+    themePreference: ThemePreference = ThemePreference(),
+    onThemeChange: (ThemePreference) -> Unit = {},
 ) {
     val memos by viewModel.memos.collectAsState()
     val uiState = viewModel.uiState
@@ -182,6 +186,7 @@ fun MemoHomeScreen(
         coroutineScope.launch { snackbarHostState.showSnackbar(message.resolve(resources)) }
     }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var selectedMemo by remember { mutableStateOf<Memo?>(null) }
     var pendingAudioDownload by remember { mutableStateOf<Memo?>(null) }
@@ -748,6 +753,7 @@ fun MemoHomeScreen(
                     onRefresh = viewModel::refresh,
                     onCheckUpdate = onCheckUpdate,
                     onShowLanguage = { showLanguageDialog = true },
+                    onShowTheme = { showThemeDialog = true },
                     onExport = { exportLauncher.launch("memoisle-export.json") },
                     onLogout = ::requestLogout,
                 )
@@ -801,7 +807,7 @@ fun MemoHomeScreen(
                     showCreateDialog = true
                 },
                 containerColor = DeepTeal,
-                contentColor = Color.White,
+                contentColor = OnPrimary,
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.forget_new), modifier = Modifier.size(26.dp))
@@ -1271,6 +1277,15 @@ fun MemoHomeScreen(
         )
     }
 
+    if (showThemeDialog) {
+        // 选中后立即生效，对话框保持打开，方便对比不同主题；点「完成」关闭。
+        ThemeDialog(
+            current = themePreference,
+            onSelect = onThemeChange,
+            onDismiss = { showThemeDialog = false },
+        )
+    }
+
     if (showLogoutDialog) {
         val unsyncedCount = viewModel.unsyncedCount()
         AlertDialog(
@@ -1580,6 +1595,7 @@ fun MemoHomeScreen(
                     onClick = ::discardVoiceCapture,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) { Text(stringResource(R.string.home_discard)) }
             },
@@ -1606,7 +1622,7 @@ fun MemoHomeScreen(
                         viewModel.releaseFullImage(memo)
                         viewModel.moveToTrash(memo)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB84A4A)),
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = OnAccent),
                 ) {
                     Text(stringResource(R.string.home_move_to_trash))
                 }
@@ -1634,7 +1650,7 @@ fun MemoHomeScreen(
                         pendingPermanentDelete = null
                         viewModel.permanentlyDeleteMemo(memo)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB84A4A)),
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = OnAccent),
                 ) {
                     Text(stringResource(R.string.home_purge))
                 }
@@ -1667,6 +1683,7 @@ private fun TopBarActions(
     onRefresh: () -> Unit,
     onCheckUpdate: () -> Unit,
     onShowLanguage: () -> Unit,
+    onShowTheme: () -> Unit,
     onExport: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -1675,7 +1692,7 @@ private fun TopBarActions(
             BadgedBox(
                 badge = {
                     if (inboxCount > 0) {
-                        Badge(containerColor = WarmAmberText) { Text(if (inboxCount > 99) "99+" else "$inboxCount") }
+                        Badge(containerColor = WarmAmberText, contentColor = OnAccent) { Text(if (inboxCount > 99) "99+" else "$inboxCount") }
                     }
                 },
             ) {
@@ -1728,6 +1745,14 @@ private fun TopBarActions(
                 },
             )
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.theme_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onShowTheme()
+                },
+            )
+            DropdownMenuItem(
                 text = { Text(if (isCheckingUpdate) stringResource(R.string.home_checking) else stringResource(R.string.home_check_update)) },
                 leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
                 enabled = !isCheckingUpdate,
@@ -1764,7 +1789,7 @@ private fun RelayTopBarAction(unreadCount: Int, onClick: () -> Unit) {
         BadgedBox(
             badge = {
                 if (unreadCount > 0) {
-                    Badge(containerColor = WarmAmberText) { Text(if (unreadCount > 99) "99+" else "$unreadCount") }
+                    Badge(containerColor = WarmAmberText, contentColor = OnAccent) { Text(if (unreadCount > 99) "99+" else "$unreadCount") }
                 }
             },
         ) {

@@ -205,7 +205,7 @@ internal fun ImageComposerCard(
                 onClick = onPickImage,
                 enabled = !isUploading,
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = kind.accent),
+                colors = ButtonDefaults.buttonColors(containerColor = kind.accent, contentColor = OnAccent),
                 contentPadding = PaddingValues(horizontal = 14.dp),
             ) {
                 Text(if (isUploading) stringResource(R.string.home_uploading) else stringResource(R.string.home_choose))
@@ -355,7 +355,7 @@ private fun WordLookupPreview(
                     },
                     enabled = !busy && selectedIndices.isNotEmpty(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = WordAccent),
+                    colors = ButtonDefaults.buttonColors(containerColor = WordAccent, contentColor = OnAccent),
                 ) {
                     Text(stringResource(R.string.home_use_selected))
                 }

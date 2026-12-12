@@ -365,7 +365,7 @@ fun LedgerScreen(
             FloatingActionButton(
                 onClick = { if (!disabled) openEditor(null) },
                 containerColor = DeepTeal,
-                contentColor = Color.White,
+                contentColor = OnPrimary,
                 shape = RoundedCornerShape(18.dp),
             ) { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.ledger_add), modifier = Modifier.size(26.dp)) }
         },
@@ -1093,6 +1093,8 @@ private fun LedgerEntryRow(
         bottomStart = corners.bottomRadius.dp,
         bottomEnd = corners.bottomRadius.dp,
     )
+    // drawBehind 不在 Composable 上下文里，先读出当前配色的边框色。
+    val borderColor = Border
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1101,15 +1103,15 @@ private fun LedgerEntryRow(
             .background(SurfaceWhite)
             .then(
                 if (isFirst && isLast) {
-                    Modifier.border(1.dp, Border, shape)
+                    Modifier.border(1.dp, borderColor, shape)
                 } else {
                     Modifier.drawBehind {
                         val stroke = 1.dp.toPx()
                         val half = stroke / 2f
-                        drawLine(Border, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
-                        drawLine(Border, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
-                        if (isFirst) drawLine(Border, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
-                        if (isLast) drawLine(Border, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+                        drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
+                        drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+                        if (isFirst) drawLine(borderColor, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+                        if (isLast) drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
                     }
                 },
             )

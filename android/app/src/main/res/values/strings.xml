@@ -23,6 +23,18 @@
     <string name="language_follow_system">Follow system</string>
     <string name="language_chinese">中文</string>
     <string name="language_english">English</string>
+    <string name="theme_menu">Theme</string>
+    <string name="theme_dialog_title">Theme</string>
+    <string name="theme_mode_title">Appearance</string>
+    <string name="theme_mode_system">Follow system</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_accent_title">Accent color</string>
+    <string name="theme_accent_teal">Teal</string>
+    <string name="theme_accent_ocean">Ocean</string>
+    <string name="theme_accent_amber">Amber</string>
+    <string name="theme_accent_rose">Rose</string>
+    <string name="theme_accent_violet">Violet</string>
     <string name="error_operation_failed_later">Operation failed. Try again later.</string>
     <string name="error_server_unreachable">Can\'t reach the server. Check your network and try again.</string>
 

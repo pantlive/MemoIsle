@@ -3,12 +3,16 @@ package com.memoisle.app
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +64,9 @@ class MainActivity : ComponentActivity() {
     }
     private var sharedText by mutableStateOf<String?>(null)
 
+    /** 主题偏好只存在本机；切换时直接改这个状态，不重建 Activity。 */
+    private var themePreference by mutableStateOf(ThemePreference())
+
     /** 去系统设置授权「安装未知应用」后回来，自动继续安装。 */
     private var installAfterPermission = false
 
@@ -72,10 +79,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         updateContentDefaults()
         val languagePreference = LocaleController.currentPreference(this)
+        themePreference = ThemeController.load(this)
         sharedText = extractSharedText(intent)
         extractAuthToken(intent)?.let(authViewModel::completeLogin)
-        enableEdgeToEdge()
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        applySystemBars(themePreference.mode.isDark(systemDark))
         setContent {
+            val darkTheme = themePreference.mode.isDark(isSystemInDarkTheme())
+            LaunchedEffect(darkTheme) {
+                // 深浅变化时让状态栏和导航栏的图标颜色跟着变。
+                applySystemBars(darkTheme)
+            }
             val authState by authViewModel.uiState.collectAsState()
             val updateState by updateViewModel.uiState.collectAsState()
             val context = LocalContext.current
@@ -122,7 +137,7 @@ class MainActivity : ComponentActivity() {
                     updateState.downloadedFile?.let(::installUpdate)
                 }
             }
-            MemoIsleTheme {
+            MemoIsleTheme(mode = themePreference.mode, accent = themePreference.accent) {
                 when (authState.status) {
                     AuthStatus.AUTHENTICATED -> MemoHomeScreen(
                         viewModel = viewModel,
@@ -141,6 +156,13 @@ class MainActivity : ComponentActivity() {
                         onLanguageChange = { language ->
                             if (language != languagePreference) {
                                 LocaleController.setPreference(this@MainActivity, language)
+                            }
+                        },
+                        themePreference = themePreference,
+                        onThemeChange = { preference ->
+                            if (preference != themePreference) {
+                                themePreference = preference
+                                ThemeController.save(this@MainActivity, preference)
                             }
                         },
                     )
@@ -163,6 +185,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** 系统栏透明铺满；按界面实际的深浅决定状态栏、导航栏图标用浅色还是深色。 */
+    private fun applySystemBars(dark: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+            // 三键导航时与 enableEdgeToEdge 默认的半透明遮罩一致。
+            navigationBarStyle = SystemBarStyle.auto(LIGHT_NAV_SCRIM, DARK_NAV_SCRIM) { dark },
+        )
     }
 
     /** 新建内容时写进数据的默认标题按当前界面语言填写（切换语言后 Activity 重建会再次调用）。 */
@@ -226,6 +257,11 @@ class MainActivity : ComponentActivity() {
             return null
         }
         return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.ifEmpty { null }
+    }
+
+    private companion object {
+        val LIGHT_NAV_SCRIM = Color.argb(0xE6, 0xFF, 0xFF, 0xFF)
+        val DARK_NAV_SCRIM = Color.argb(0x80, 0x1B, 0x1B, 0x1B)
     }
 
     private fun extractAuthToken(intent: Intent?): String? {
