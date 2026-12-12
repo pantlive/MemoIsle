@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 MemoIsleTheme.kt 深色配色的背景一致。 -->
+    <color name="memoisle_background">#0D100F</color>
+</resources>

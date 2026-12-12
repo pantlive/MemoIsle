@@ -60,6 +60,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,7 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -92,12 +92,14 @@ import com.memoisle.app.data.formatForgetBytes
 import com.memoisle.app.data.isForgetImage
 import kotlinx.coroutines.delay
 
-private val ForgetKindStyle = MemoKindStyle(
-    Icons.AutoMirrored.Outlined.StickyNote2,
-    R.string.forget_title,
-    DeepTeal,
-    TealSoft,
-)
+private val ForgetKindStyle: MemoKindStyle
+    @Composable @ReadOnlyComposable
+    get() = MemoKindStyle(
+        Icons.AutoMirrored.Outlined.StickyNote2,
+        R.string.forget_title,
+        DeepTeal,
+        TealSoft,
+    )
 
 /** 系统「另存为」。文件名和类型按附件设置，非图片用二进制类型。 */
 private class CreateForgetDocument : ActivityResultContract<Pair<String, String>, Uri?>() {
@@ -229,7 +231,7 @@ fun ForgetScreen(
                     }
                 },
                 containerColor = DeepTeal,
-                contentColor = Color.White,
+                contentColor = OnPrimary,
                 shape = RoundedCornerShape(18.dp),
             ) { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.forget_new), modifier = Modifier.size(26.dp)) }
         },
@@ -555,7 +557,7 @@ private fun ForgetEditor(
                 checked = pinned,
                 onCheckedChange = onPinnedChange,
                 enabled = !busy,
-                colors = SwitchDefaults.colors(checkedTrackColor = DeepTeal, checkedThumbColor = Color.White),
+                colors = SwitchDefaults.colors(checkedTrackColor = DeepTeal, checkedThumbColor = OnPrimary),
             )
         }
         DetailField(stringResource(R.string.forget_attachments)) {

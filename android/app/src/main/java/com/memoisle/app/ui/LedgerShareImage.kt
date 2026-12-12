@@ -48,9 +48,11 @@ private const val FOOTER_HEIGHT = 108
 private const val GALLERY_DIRECTORY = "MemoIsle"
 private const val SHARE_CACHE_DIRECTORY = "ledger_share"
 
-private val ImageBackground = WarmMist.toArgb()
-private val ImageSurface = SurfaceWhite.toArgb()
-private val ImageBorder = Border.toArgb()
+// 分享出去的长图始终用固定的浅色配色，不跟随应用当前的主题。
+private val ImageColors = MemoIsleLightColors
+private val ImageBackground = ImageColors.background.toArgb()
+private val ImageSurface = ImageColors.surface.toArgb()
+private val ImageBorder = ImageColors.border.toArgb()
 
 private fun textPaint(sizePx: Float, color: Color, bold: Boolean = false) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     textSize = sizePx
@@ -106,10 +108,10 @@ fun renderLedgerShareBitmap(content: LedgerShareContent): Bitmap {
     val canvas = Canvas(bitmap)
     canvas.drawColor(ImageBackground)
 
-    val titlePaint = textPaint(60f, DeepTeal, bold = true)
-    val mutedPaint = textPaint(30f, TextMuted)
-    val smallMuted = textPaint(28f, TextMuted)
-    val strongPaint = textPaint(34f, TextStrong, bold = true)
+    val titlePaint = textPaint(60f, ImageColors.primary, bold = true)
+    val mutedPaint = textPaint(30f, ImageColors.textMuted)
+    val smallMuted = textPaint(28f, ImageColors.textMuted)
+    val strongPaint = textPaint(34f, ImageColors.textStrong, bold = true)
     val linePaint = Paint().apply { color = ImageBorder; strokeWidth = 2f }
 
     var y = 56f
@@ -125,14 +127,14 @@ fun renderLedgerShareBitmap(content: LedgerShareContent): Bitmap {
         val inner = CONTENT_WIDTH - CARD_PADDING * 2
         var cy = y + CARD_PADDING
         val currencyWidth = 150
-        canvas.drawTextLine(currency.countText, textPaint(32f, TextStrong, bold = true), left, cy, inner - currencyWidth)
+        canvas.drawTextLine(currency.countText, textPaint(32f, ImageColors.textStrong, bold = true), left, cy, inner - currencyWidth)
         canvas.drawTextLine(currency.currency, smallMuted, left + inner - currencyWidth, cy + 2, currencyWidth, right = true)
         cy += CARD_TOP_HEIGHT
         val columnWidth = inner / 3
         listOf(
-            Triple(content.incomeLabel, currency.income, DeepTeal),
-            Triple(content.expenseLabel, currency.expense, TextStrong),
-            Triple(content.balanceLabel, currency.balance, if (currency.balanceNegative) DangerRed else TextStrong),
+            Triple(content.incomeLabel, currency.income, ImageColors.primary),
+            Triple(content.expenseLabel, currency.expense, ImageColors.textStrong),
+            Triple(content.balanceLabel, currency.balance, if (currency.balanceNegative) ImageColors.danger else ImageColors.textStrong),
         ).forEachIndexed { index, (label, amount, color) ->
             val x = left + index * columnWidth
             canvas.drawTextLine(label, smallMuted, x, cy, columnWidth - 12)
@@ -144,7 +146,7 @@ fun renderLedgerShareBitmap(content: LedgerShareContent): Bitmap {
             cy += CARD_CATEGORY_GAP
             currency.categories.forEach { row ->
                 canvas.drawTextLine(row.label, smallMuted, left, cy, inner * 6 / 10)
-                canvas.drawTextLine(row.amount, textPaint(28f, TextStrong), left + inner * 6 / 10, cy, inner * 4 / 10, right = true)
+                canvas.drawTextLine(row.amount, textPaint(28f, ImageColors.textStrong), left + inner * 6 / 10, cy, inner * 4 / 10, right = true)
                 cy += CARD_CATEGORY_HEIGHT
             }
         }
@@ -163,7 +165,7 @@ fun renderLedgerShareBitmap(content: LedgerShareContent): Bitmap {
             val subtitle = listOfNotNull(row.date, row.account).joinToString(" · ")
             canvas.drawTextLine(row.category.ifBlank { "-" }, strongPaint, left, ry + 16, inner - amountWidth - 20)
             canvas.drawTextLine(subtitle, smallMuted, left, ry + 64, inner - amountWidth - 20)
-            val amountPaint = textPaint(40f, if (row.income) DeepTeal else TextStrong, bold = true)
+            val amountPaint = textPaint(40f, if (row.income) ImageColors.primary else ImageColors.textStrong, bold = true)
             canvas.drawTextLine(row.amount, amountPaint, left + inner - amountWidth, ry + 12, amountWidth, right = true)
             canvas.drawTextLine(row.currency, smallMuted, left + inner - amountWidth, ry + 64, amountWidth, right = true)
             ry += ROW_HEIGHT
@@ -176,7 +178,7 @@ fun renderLedgerShareBitmap(content: LedgerShareContent): Bitmap {
         y += HIDDEN_HEIGHT
     }
 
-    canvas.drawTextLine(content.watermark, textPaint(26f, TextMuted), MARGIN.toFloat(), y + 24, CONTENT_WIDTH, right = true)
+    canvas.drawTextLine(content.watermark, textPaint(26f, ImageColors.textMuted), MARGIN.toFloat(), y + 24, CONTENT_WIDTH, right = true)
     return bitmap
 }
 

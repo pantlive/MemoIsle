@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统深色模式下的启动主题：深色窗口背景，避免 Compose 绘制前闪一下白屏。应用内选「浅色」时由 Compose 接管。 -->
+    <style name="Theme.MemoIsle" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/memoisle_background</item>
+        <item name="android:navigationBarColor">@color/memoisle_background</item>
+        <item name="android:statusBarColor">@color/memoisle_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

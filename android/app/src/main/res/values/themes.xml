@@ -2,6 +2,7 @@
 <resources>
     <style name="Theme.MemoIsle" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/memoisle_background</item>
         <item name="android:navigationBarColor">@color/memoisle_background</item>
         <item name="android:statusBarColor">@color/memoisle_background</item>
         <item name="android:windowLightStatusBar">true</item>

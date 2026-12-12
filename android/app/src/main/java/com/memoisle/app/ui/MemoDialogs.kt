@@ -693,7 +693,7 @@ internal fun EditMemoDialog(
                             modifier = Modifier.weight(1f),
                             enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = WordAccent),
+                            colors = ButtonDefaults.buttonColors(containerColor = WordAccent, contentColor = OnAccent),
                         ) { Text(stringResource(R.string.review_remembered)) }
                     }
                 }

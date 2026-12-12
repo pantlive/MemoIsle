@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -143,13 +142,13 @@ private fun PronounceChip(
         Icon(
             Icons.AutoMirrored.Outlined.VolumeUp,
             contentDescription = description,
-            tint = if (playing) Color.White else if (enabled) WordAccent else TextMuted,
+            tint = if (playing) OnAccent else if (enabled) WordAccent else TextMuted,
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(4.dp))
         Text(
             accent,
-            color = if (playing) Color.White else if (enabled) WordAccent else TextMuted,
+            color = if (playing) OnAccent else if (enabled) WordAccent else TextMuted,
             style = MaterialTheme.typography.labelMedium,
         )
     }

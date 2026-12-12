@@ -23,6 +23,18 @@
     <string name="language_follow_system">跟随系统</string>
     <string name="language_chinese">中文</string>
     <string name="language_english">English</string>
+    <string name="theme_menu">主题</string>
+    <string name="theme_dialog_title">主题</string>
+    <string name="theme_mode_title">外观</string>
+    <string name="theme_mode_system">跟随系统</string>
+    <string name="theme_mode_light">浅色</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_accent_title">主题色</string>
+    <string name="theme_accent_teal">青绿</string>
+    <string name="theme_accent_ocean">海蓝</string>
+    <string name="theme_accent_amber">琥珀</string>
+    <string name="theme_accent_rose">玫红</string>
+    <string name="theme_accent_violet">紫罗兰</string>
     <string name="error_operation_failed_later">操作失败，请稍后重试。</string>
     <string name="error_server_unreachable">无法连接服务器，请检查网络后重试。</string>
 
