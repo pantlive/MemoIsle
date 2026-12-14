@@ -5,6 +5,7 @@ import android.content.Context
 import com.memoisle.app.data.AuthTokenStore
 import com.memoisle.app.data.MemoDatabaseHelper
 import com.memoisle.app.data.MemoRepository
+import com.memoisle.app.data.PendingImageStore
 import com.memoisle.app.network.MemoApiClient
 import com.memoisle.app.sync.MemoSyncScheduler
 
@@ -37,6 +38,12 @@ class MemoIsleApplication : Application() {
             database = MemoDatabaseHelper(applicationContext),
             api = api,
             cacheDirectory = applicationContext.cacheDir.toPath(),
+            // 待上传原图放到 noBackupFilesDir：不会被系统清理缓存时删掉，也不进云端备份。
+            // 旧版本放在 cacheDir 的待上传文件仍可被找到并补传。
+            pendingImages = PendingImageStore(
+                root = applicationContext.noBackupFilesDir.toPath().resolve("pending-images"),
+                legacyDir = applicationContext.cacheDir.toPath(),
+            ),
             initialActiveUserId = tokenStore.loadUserId(),
             onSyncNeeded = { MemoSyncScheduler.enqueueNow(applicationContext) },
         )

@@ -180,6 +180,9 @@
     <string name="error_image_upload_needs_memo">上传图片前必须先创建图片收藏</string>
     <string name="error_image_unsupported_type">仅支持 PNG/JPEG/WebP/GIF 图片</string>
     <string name="error_image_empty">图片内容不能为空</string>
+    <string name="error_image_storage_full">存储空间不足，未保存图片。请清理空间后重试。</string>
+    <string name="error_image_pending_missing">本机待上传图片已丢失，请删除后重新添加。</string>
+    <string name="error_image_upload_unconfirmed">服务端未确认图片上传，稍后会自动重试。</string>
     <string name="error_file_empty">文件内容不能为空</string>
     <string name="error_duplicate_word">已收藏相同词形</string>
     <string name="error_duplicate_url">已收藏相同网址</string>

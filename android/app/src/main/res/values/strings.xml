@@ -187,6 +187,9 @@
     <string name="error_image_upload_needs_memo">Create the image item before uploading the image</string>
     <string name="error_image_unsupported_type">Only PNG/JPEG/WebP/GIF images are supported</string>
     <string name="error_image_empty">The image is empty</string>
+    <string name="error_image_storage_full">Not enough storage space. The image wasn\'t saved. Free up some space and try again.</string>
+    <string name="error_image_pending_missing">The local image waiting to upload is missing. Delete this item and add the image again.</string>
+    <string name="error_image_upload_unconfirmed">The server didn\'t confirm the image upload. It will retry later.</string>
     <string name="error_file_empty">The file is empty</string>
     <string name="error_duplicate_word">This word is already saved</string>
     <string name="error_duplicate_url">This URL is already saved</string>

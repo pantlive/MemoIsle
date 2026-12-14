@@ -35,6 +35,8 @@ class MemoRepository(
     private val database: MemoDatabaseHelper,
     private val api: MemoApiClient,
     private val cacheDirectory: Path,
+    // 待上传原图放在持久化目录，系统清理缓存时不会丢失。
+    private val pendingImages: PendingImageStore,
     initialActiveUserId: String? = null,
     private val onSyncNeeded: () -> Unit = {},
 ) {
@@ -55,8 +57,10 @@ class MemoRepository(
             return
         }
         // 切换账号时清空本机缓存，避免不同用户的数据混在同一个资料库。
+        val previousUserId = activeUserId
         activeUserId = userId
         clearImageCache()
+        pendingImages.clearUser(previousUserId)
         database.clearAll()
         mutableMemos.value = emptyList()
     }
@@ -72,8 +76,10 @@ class MemoRepository(
 
     @Synchronized
     fun clearForLogout(): Unit {
+        val previousUserId = activeUserId
         activeUserId = null
         clearImageCache()
+        pendingImages.clearUser(previousUserId)
         database.clearAll()
         mutableMemos.value = emptyList()
     }
@@ -576,13 +582,16 @@ class MemoRepository(
         return withContext(Dispatchers.IO) {
             val key = imageCacheKey(memo, thumbnail)
             synchronized(imageCacheLock) { imageBytesCache[key] }?.let { return@withContext it }
-            if (memo.id == null) {
-                // 尚未上传的离线草稿直接用本机原图，联网后由后台同步补传。
-                val pending = pendingImageFile(memo)
-                    ?: throw UiTextStateException(UiText.res(R.string.error_image_not_synced))
+            // 尚未同步的图片优先用本机待上传原图（包括已建条目但原图还没传上去的情况）。
+            val pending = if (memo.syncState != SyncState.SYNCED) pendingImageFile(memo) else null
+            if (pending != null) {
                 val bytes = Files.readAllBytes(pending)
                 synchronized(imageCacheLock) { imageBytesCache[key] = bytes }
                 return@withContext bytes
+            }
+            if (memo.id == null) {
+                // 离线草稿找不到原图，说明文件已经丢失，不能再补传。
+                throw PendingImageMissingException()
             }
             val cachedFile = imageCacheFile(memo, thumbnail)
             val cached = if (Files.isRegularFile(cachedFile)) {
@@ -607,7 +616,8 @@ class MemoRepository(
     }
 
     /**
-     * 从相册选中的图片创建图片收藏：先写入本地缓存，再创建条目并上传原始字节。
+     * 从相册选中的图片创建图片收藏：先把原图写入持久化目录，写入成功后才创建本地条目并上传。
+     * 写入失败（例如存储空间不足）时直接抛出，不留下没有图片的条目。
      */
     suspend fun createImageMemo(
         title: String,
@@ -617,11 +627,7 @@ class MemoRepository(
     ): Memo {
         return withContext(Dispatchers.IO) {
             val localMemo = newLocalImage(title, body, mimeType, bytes.size)
-            val pendingFile = pendingImageFileFor(localMemo, mimeType)
-            runCatching {
-                Files.createDirectories(pendingFile.parent)
-                Files.write(pendingFile, bytes)
-            }
+            val pendingFile = pendingImages.write(activeUserId, localMemo.clientId, mimeType, bytes)
             synchronized(imageCacheLock) {
                 imageBytesCache[imageCacheKey(localMemo, thumbnail = false)] = bytes
                 imageBytesCache[imageCacheKey(localMemo, thumbnail = true)] = bytes
@@ -638,9 +644,13 @@ class MemoRepository(
                     mimeType,
                     created.version,
                 )
+                if (uploaded.imageMimeType == null) {
+                    throw UiTextStateException(UiText.res(R.string.error_image_upload_unconfirmed))
+                }
                 database.upsert(uploaded)
                 cacheUploadedImage(uploaded, bytes)
-                removeFileQuietly(pendingFile)
+                // 服务端确认、本地写库完成之后才删除待上传原图。
+                pendingImages.delete(pendingFile)
                 publishLocalSnapshot()
                 uploaded
             } catch (error: Exception) {
@@ -726,23 +736,8 @@ class MemoRepository(
         removeImageCacheFiles(cacheDirectory, key, keepToken = imageCacheToken(memo))
     }
 
-    private fun pendingImageFileFor(memo: Memo, mimeType: String): Path {
-        val extension = imageFileExtensionForMimeType(mimeType) ?: "image"
-        return cacheDirectory.resolve("memoisle-${memo.clientId}.pending.$extension")
-    }
-
-    /** 上传失败后保留的原图，客户端重新联网时继续补传。 */
-    private fun pendingImageFile(memo: Memo): Path? {
-        if (!Files.isDirectory(cacheDirectory)) {
-            return null
-        }
-        val pattern = "memoisle-${memo.clientId}.pending.*"
-        return runCatching {
-            Files.newDirectoryStream(cacheDirectory, pattern).use { stream ->
-                stream.firstOrNull()
-            }
-        }.getOrNull()
-    }
+    /** 上传失败后保留的原图，客户端重新联网时继续补传；按当前账号隔离。 */
+    private fun pendingImageFile(memo: Memo): Path? = pendingImages.find(activeUserId, memo.clientId)
 
     /**
      * 批量清理已删除条目的本地附件：录音、内存与磁盘图片缓存（所有令牌及旧格式文件名）
@@ -762,6 +757,8 @@ class MemoRepository(
             keys,
             pendingClientIds = memos.mapTo(mutableSetOf()) { it.clientId },
         )
+        // 持久化目录里的待上传原图按账号存放，逐条删除。
+        memos.forEach { memo -> pendingImageFile(memo)?.let(pendingImages::delete) }
     }
 
     /** 跨设备永久删除同时清理记录、录音、原图、缩略图及上传失败缓存。 */
@@ -789,6 +786,16 @@ class MemoRepository(
             }
             runCatching {
                 val isCreate = memo.id == null
+                // 在任何网络请求之前先找原图：找不到时不能创建远端空条目，也不能标成已同步。
+                val pendingImage = if (memo.type == TYPE_IMAGE) pendingImageFile(memo) else null
+                val needsImageUpload = memo.type == TYPE_IMAGE && (isCreate || memo.imageMimeType == null)
+                if (needsImageUpload && pendingImage == null) {
+                    val remoteId = memo.id ?: throw PendingImageMissingException()
+                    // 已建远端条目时看看服务端是否已经有图（例如上次上传成功但本地没来得及写库）。
+                    if (api.getMemo(remoteId).imageMimeType == null) {
+                        throw PendingImageMissingException()
+                    }
+                }
                 var remoteMemo = if (isCreate) {
                     api.createMemo(memo)
                 } else {
@@ -805,25 +812,39 @@ class MemoRepository(
                     )
                 }
                 if (remoteMemo.type == TYPE_IMAGE && remoteMemo.imageMimeType == null) {
-                    // 图片原图保存在缓存目录，联网后补传，避免离线收藏丢失图片。
-                    val pendingImage = pendingImageFile(memo)
-                    val imageMimeType = pendingImage?.let {
-                        imageMimeTypeFromFileName(it.fileName.toString())
+                    // 原图保存在持久化目录，联网后补传，避免离线收藏丢失图片。
+                    val imageFile = pendingImage ?: throw PendingImageMissingException()
+                    val imageMimeType = imageMimeTypeFromFileName(imageFile.fileName.toString())
+                        ?: memo.imageMimeType
+                        ?: throw PendingImageMissingException()
+                    val imageBytes = try {
+                        Files.readAllBytes(imageFile)
+                    } catch (error: java.io.IOException) {
+                        throw PendingImageMissingException()
                     }
-                    if (pendingImage != null && imageMimeType != null) {
-                        val imageBytes = Files.readAllBytes(pendingImage)
-                        remoteMemo = api.uploadMemoImage(
-                            remoteMemo,
-                            imageBytes,
-                            imageMimeType,
-                            remoteMemo.version,
-                        )
-                        uploadedImageBytes = imageBytes
-                        removeFileQuietly(pendingImage)
+                    if (isCreate) {
+                        // 先记下远端标识，补传失败时下次走更新而不是重复创建。
+                        writeIfActive(expectedUserId) {
+                            database.reconcileCreatedMemo(
+                                memo.clientId,
+                                remoteMemo.copy(localAudioPath = localAudioPath, syncState = SyncState.PENDING),
+                            )
+                        }
                     }
+                    remoteMemo = api.uploadMemoImage(
+                        remoteMemo,
+                        imageBytes,
+                        imageMimeType,
+                        remoteMemo.version,
+                    )
+                    if (remoteMemo.imageMimeType == null) {
+                        // 服务端没确认图片就绝不写成已同步，保留原图等待下次重试。
+                        throw UiTextStateException(UiText.res(R.string.error_image_upload_unconfirmed))
+                    }
+                    uploadedImageBytes = imageBytes
                 }
                 val reconciledMemo = remoteMemo.copy(localAudioPath = localAudioPath)
-                writeIfActive(expectedUserId) {
+                val written = writeIfActive(expectedUserId) {
                     if (isCreate) {
                         database.reconcileCreatedMemo(memo.clientId, reconciledMemo)
                     } else {
@@ -831,6 +852,10 @@ class MemoRepository(
                     }
                     // 补传成功后按新图片哈希写缓存，替换掉 clientId 名下的本地副本。
                     uploadedImageBytes?.let { bytes -> cacheUploadedImage(reconciledMemo, bytes, memo.clientId) }
+                }
+                // 服务端确认上传成功、本地状态写库完成之后才删除待上传原图。
+                if (written && pendingImage != null && reconciledMemo.imageMimeType != null) {
+                    pendingImages.delete(pendingImage)
                 }
             }.onFailure { error ->
                 if (error is ApiException && (error.statusCode == 410 || (error.statusCode == 404 && memo.id != null))) {
@@ -844,7 +869,9 @@ class MemoRepository(
                 } else if (writeIfActive(expectedUserId) {
                     database.updateSyncState(memo.clientId, SyncState.FAILED)
                 }) {
-                    hasRetryableFailure = hasRetryableFailure || isRetryable(error)
+                    // 原图丢失无法靠重试恢复，不让后台任务无限重试。
+                    hasRetryableFailure = hasRetryableFailure ||
+                        (error !is PendingImageMissingException && isRetryable(error))
                 }
             }
         }
