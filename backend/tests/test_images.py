@@ -47,6 +47,20 @@ def create_idea_memo(client: TestClient) -> dict[str, object]:
     return result
 
 
+def stored_image_paths(client: TestClient, memo_id: str) -> tuple[Path, Path]:
+    """按数据库记录取出原图和缩略图的实际路径，文件名每次上传都不同。"""
+
+    image_directory: Path = client.app.state.settings.image_directory
+    with client.app.state.database.session_factory() as session:
+        memo = session.get(Memo, memo_id)
+        assert memo is not None
+        assert memo.image_storage_name and memo.image_thumbnail_storage_name
+        return (
+            image_directory / memo.image_storage_name,
+            image_directory / memo.image_thumbnail_storage_name,
+        )
+
+
 def test_upload_and_download_image(client: TestClient) -> None:
     """图片收藏可上传原图和缩略图，并再次读取原图。"""
 
@@ -73,8 +87,10 @@ def test_upload_and_download_image(client: TestClient) -> None:
 
     image_directory = client.app.state.settings.image_directory
     assert isinstance(image_directory, Path)
-    assert (image_directory / f"{memo_id}.image").is_file()
-    assert (image_directory / f"{memo_id}.thumbnail.webp").is_file()
+    original_path, thumbnail_path = stored_image_paths(client, memo_id)
+    assert original_path.parent == image_directory
+    assert original_path.is_file()
+    assert thumbnail_path.is_file()
 
     original = client.get(f"/api/v1/memos/{memo_id}/image")
     assert original.status_code == 200
@@ -132,8 +148,8 @@ def test_image_counts_and_permanent_delete(client: TestClient) -> None:
     assert counts["image_count"] == 1
 
     image_directory = client.app.state.settings.image_directory
-    original_path = image_directory / f"{memo_id}.image"
-    thumbnail_path = image_directory / f"{memo_id}.thumbnail.webp"
+    original_path, thumbnail_path = stored_image_paths(client, memo_id)
+    assert original_path.parent == image_directory
     assert original_path.is_file()
     assert thumbnail_path.is_file()
 
