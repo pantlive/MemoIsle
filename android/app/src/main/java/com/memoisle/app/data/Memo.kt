@@ -364,6 +364,10 @@ fun normalizeLemma(value: String): String {
 fun List<Memo>.missingFromRemote(remoteIds: Set<String>): List<Memo> =
     filter { memo -> memo.id != null && memo.id !in remoteIds }
 
+/** 全量同步收尾的清理范围：只删已同步且服务端已不存在的条目，离线新建、待上传、失败和冲突一律保留。 */
+fun List<Memo>.syncedMissingFromRemote(remoteIds: Set<String>): List<Memo> =
+    filter { memo -> memo.syncState == SyncState.SYNCED }.missingFromRemote(remoteIds)
+
 fun List<Memo>.findDuplicateWord(lemma: String, exceptClientId: String? = null): Memo? {
     val normalized = normalizeLemma(lemma)
     if (normalized.isEmpty()) {
