@@ -137,8 +137,10 @@ def test_permanent_delete_removes_audio_file(client: TestClient) -> None:
         content=b"fake-m4a-bytes",
     )
     assert uploaded.status_code == 200
-    storage_name = f"{memo_id}.audio"
-    audio_path = audio_directory / storage_name
+    # 每次上传使用独立文件名，按条目前缀找到本次写入的录音。
+    audio_files = list(audio_directory.glob(f"{memo_id}.*.audio"))
+    assert len(audio_files) == 1
+    audio_path = audio_files[0]
     assert audio_path.is_file()
 
     trashed = client.delete(

@@ -3,6 +3,7 @@ package com.memoisle.app.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
@@ -76,6 +77,7 @@ class MemoDatabaseHelper(context: Context) :
             """.trimIndent(),
         )
         database.execSQL("CREATE INDEX index_memo_updated ON memo(updated_at DESC)")
+        database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
         database.execSQL(
             """
             CREATE TABLE sync_state (
@@ -219,6 +221,10 @@ class MemoDatabaseHelper(context: Context) :
             // 升级前服务端已写好的简介不会再出现在增量同步里，重新完整同步一次。
             database.delete(TABLE_SYNC_STATE, null, null)
         }
+        if (oldVersion < 16) {
+            // 删除通知按 remote_id 批量匹配；只加索引，不清游标、不动已有数据。
+            database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
+        }
     }
 
     @Synchronized
@@ -226,8 +232,39 @@ class MemoDatabaseHelper(context: Context) :
         insertMemo(writableDatabase, memo)
     }
 
+    @Synchronized
     fun deleteByClientId(clientId: String) {
         writableDatabase.delete(TABLE_MEMO, "$COLUMN_CLIENT_ID = ?", arrayOf(clientId))
+    }
+
+    /** 按 clientId 分批删除，每批参数数不超过 SQLite 上限。 */
+    @Synchronized
+    fun deleteByClientIds(clientIds: Collection<String>) {
+        val database = writableDatabase
+        sqlInChunks(clientIds.distinct()).forEach { chunk ->
+            database.delete(
+                TABLE_MEMO,
+                "$COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                chunk.arguments,
+            )
+        }
+    }
+
+    /**
+     * 在一个事务中执行 [block]。本类方法都在同一把对象锁上同步，
+     * 因此 [block] 内可以继续调用 upsertRemote、saveSyncCursor 等方法（锁可重入）。
+     */
+    @Synchronized
+    fun <T> inTransaction(block: () -> T): T {
+        val database = writableDatabase
+        database.beginTransaction()
+        try {
+            val result = block()
+            database.setTransactionSuccessful()
+            return result
+        } finally {
+            database.endTransaction()
+        }
     }
 
     @Synchronized
@@ -346,6 +383,68 @@ class MemoDatabaseHelper(context: Context) :
             selection = "$COLUMN_CLIENT_ID = ?",
             arguments = arrayOf(clientId),
         ).firstOrNull()
+    }
+
+    /** 批量按 clientId 读取，结果顺序不保证。 */
+    @Synchronized
+    fun findByClientIds(clientIds: Collection<String>): List<Memo> {
+        return sqlInChunks(clientIds.distinct()).flatMap { chunk ->
+            queryMemos(
+                selection = "$COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                arguments = chunk.arguments,
+            )
+        }
+    }
+
+    /**
+     * 查出 remote_id 命中 [remoteIds] 或 client_id 命中 [clientIds] 的行，按 clientId 去重。
+     *
+     * 匹配规则与 [matchesDeletion] 一致；两组参数各按一半上限分批，
+     * 单条语句的参数总数仍不超过 [SQL_IN_MAX_ARGUMENTS]。
+     */
+    @Synchronized
+    fun findByRemoteIdsOrClientIds(
+        remoteIds: Collection<String>,
+        clientIds: Collection<String>,
+    ): List<Memo> {
+        val half = SQL_IN_MAX_ARGUMENTS / 2
+        val remoteChunks = sqlInChunks(remoteIds.distinct(), half)
+        val clientChunks = sqlInChunks(clientIds.distinct(), half)
+        val found = LinkedHashMap<String, Memo>()
+        for (index in 0 until maxOf(remoteChunks.size, clientChunks.size)) {
+            val remote = remoteChunks.getOrNull(index)
+            val client = clientChunks.getOrNull(index)
+            val clauses = listOfNotNull(
+                remote?.let { "$COLUMN_REMOTE_ID IN (${it.placeholders})" },
+                client?.let { "$COLUMN_CLIENT_ID IN (${it.placeholders})" },
+            )
+            val arguments = buildList {
+                remote?.let { addAll(it.arguments) }
+                client?.let { addAll(it.arguments) }
+            }.toTypedArray()
+            queryMemos(
+                selection = clauses.joinToString(" OR "),
+                arguments = arguments,
+            ).forEach { memo -> found.putIfAbsent(memo.clientId, memo) }
+        }
+        return found.values.toList()
+    }
+
+    /** 全量同步收尾只需要已同步且有服务端 id 的行，离线草稿、失败和冲突行不会被读出。 */
+    @Synchronized
+    fun loadSyncedWithRemoteId(): List<Memo> = queryMemos(
+        selection = "$COLUMN_SYNC_STATE = ? AND $COLUMN_REMOTE_ID IS NOT NULL",
+        arguments = arrayOf(SyncState.SYNCED.name),
+    )
+
+    @Synchronized
+    fun countUnsynced(): Int {
+        return DatabaseUtils.queryNumEntries(
+            readableDatabase,
+            TABLE_MEMO,
+            "$COLUMN_SYNC_STATE != ?",
+            arrayOf(SyncState.SYNCED.name),
+        ).toInt()
     }
 
     /**
@@ -658,7 +757,9 @@ class MemoDatabaseHelper(context: Context) :
 
     private companion object {
         const val DATABASE_NAME = "memoisle.db"
-        const val DATABASE_VERSION = 15
+        const val DATABASE_VERSION = 16
+        const val CREATE_REMOTE_ID_INDEX_SQL =
+            "CREATE INDEX IF NOT EXISTS index_memo_remote_id ON memo(remote_id)"
         const val TABLE_MEMO = "memo"
         const val TABLE_SYNC_STATE = "sync_state"
         const val COLUMN_STATE_ID = "state_id"
@@ -782,6 +883,23 @@ class MemoDatabaseHelper(context: Context) :
             COLUMN_UPDATED_AT,
             COLUMN_SYNC_STATE,
             COLUMN_DELETED_AT,
+        )
+    }
+}
+
+/** SQLite 旧版本默认单条语句最多 999 个参数，这里留足余量。 */
+internal const val SQL_IN_MAX_ARGUMENTS = 400
+
+/** 一批 IN 查询：[placeholders] 形如 `?, ?, ?`，与 [arguments] 一一对应。 */
+internal class SqlInChunk(val placeholders: String, val arguments: Array<String>)
+
+/** 把参数切成每批不超过 [chunkSize] 个的 IN 子句；空集合返回空列表，调用方无需执行查询。 */
+internal fun sqlInChunks(values: List<String>, chunkSize: Int = SQL_IN_MAX_ARGUMENTS): List<SqlInChunk> {
+    require(chunkSize > 0) { "chunkSize must be positive" }
+    return values.chunked(chunkSize).map { chunk ->
+        SqlInChunk(
+            placeholders = chunk.joinToString(", ") { "?" },
+            arguments = chunk.toTypedArray(),
         )
     }
 }

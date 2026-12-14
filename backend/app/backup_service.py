@@ -229,3 +229,81 @@ def restore_backup(settings: Settings, backup_directory: Path) -> Path | None:
                 target.chmod(0o600)
     del manifest
     return keep_dir if moved_any else None
+
+
+MIGRATION_SNAPSHOT_PREFIX = "memoisle-pre-migration-"
+
+
+def snapshot_database(
+    database_path: Path,
+    root: Path,
+    *,
+    keep: int = 3,
+    label: str = "",
+) -> Path:
+    """升级表结构前给 SQLite 库拍一份一致性快照，只保留最近 ``keep`` 份。
+
+    与 ``create_backup`` 不同，这里不依赖 Settings，也不带密钥和附件：
+    迁移只改数据库，附件文件不受影响。快照先写到临时文件，校验通过后改名，
+    失败时不会留下看似完整的半成品。
+    """
+
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    suffix = f"-{label}" if label else ""
+    target = root / f"{MIGRATION_SNAPSHOT_PREFIX}{stamp}{suffix}.db"
+    staging = root / f".{target.name}.partial"
+    staging.unlink(missing_ok=True)
+    try:
+        source = sqlite3.connect(database_path)
+        try:
+            source.execute("VACUUM INTO ?", (str(staging),))
+        finally:
+            source.close()
+        _verify_sqlite(staging)
+        staging.chmod(0o600)
+        staging.rename(target)
+    except Exception:
+        staging.unlink(missing_ok=True)
+        raise
+    snapshots = sorted(root.glob(f"{MIGRATION_SNAPSHOT_PREFIX}*.db"))
+    for stale in snapshots[: max(len(snapshots) - keep, 0)]:
+        stale.unlink(missing_ok=True)
+    return target
+
+
+def restore_database_snapshot(snapshot: Path, database_path: Path) -> Path:
+    """用迁移前的快照替换数据库文件，返回留存失败现场的目录。
+
+    调用前必须关闭所有数据库连接。WAL 模式下未合并的写入在 ``-wal``
+    文件里，换库时要把 ``-wal``、``-shm`` 一起挪走，否则旧日志会被回放到
+    恢复后的库上。被替换的文件不直接删除，留在快照旁的 ``failed-<时间>``
+    目录里便于排查。
+    """
+
+    _verify_sqlite(snapshot)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    keep_dir = snapshot.parent / f"failed-{stamp}"
+    keep_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    original_mode = (
+        database_path.stat().st_mode & 0o777 if database_path.exists() else 0o600
+    )
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        existing = database_path.with_name(database_path.name + suffix)
+        if existing.exists():
+            shutil.move(str(existing), str(keep_dir / existing.name))
+    staging = database_path.with_name(f".{database_path.name}.restoring")
+    staging.unlink(missing_ok=True)
+    shutil.copy2(snapshot, staging)
+    # 快照本身是 0600，恢复后沿用原库的权限，避免服务账号以外的读取方失效。
+    staging.chmod(original_mode)
+    staging.rename(database_path)
+    return keep_dir
+
+
+def prune_failed_copies(root: Path, *, keep: int = 3) -> None:
+    """只保留最近 ``keep`` 个 ``failed-<时间>`` 失败现场目录。"""
+
+    copies = sorted(path for path in root.glob("failed-*") if path.is_dir())
+    for stale in copies[: max(len(copies) - keep, 0)]:
+        shutil.rmtree(stale, ignore_errors=True)

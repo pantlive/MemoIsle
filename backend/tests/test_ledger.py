@@ -710,6 +710,8 @@ def test_existing_database_gains_ledger_table(tmp_path: Path) -> None:
     with sqlite3.connect(database_path) as connection:
         connection.execute("DROP TABLE IF EXISTS ledger_entry_tag")
         connection.execute("DROP TABLE ledger_entry")
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.execute("DROP TABLE alembic_version")
 
     upgraded = Database(f"sqlite+pysqlite:///{database_path}")
     try:
