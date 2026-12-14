@@ -170,8 +170,15 @@ def rebuild_memo_search_index(connection: Connection) -> None:
     )
 
 
-def ensure_memo_search_index(connection: Connection) -> bool:
+def ensure_memo_search_index(
+    connection: Connection,
+    *,
+    force_rebuild: bool = False,
+) -> bool:
     """建好 FTS 表与触发器；索引行数与条目数不一致时全量重建。
+
+    ``force_rebuild`` 用于数据库刚完成结构迁移：迁移期间触发器被移除，
+    回填过的条目内容可能与索引不一致，即使行数相同也要重建。
 
     返回是否可以使用 FTS。旧版 SQLite（< 3.34）没有 trigram 分词器，
     此时记录日志并退回 ILIKE，不影响启动。
@@ -189,7 +196,7 @@ def ensure_memo_search_index(connection: Connection) -> bool:
     indexed_count = connection.execute(
         text("SELECT count(*) FROM memo_search_doc"),
     ).scalar_one()
-    if memo_count != indexed_count:
+    if force_rebuild or memo_count != indexed_count:
         rebuild_memo_search_index(connection)
     _fts_enabled = True
     return True

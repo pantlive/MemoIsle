@@ -10,6 +10,8 @@ dependencies:
   - pydantic=2.13.2
   - pytest=8.4.2
   - sqlalchemy=2.0.51
+  # 数据库结构版本管理，服务启动时自动升级到最新版本。
+  - alembic=1.18.5
   - uvicorn=0.48.0
   - pillow=12.3.0
   # 云盘凭据加密（Fernet）。

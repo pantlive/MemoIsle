@@ -291,6 +291,8 @@ def test_old_configuration_table_migrates_without_losing_credentials(
                 "ALTER TABLE model_provider_setting DROP COLUMN base_url",
             )
         )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.execute(text("DROP TABLE alembic_version"))
     database.create_schema()
     database.create_schema()
     summary = client.get("/api/v1/model-settings").json()[0]
@@ -322,6 +324,8 @@ def test_model_provider_setting_migrates_min_confidence(
         connection.execute(
             text("ALTER TABLE model_provider_setting DROP COLUMN min_confidence"),
         )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.execute(text("DROP TABLE alembic_version"))
     database.create_schema()
     columns = {
         column["name"]

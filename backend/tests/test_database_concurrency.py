@@ -140,6 +140,8 @@ def test_existing_database_gains_history_setting_column(tmp_path: Path) -> None:
             "VALUES ('u1', '老用户', 0, 1, 720, 10, '[1,3,7,14,30,60]', "
             "'2026-01-01', '2026-01-01')",
         )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.execute("DROP TABLE alembic_version")
 
     upgraded = Database(f"sqlite+pysqlite:///{database_path}")
     upgraded.create_schema()

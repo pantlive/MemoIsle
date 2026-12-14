@@ -712,6 +712,8 @@ def test_review_migration_recovers_only_attempted_eligible_legacy_rows(
     with database.engine.begin() as connection:
         for column in ("resource_ai_confirmation", "resource_ai_confirmation_pending"):
             connection.exec_driver_sql(f"ALTER TABLE memo DROP COLUMN {column}")
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.exec_driver_sql("DROP TABLE alembic_version")
     database.create_schema()
     database.create_schema()
     data = client.get(REVIEW_URL).json()
