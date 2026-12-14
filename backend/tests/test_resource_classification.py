@@ -620,6 +620,8 @@ def test_sqlite_upgrade_backfills_existing_model_classification(
         connection.exec_driver_sql(
             "ALTER TABLE memo DROP COLUMN resource_ai_classified_at"
         )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.exec_driver_sql("DROP TABLE alembic_version")
     database.create_schema()
     with database.session_factory() as session:
         memo = session.get(Memo, memo_id)
@@ -827,6 +829,8 @@ def test_review_schema_upgrade_holds_all_old_actionable_webpages(
         connection.exec_driver_sql(
             "ALTER TABLE resource_classification_job DROP COLUMN automatic"
         )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.exec_driver_sql("DROP TABLE alembic_version")
     database.create_schema()
     with database.session_factory() as session:
         assert session.get(Memo, memo_id).resource_ai_review_required is True
@@ -1237,6 +1241,8 @@ def test_quality_schema_upgrade_does_not_reclassify_completed_pages(
     with database.engine.begin() as connection:
         for column in ("resource_text_excerpt", "resource_ai_assessment"):
             connection.exec_driver_sql(f"ALTER TABLE memo DROP COLUMN {column}")
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.exec_driver_sql("DROP TABLE alembic_version")
     database.create_schema()
     database.create_schema()
     with database.session_factory() as session:
@@ -1768,6 +1774,8 @@ def test_retry_schema_upgrade_preserves_failed_job_progress(client: TestClient) 
             connection.exec_driver_sql(
                 f"ALTER TABLE resource_classification_job DROP COLUMN {column}"
             )
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.exec_driver_sql("DROP TABLE alembic_version")
     database.create_schema()
     database.create_schema()
     with database.session_factory() as session:

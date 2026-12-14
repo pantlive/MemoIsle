@@ -159,6 +159,8 @@ def test_upgrade_backfills_canonical_url(tmp_path: Path) -> None:
     with sqlite3.connect(database_path) as connection:
         connection.execute("DROP INDEX ix_memo_user_canonical_url")
         connection.execute("ALTER TABLE memo DROP COLUMN canonical_url")
+        # 旧库没有迁移版本表，删掉它才会重新走基线迁移。
+        connection.execute("DROP TABLE alembic_version")
 
     upgraded = Database(f"sqlite+pysqlite:///{database_path}")
     upgraded.create_schema()

@@ -97,6 +97,18 @@ curl --fail https://memo.17115859.xyz:9443/api/v1/health
 更新代码时不要覆盖 `/etc/memoisle`、`/var/lib/memoisle` 或现有 conda 环境；
 依赖有变更才更新运行环境，然后重启 `memoisle` 并再次检查健康接口。
 
+从引入 Alembic 之前的版本升级时，`backend/requirements.txt` 新增了 `alembic`，
+必须先在现有环境里安装新依赖，再重启服务，否则服务会因缺少模块无法启动：
+
+```bash
+/opt/memoisle/.conda/bin/python -m pip install -r /opt/memoisle/backend/requirements.txt
+```
+
+服务启动时自动把数据库升级到最新版本；已是最新版本时不做任何改动。
+升级前会在数据库同目录的 `migration-backups/` 下生成快照（保留最近 3 份），
+升级失败会自动用快照恢复原库并让服务启动失败，日志里会写明快照和失败现场的位置。
+这些快照不含密钥和附件，不能代替上面的完整备份。
+
 ## Android 安装包分发
 
 登录页、桌面顶栏和设置页的下载入口指向 `/api/v1/android/download`，无需登录。
