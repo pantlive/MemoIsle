@@ -79,7 +79,7 @@ class MemoRepository(
     }
 
     fun unsyncedCount(): Int {
-        return database.loadMemos().count { memo -> memo.syncState != SyncState.SYNCED }
+        return database.countUnsynced()
     }
 
     fun exportUserData(output: OutputStream): Unit {
@@ -127,53 +127,101 @@ class MemoRepository(
     private fun pullRemoteChanges(expectedUserId: String?): Boolean {
         // 没有游标时通过增量接口完整遍历一次，建立后续刷新使用的本地游标。
         val initialCursor = database.loadSyncCursor()
+        val isFullSync = initialCursor == null
         var cursor = initialCursor
-        val remoteIds = if (initialCursor == null) mutableSetOf<String>() else null
+        val remoteIds = if (isFullSync) mutableSetOf<String>() else null
         var hasMore: Boolean
         do {
             if (!isActiveFor(expectedUserId)) {
                 return false
             }
             val response = api.syncChanges(cursor = cursor, limit = SYNC_PAGE_SIZE)
-            response.items.forEach { memo ->
-                memo.id?.let { remoteIds?.add(it) }
-                writeIfActive(expectedUserId) {
-                    if (memo.type != TYPE_IMAGE) {
-                        database.upsertRemote(memo)
-                        return@writeIfActive
-                    }
-                    // Web 替换图片后哈希会变：清掉旧版本的内存和磁盘缓存。
-                    // 纯文字修改哈希不变，缓存原样保留，不会重新下载。
-                    val previous = database.findByClientId(memo.clientId)
-                    database.upsertRemote(memo)
-                    val stored = database.findByClientId(memo.clientId) ?: memo
-                    if (previous != null && imageCacheToken(previous) != imageCacheToken(stored)) {
-                        evictStaleImages(stored)
+            response.items.forEach { memo -> memo.id?.let { remoteIds?.add(it) } }
+            var staleImageMemos: List<Memo> = emptyList()
+            var removedMemos: List<Memo> = emptyList()
+            // 每页一个事务：写入条目、批量删除，增量模式同时推进游标。
+            // 中途中断时只丢未提交的这一页，下次从最后提交的游标继续。
+            val applied = writeIfActive(expectedUserId) {
+                database.inTransaction {
+                    staleImageMemos = applyRemoteItems(response.items)
+                    removedMemos = applyRemoteDeletions(response.deletedItems)
+                    if (!isFullSync) {
+                        database.saveSyncCursor(response.cursor)
                     }
                 }
             }
-            response.deletedItems.forEach { deletion ->
-                database.loadMemos().filter { it.matchesDeletion(deletion) }.forEach { memo ->
-                    writeIfActive(expectedUserId) { removeLocalMemo(memo) }
-                }
+            if (!applied) {
+                return false
             }
+            // 文件清理放在提交之后：事务失败时附件仍在，不会出现记录在、文件没了。
+            staleImageMemos.forEach(::evictStaleImages)
+            removeLocalAttachments(removedMemos)
             cursor = response.cursor
             hasMore = response.hasMore ?: (response.items.size + response.deletedItems.size == SYNC_PAGE_SIZE)
         } while (hasMore)
 
-        if (!isActiveFor(expectedUserId)) {
-            return false
+        val finalCursor = requireNotNull(cursor)
+        if (remoteIds == null) {
+            return writeIfActive(expectedUserId) { database.saveSyncCursor(finalCursor) }
         }
-        if (remoteIds != null) {
-            // 仅清理已经同步过的远端条目，避免误删离线新建或失败待重试内容。
-            database.loadMemos()
-                .filter { memo -> memo.syncState == SyncState.SYNCED }
-                .missingFromRemote(remoteIds)
-                .forEach { memo ->
-                    writeIfActive(expectedUserId) { removeLocalMemo(memo) }
-                }
+        // 首次全量同步：游标只在收尾清理后保存，中断后会重新全量拉取，保证能完整校准。
+        // 仅清理已经同步过的远端条目，避免误删离线新建、失败待重试或冲突草稿。
+        var staleMemos: List<Memo> = emptyList()
+        val saved = writeIfActive(expectedUserId) {
+            database.inTransaction {
+                staleMemos = database.loadSyncedWithRemoteId().syncedMissingFromRemote(remoteIds)
+                database.deleteByClientIds(staleMemos.map { it.clientId })
+                database.saveSyncCursor(finalCursor)
+            }
         }
-        return writeIfActive(expectedUserId) { database.saveSyncCursor(requireNotNull(cursor)) }
+        if (saved) {
+            removeLocalAttachments(staleMemos)
+        }
+        return saved
+    }
+
+    /**
+     * 写入一页服务端条目，返回图片令牌变化、需要清理旧缓存的条目。
+     * 必须在 [MemoDatabaseHelper.inTransaction] 内调用。
+     */
+    private fun applyRemoteItems(items: List<Memo>): List<Memo> {
+        val imageClientIds = items.filter { it.type == TYPE_IMAGE }.map { it.clientId }
+        val previousImages = if (imageClientIds.isEmpty()) {
+            emptyMap()
+        } else {
+            database.findByClientIds(imageClientIds).associateBy { it.clientId }
+        }
+        val staleImageMemos = mutableListOf<Memo>()
+        items.forEach { memo ->
+            database.upsertRemote(memo)
+            if (memo.type != TYPE_IMAGE) {
+                return@forEach
+            }
+            // Web 替换图片后哈希会变：清掉旧版本的内存和磁盘缓存。
+            // 纯文字修改哈希不变，缓存原样保留，不会重新下载。
+            val previous = previousImages[memo.clientId] ?: return@forEach
+            val stored = database.findByClientId(memo.clientId) ?: memo
+            if (imageCacheToken(previous) != imageCacheToken(stored)) {
+                staleImageMemos += stored
+            }
+        }
+        return staleImageMemos
+    }
+
+    /**
+     * 一次查出本页删除通知命中的本地行（remote_id 或 client_id 命中，同 [matchesDeletion]），
+     * 再一次批量删除，返回被删的行用于提交后清理附件。必须在事务内调用。
+     */
+    private fun applyRemoteDeletions(deletions: List<MemoDeletion>): List<Memo> {
+        if (deletions.isEmpty()) {
+            return emptyList()
+        }
+        val matched = database.findByRemoteIdsOrClientIds(
+            remoteIds = deletions.map { it.memoId },
+            clientIds = deletions.map { it.clientId },
+        )
+        database.deleteByClientIds(matched.map { it.clientId })
+        return matched
     }
 
     suspend fun createIdea(body: String): Memo {
@@ -345,10 +393,7 @@ class MemoRepository(
                     throw error
                 }
                 database.deleteByClientId(memo.clientId)
-                memo.localAudioPath?.let { path ->
-                    runCatching { java.io.File(path).delete() }
-                }
-                deleteCachedImages(memo)
+                removeLocalAttachments(listOf(memo))
             }
             publishLocalSnapshot()
         }
@@ -364,10 +409,7 @@ class MemoRepository(
                 }
             }
             database.deleteByClientId(memo.clientId)
-            memo.localAudioPath?.let { path ->
-                runCatching { java.io.File(path).delete() }
-            }
-            deleteCachedImages(memo)
+            removeLocalAttachments(listOf(memo))
             publishLocalSnapshot()
         }
     }
@@ -702,21 +744,30 @@ class MemoRepository(
         }.getOrNull()
     }
 
-    private fun deleteCachedImages(memo: Memo) {
-        val keys = listOfNotNull(memo.id, memo.clientId).distinct()
-        synchronized(imageCacheLock) {
-            keys.forEach { key -> imageBytesCache.removeByPrefix("$key:") }
+    /**
+     * 批量清理已删除条目的本地附件：录音、内存与磁盘图片缓存（所有令牌及旧格式文件名）
+     * 和上传失败保留的待上传原图。缓存目录只列一次。
+     */
+    private fun removeLocalAttachments(memos: Collection<Memo>) {
+        if (memos.isEmpty()) {
+            return
         }
-        // 所有令牌（含旧格式文件名）的原图与缩略图一并删除。
-        keys.forEach { key -> removeImageCacheFiles(cacheDirectory, key, keepToken = null) }
-        pendingImageFile(memo)?.let(::removeFileQuietly)
+        memos.forEach { memo -> memo.localAudioPath?.let { removeFileQuietly(Paths.get(it)) } }
+        val keys = memos.flatMapTo(mutableSetOf()) { memo -> listOfNotNull(memo.id, memo.clientId) }
+        synchronized(imageCacheLock) {
+            imageBytesCache.removeByOwners(keys)
+        }
+        removeImageCacheFilesForKeys(
+            cacheDirectory,
+            keys,
+            pendingClientIds = memos.mapTo(mutableSetOf()) { it.clientId },
+        )
     }
 
     /** 跨设备永久删除同时清理记录、录音、原图、缩略图及上传失败缓存。 */
     private fun removeLocalMemo(memo: Memo) {
         database.deleteByClientId(memo.clientId)
-        memo.localAudioPath?.let { removeFileQuietly(Paths.get(it)) }
-        deleteCachedImages(memo)
+        removeLocalAttachments(listOf(memo))
     }
 
     private fun clearImageCache() {
@@ -910,6 +961,44 @@ internal fun removeImageCacheFiles(directory: Path, memoKey: String, keepToken: 
     targets.forEach { path -> runCatching { Files.deleteIfExists(path) } }
 }
 
+/**
+ * 一次列目录，删除 [keys] 中任一条目的全部图片缓存文件（所有令牌及旧格式文件名）。
+ *
+ * 文件名规则与 [removeImageCacheFiles] 一致：默认不碰待上传原图（含 `.pending.`）和录音；
+ * 只有 clientId 在 [pendingClientIds] 中时，才删除对应的 `memoisle-{clientId}.pending.*`。
+ */
+internal fun removeImageCacheFilesForKeys(
+    directory: Path,
+    keys: Set<String>,
+    pendingClientIds: Set<String> = emptySet(),
+) {
+    if ((keys.isEmpty() && pendingClientIds.isEmpty()) || !Files.isDirectory(directory)) {
+        return
+    }
+    val targets = runCatching {
+        Files.list(directory).use { stream ->
+            stream.filter { path ->
+                val name = path.fileName.toString()
+                if (!name.startsWith(IMAGE_CACHE_FILE_PREFIX)) {
+                    return@filter false
+                }
+                val rest = name.removePrefix(IMAGE_CACHE_FILE_PREFIX)
+                if (".pending." in rest) {
+                    return@filter rest.substringBefore(".pending.") in pendingClientIds
+                }
+                val stem = when {
+                    rest.endsWith(".$IMAGE_ORIGINAL_SUFFIX") -> rest.removeSuffix(".$IMAGE_ORIGINAL_SUFFIX")
+                    rest.endsWith(".$IMAGE_THUMBNAIL_SUFFIX") -> rest.removeSuffix(".$IMAGE_THUMBNAIL_SUFFIX")
+                    else -> return@filter false
+                }
+                // 旧格式：stem 就是 key；新格式：stem 为 `{key}.{token}`，令牌不含点号。
+                stem in keys || ('.' in stem && stem.substringBeforeLast('.') in keys)
+            }.toList()
+        }
+    }.getOrDefault(emptyList())
+    targets.forEach { path -> runCatching { Files.deleteIfExists(path) } }
+}
+
 /** 仓库内存缓存上限：约 48 MB，覆盖一屏多的原图与大量缩略图。 */
 private const val IMAGE_MEMORY_CACHE_MAX_BYTES = 48L * 1024 * 1024
 
@@ -953,6 +1042,32 @@ internal class ByteBoundedLruCache(private val maxBytes: Long) {
                 iterator.remove()
             }
         }
+    }
+
+    /** 删除属于 [owners] 的条目：键形如 `{owner}:{token}:{slot}`，等价于对每个 owner 调 removeByPrefix("$owner:")。 */
+    fun removeByOwners(owners: Set<String>) {
+        if (owners.isEmpty()) {
+            return
+        }
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (ownedByAny(entry.key, owners)) {
+                totalBytes -= entry.value.size
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun ownedByAny(key: String, owners: Set<String>): Boolean {
+        var index = key.indexOf(':')
+        while (index >= 0) {
+            if (key.substring(0, index) in owners) {
+                return true
+            }
+            index = key.indexOf(':', index + 1)
+        }
+        return false
     }
 
     fun size(): Int = entries.size
