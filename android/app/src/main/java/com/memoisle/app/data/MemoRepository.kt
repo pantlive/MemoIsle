@@ -137,7 +137,20 @@ class MemoRepository(
             val response = api.syncChanges(cursor = cursor, limit = SYNC_PAGE_SIZE)
             response.items.forEach { memo ->
                 memo.id?.let { remoteIds?.add(it) }
-                writeIfActive(expectedUserId) { database.upsertRemote(memo) }
+                writeIfActive(expectedUserId) {
+                    if (memo.type != TYPE_IMAGE) {
+                        database.upsertRemote(memo)
+                        return@writeIfActive
+                    }
+                    // Web 替换图片后哈希会变：清掉旧版本的内存和磁盘缓存。
+                    // 纯文字修改哈希不变，缓存原样保留，不会重新下载。
+                    val previous = database.findByClientId(memo.clientId)
+                    database.upsertRemote(memo)
+                    val stored = database.findByClientId(memo.clientId) ?: memo
+                    if (previous != null && imageCacheToken(previous) != imageCacheToken(stored)) {
+                        evictStaleImages(stored)
+                    }
+                }
             }
             response.deletedItems.forEach { deletion ->
                 database.loadMemos().filter { it.matchesDeletion(deletion) }.forEach { memo ->
@@ -514,28 +527,40 @@ class MemoRepository(
 
     /**
      * 按需读取图片字节：优先内存缓存，其次是应用缓存目录里的本地副本，最后才请求服务端。
+     * 缓存键包含图片哈希（缺失时用版本号），Web 替换图片后旧缓存不会再被命中。
      * 缩略图接口不可用时回退到原图，避免旧条目在列表里一直显示占位图。
      */
     suspend fun loadMemoImage(memo: Memo, thumbnail: Boolean): ByteArray {
         return withContext(Dispatchers.IO) {
             val key = imageCacheKey(memo, thumbnail)
             synchronized(imageCacheLock) { imageBytesCache[key] }?.let { return@withContext it }
-            val bytes = if (memo.id == null) {
+            if (memo.id == null) {
                 // 尚未上传的离线草稿直接用本机原图，联网后由后台同步补传。
                 val pending = pendingImageFile(memo)
                     ?: throw UiTextStateException(UiText.res(R.string.error_image_not_synced))
-                Files.readAllBytes(pending)
-            } else {
-                val cachedFile = imageCacheFile(memo, thumbnail)
-                val cached = if (Files.isRegularFile(cachedFile)) {
-                    runCatching { Files.readAllBytes(cachedFile) }.getOrNull()
-                } else {
-                    null
-                }
-                cached ?: downloadMemoImage(memo, thumbnail)
+                val bytes = Files.readAllBytes(pending)
+                synchronized(imageCacheLock) { imageBytesCache[key] = bytes }
+                return@withContext bytes
             }
-            synchronized(imageCacheLock) { imageBytesCache[key] = bytes }
-            bytes
+            val cachedFile = imageCacheFile(memo, thumbnail)
+            val cached = if (Files.isRegularFile(cachedFile)) {
+                runCatching { Files.readAllBytes(cachedFile) }.getOrNull()
+            } else {
+                null
+            }
+            if (cached != null) {
+                synchronized(imageCacheLock) { imageBytesCache[key] = cached }
+                return@withContext cached
+            }
+            val download = downloadMemoImage(memo, thumbnail)
+            // 请求期间同步可能已经换了图片：只有令牌仍是当前值才写缓存，
+            // 避免迟到的旧请求把内容写进缓存或清掉新图片的缓存。
+            val current = mutableMemos.value.firstOrNull { it.clientId == memo.clientId }
+            if (current == null || imageCacheToken(current) == imageCacheToken(memo)) {
+                storeDownloadedImage(memo, thumbnail, download)
+                evictStaleImages(memo)
+            }
+            download.bytes
         }
     }
 
@@ -556,8 +581,8 @@ class MemoRepository(
                 Files.write(pendingFile, bytes)
             }
             synchronized(imageCacheLock) {
-                imageBytesCache["${localMemo.clientId}:f"] = bytes
-                imageBytesCache["${localMemo.clientId}:t"] = bytes
+                imageBytesCache[imageCacheKey(localMemo, thumbnail = false)] = bytes
+                imageBytesCache[imageCacheKey(localMemo, thumbnail = true)] = bytes
             }
             database.upsert(localMemo)
             publishLocalSnapshot()
@@ -585,50 +610,78 @@ class MemoRepository(
         }
     }
 
-    private fun cacheUploadedImage(memo: Memo, bytes: ByteArray) {
+    private fun cacheUploadedImage(memo: Memo, bytes: ByteArray, localClientId: String = memo.clientId) {
         val target = imageCacheFile(memo, thumbnail = false)
         runCatching {
             Files.createDirectories(target.parent)
             Files.write(target, bytes)
         }
         synchronized(imageCacheLock) {
-            imageBytesCache.remove("${memo.clientId}:f")
-            imageBytesCache.remove("${memo.clientId}:t")
-            imageBytesCache["${memo.id ?: memo.clientId}:f"] = bytes
-            imageBytesCache["${memo.id ?: memo.clientId}:t"] = bytes
+            // 上传前以 clientId + local 令牌缓存，上传后改用服务端 id 与图片哈希。
+            imageBytesCache.removeByPrefix("$localClientId:")
+            imageBytesCache[imageCacheKey(memo, thumbnail = false)] = bytes
+            imageBytesCache[imageCacheKey(memo, thumbnail = true)] = bytes
         }
+        evictStaleImages(memo)
     }
 
-    private fun downloadMemoImage(memo: Memo, thumbnail: Boolean): ByteArray {
+    private class DownloadedImage(val bytes: ByteArray, val isOriginal: Boolean)
+
+    private fun downloadMemoImage(memo: Memo, thumbnail: Boolean): DownloadedImage {
         val remoteId = (memo.id ?: throw UiTextException(UiText.res(R.string.error_image_view_needs_sync)))
-        val bytes = try {
-            api.fetchMemoImage(remoteId, thumbnail)
+        if (!thumbnail) {
+            return DownloadedImage(api.fetchMemoImage(remoteId, thumbnail = false), isOriginal = true)
+        }
+        return try {
+            DownloadedImage(api.fetchMemoImage(remoteId, thumbnail = true), isOriginal = false)
         } catch (error: ApiException) {
-            if (thumbnail && error.statusCode == 404) {
-                api.fetchMemoImage(remoteId, thumbnail = false)
+            if (error.statusCode == 404) {
+                DownloadedImage(api.fetchMemoImage(remoteId, thumbnail = false), isOriginal = true)
             } else {
                 throw error
             }
         }
-        if (!thumbnail) {
-            val target = imageCacheFile(memo, thumbnail = false)
+    }
+
+    /**
+     * 下载结果按当前令牌写入内存和磁盘：缩略图与原图都落盘，重启后同一版本直接命中。
+     * 缩略图接口回退到原图时，两个槽位写同一份字节，保证列表与详情内容一致。
+     */
+    private fun storeDownloadedImage(memo: Memo, thumbnail: Boolean, download: DownloadedImage) {
+        val slots = if (thumbnail && download.isOriginal) listOf(false, true) else listOf(thumbnail)
+        slots.forEach { slotIsThumbnail ->
+            val target = imageCacheFile(memo, slotIsThumbnail)
             runCatching {
                 Files.createDirectories(target.parent)
-                Files.write(target, bytes)
+                Files.write(target, download.bytes)
             }
         }
-        return bytes
+        synchronized(imageCacheLock) {
+            slots.forEach { slotIsThumbnail ->
+                imageBytesCache[imageCacheKey(memo, slotIsThumbnail)] = download.bytes
+            }
+        }
     }
 
     private fun imageCacheFile(memo: Memo, thumbnail: Boolean): Path {
-        val key = memo.id ?: memo.clientId
-        val suffix = if (thumbnail) "thumbnail.webp" else "image"
-        return cacheDirectory.resolve("memoisle-$key.$suffix")
+        return cacheDirectory.resolve(imageCacheFileName(memo.id ?: memo.clientId, imageCacheToken(memo), thumbnail))
     }
 
     private fun imageCacheKey(memo: Memo, thumbnail: Boolean): String {
         val key = memo.id ?: memo.clientId
-        return "$key:${if (thumbnail) "t" else "f"}"
+        return "$key:${imageCacheToken(memo)}:${if (thumbnail) "t" else "f"}"
+    }
+
+    /** 清掉该条目不是当前令牌的内存与磁盘图片缓存，保留待上传原图和录音。 */
+    private fun evictStaleImages(memo: Memo) {
+        val key = memo.id ?: memo.clientId
+        synchronized(imageCacheLock) {
+            imageBytesCache.removeByPrefix(
+                "$key:",
+                keep = setOf(imageCacheKey(memo, thumbnail = false), imageCacheKey(memo, thumbnail = true)),
+            )
+        }
+        removeImageCacheFiles(cacheDirectory, key, keepToken = imageCacheToken(memo))
     }
 
     private fun pendingImageFileFor(memo: Memo, mimeType: String): Path {
@@ -650,15 +703,12 @@ class MemoRepository(
     }
 
     private fun deleteCachedImages(memo: Memo) {
-        val key = memo.id ?: memo.clientId
+        val keys = listOfNotNull(memo.id, memo.clientId).distinct()
         synchronized(imageCacheLock) {
-            imageBytesCache.remove("$key:f")
-            imageBytesCache.remove("$key:t")
-            imageBytesCache.remove("${memo.clientId}:f")
-            imageBytesCache.remove("${memo.clientId}:t")
+            keys.forEach { key -> imageBytesCache.removeByPrefix("$key:") }
         }
-        removeFileQuietly(imageCacheFile(memo, thumbnail = false))
-        removeFileQuietly(imageCacheFile(memo, thumbnail = true))
+        // 所有令牌（含旧格式文件名）的原图与缩略图一并删除。
+        keys.forEach { key -> removeImageCacheFiles(cacheDirectory, key, keepToken = null) }
         pendingImageFile(memo)?.let(::removeFileQuietly)
     }
 
@@ -694,6 +744,7 @@ class MemoRepository(
                     api.updateMemo(memo)
                 }
                 val localAudioPath = memo.localAudioPath
+                var uploadedImageBytes: ByteArray? = null
                 if (localAudioPath != null && remoteMemo.audioMimeType == null) {
                     val durationMs = memo.audioDurationMs ?: 0
                     remoteMemo = api.uploadAudio(
@@ -709,12 +760,14 @@ class MemoRepository(
                         imageMimeTypeFromFileName(it.fileName.toString())
                     }
                     if (pendingImage != null && imageMimeType != null) {
+                        val imageBytes = Files.readAllBytes(pendingImage)
                         remoteMemo = api.uploadMemoImage(
                             remoteMemo,
-                            Files.readAllBytes(pendingImage),
+                            imageBytes,
                             imageMimeType,
                             remoteMemo.version,
                         )
+                        uploadedImageBytes = imageBytes
                         removeFileQuietly(pendingImage)
                     }
                 }
@@ -725,6 +778,8 @@ class MemoRepository(
                     } else {
                         database.upsert(reconciledMemo)
                     }
+                    // 补传成功后按新图片哈希写缓存，替换掉 clientId 名下的本地副本。
+                    uploadedImageBytes?.let { bytes -> cacheUploadedImage(reconciledMemo, bytes, memo.clientId) }
                 }
             }.onFailure { error ->
                 if (error is ApiException && (error.statusCode == 410 || (error.statusCode == 404 && memo.id != null))) {
@@ -794,6 +849,67 @@ class MemoRepository(
 }
 
 
+private const val IMAGE_CACHE_FILE_PREFIX = "memoisle-"
+private const val IMAGE_ORIGINAL_SUFFIX = "image"
+private const val IMAGE_THUMBNAIL_SUFFIX = "thumbnail.webp"
+
+/**
+ * 图片版本令牌：用于内存键、磁盘文件名和 ViewModel 缓存键。
+ *
+ * - 尚无服务端 id 的本地条目固定为 `local`；
+ * - 有图片哈希时取前 16 位十六进制字符，只有替换图片才会变化；
+ * - 没有哈希时回退为 `v{version}`。
+ */
+internal fun imageCacheToken(memo: Memo): String {
+    if (memo.id == null) {
+        return "local"
+    }
+    val hash = memo.imageHash
+        ?.lowercase()
+        ?.filter { it in '0'..'9' || it in 'a'..'f' }
+        ?.take(16)
+    return if (hash.isNullOrEmpty()) "v${memo.version}" else hash
+}
+
+internal fun imageCacheFileName(memoKey: String, token: String, thumbnail: Boolean): String {
+    val suffix = if (thumbnail) IMAGE_THUMBNAIL_SUFFIX else IMAGE_ORIGINAL_SUFFIX
+    return "$IMAGE_CACHE_FILE_PREFIX$memoKey.$token.$suffix"
+}
+
+/**
+ * 删除 [directory] 中属于 [memoKey] 的图片缓存文件。
+ *
+ * [keepToken] 为 null 时删除全部令牌；否则只保留该令牌的原图与缩略图。
+ * 旧格式 `memoisle-{id}.image` / `.thumbnail.webp` 总会删除；
+ * 待上传原图（文件名含 `.pending.`）和录音缓存不受影响。
+ */
+internal fun removeImageCacheFiles(directory: Path, memoKey: String, keepToken: String?) {
+    if (!Files.isDirectory(directory)) {
+        return
+    }
+    val prefix = "$IMAGE_CACHE_FILE_PREFIX$memoKey."
+    val targets = runCatching {
+        Files.list(directory).use { stream ->
+            stream.filter { path ->
+                val name = path.fileName.toString()
+                if (!name.startsWith(prefix) || ".pending." in name) {
+                    return@filter false
+                }
+                val rest = name.removePrefix(prefix)
+                val token = when {
+                    rest == IMAGE_ORIGINAL_SUFFIX || rest == IMAGE_THUMBNAIL_SUFFIX -> return@filter true
+                    rest.endsWith(".$IMAGE_ORIGINAL_SUFFIX") -> rest.removeSuffix(".$IMAGE_ORIGINAL_SUFFIX")
+                    rest.endsWith(".$IMAGE_THUMBNAIL_SUFFIX") -> rest.removeSuffix(".$IMAGE_THUMBNAIL_SUFFIX")
+                    else -> return@filter false
+                }
+                // 令牌不含点号；带点号的说明是别的文件，不碰。
+                '.' !in token && token != keepToken
+            }.toList()
+        }
+    }.getOrDefault(emptyList())
+    targets.forEach { path -> runCatching { Files.deleteIfExists(path) } }
+}
+
 /** 仓库内存缓存上限：约 48 MB，覆盖一屏多的原图与大量缩略图。 */
 private const val IMAGE_MEMORY_CACHE_MAX_BYTES = 48L * 1024 * 1024
 
@@ -826,6 +942,22 @@ internal class ByteBoundedLruCache(private val maxBytes: Long) {
     fun remove(key: String) {
         entries.remove(key)?.let { totalBytes -= it.size }
     }
+
+    /** 删除以 [prefix] 开头、且不在 [keep] 中的条目，同时扣减字节计数。 */
+    fun removeByPrefix(prefix: String, keep: Set<String> = emptySet()) {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.startsWith(prefix) && entry.key !in keep) {
+                totalBytes -= entry.value.size
+                iterator.remove()
+            }
+        }
+    }
+
+    fun size(): Int = entries.size
+
+    fun totalBytes(): Long = totalBytes
 
     fun clear() {
         entries.clear()

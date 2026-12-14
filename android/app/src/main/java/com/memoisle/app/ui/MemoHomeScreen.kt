@@ -1173,20 +1173,22 @@ fun MemoHomeScreen(
                 },
             )
         } else if (memo.type == TYPE_IMAGE) {
+            // selectedMemo 是打开时的快照，图片详情按最新同步结果取图，替换后能显示新图。
+            val imageMemo = memos.firstOrNull { it.clientId == memo.clientId } ?: memo
             ImageDetailDialog(
-                memo = memo,
+                memo = imageMemo,
                 isSaving = uiState.isSaving,
-                thumbnail = viewModel.imageThumbnail(memo),
-                fullImage = viewModel.imageFullImage(memo),
-                isLoadingThumbnail = viewModel.isImageLoading(memo, thumbnail = true),
-                isLoadingFull = viewModel.isImageLoading(memo, thumbnail = false),
+                thumbnail = viewModel.imageThumbnail(imageMemo),
+                fullImage = viewModel.imageFullImage(imageMemo),
+                isLoadingThumbnail = viewModel.isImageLoading(imageMemo, thumbnail = true),
+                isLoadingFull = viewModel.isImageLoading(imageMemo, thumbnail = false),
                 onDismiss = {
-                    viewModel.releaseFullImage(memo)
+                    viewModel.releaseFullImage(imageMemo)
                     selectedMemo = null
                 },
                 onMoveToTrash = { pendingMoveToTrash = memo },
-                onRequestThumbnail = { viewModel.requestImageThumbnail(memo) },
-                onRequestFull = { viewModel.requestFullImage(memo) },
+                onRequestThumbnail = { viewModel.requestImageThumbnail(imageMemo) },
+                onRequestFull = { viewModel.requestFullImage(imageMemo) },
                 onShare = {
                     // 项目没有文件分享的 FileProvider，这里只分享标题与备注文字。
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
