@@ -7,8 +7,12 @@
 3. 删除全文检索触发器（迁移重建 ``memo`` 表时它们会失效，升级完成后由
    ``ensure_memo_search_index`` 重建并全量刷新索引）；
 4. 在同一个事务里执行全部待升级脚本并更新版本号；
-5. 任一步失败：事务回滚，再用快照覆盖数据库文件，然后把异常抛给调用方，
+5. 任一步失败：事务回滚后校验原库（完整性、版本号、表结构与升级前一致），
+   完好就不动文件；只有原库确实损坏时才用快照覆盖。随后把异常抛给调用方，
    服务不会带着半升级的库继续启动。
+
+数据库版本不在迁移脚本里（库比代码新）时直接报错，不拍快照。快照和失败现场
+都只保留最近 3 份，服务被反复重启也不会写满磁盘。
 
 Alembic 配置完全在代码里构建，不读取 ``alembic.ini``。
 """
@@ -35,11 +39,16 @@ logger = logging.getLogger(__name__)
 MIGRATIONS_DIRECTORY = Path(__file__).resolve().parent
 BACKUP_DIRECTORY_NAME = "migration-backups"
 SNAPSHOT_KEEP_COUNT = 3
+FAILED_COPY_KEEP_COUNT = 3
 MEMO_SEARCH_TRIGGERS = ("memo_search_ai", "memo_search_au", "memo_search_ad")
 # 全文检索的 FTS5 虚表、影子表和映射表由 memo_search 维护，不进入版本管理。
 EXCLUDED_TABLE_PREFIXES = ("memo_search", "sqlite_")
 # 与 database.SQLITE_BUSY_TIMEOUT_MS 保持一致；这里不反向导入 database 模块。
 _SQLITE_BUSY_TIMEOUT_MS = 30_000
+
+
+class UnknownDatabaseRevisionError(RuntimeError):
+    """数据库记录的版本不在当前迁移脚本里。"""
 
 
 @dataclass(frozen=True)
@@ -132,27 +141,58 @@ def upgrade_database(
         has_tables = _has_user_tables(connection)
     if before == head:
         return MigrationResult(previous_revision=before, current_revision=before)
+    if before is not None and not _is_known_revision(before, script_location):
+        # 库比代码新（例如代码回滚了）：继续执行只会每次启动都失败一次，
+        # 这里直接报清楚的错误，不拍快照、不动数据库文件。
+        raise UnknownDatabaseRevisionError(
+            f"数据库版本 {before} 不在当前代码的迁移脚本里（最新为 {head}），"
+            "可能是代码比数据库旧；请部署包含该版本迁移的代码，"
+            "或从迁移前的快照恢复后再启动",
+        )
 
     database_path = sqlite_file_path(engine)
+    backup_directory = (
+        backup_root or default_backup_root(database_path)
+        if database_path is not None
+        else None
+    )
     snapshot: Path | None = None
-    if database_path is not None and has_tables:
+    schema_before: list[tuple[Any, ...]] | None = None
+    if database_path is not None and backup_directory is not None and has_tables:
         from app.backup_service import snapshot_database
 
         snapshot = snapshot_database(
             database_path,
-            backup_root or default_backup_root(database_path),
+            backup_directory,
             keep=SNAPSHOT_KEEP_COUNT,
             label=f"from-{before or 'legacy'}",
         )
         logger.info("数据库升级前已创建快照：%s", snapshot)
+        with engine.connect() as connection:
+            schema_before = _schema_fingerprint(connection)
 
     try:
         with _migration_connection(engine) as connection:
             _drop_memo_search_triggers(connection)
             command.upgrade(build_config(connection, script_location), "head")
     except Exception:
-        if snapshot is not None and database_path is not None:
-            _restore_after_failure(engine, snapshot, database_path)
+        if (
+            snapshot is not None
+            and database_path is not None
+            and backup_directory is not None
+        ):
+            engine.dispose()
+            if _rolled_back_cleanly(engine, before, schema_before):
+                # 事务已整体回滚，原库完好：不移动、不复制文件，避免服务被
+                # 反复重启时每次都多出一份完整的库副本。
+                logger.error(
+                    "数据库升级失败，事务已回滚，原库保持在版本 %s；"
+                    "升级前快照：%s",
+                    before or "未版本化",
+                    snapshot,
+                )
+            else:
+                _restore_after_failure(snapshot, database_path, backup_directory)
         raise
     logger.info("数据库结构已从 %s 升级到 %s", before or "未版本化", head)
     return MigrationResult(
@@ -160,6 +200,48 @@ def upgrade_database(
         current_revision=head,
         snapshot=snapshot,
     )
+
+
+def _is_known_revision(revision: str, script_location: Path | None) -> bool:
+    script = ScriptDirectory.from_config(build_config(script_location=script_location))
+    try:
+        return script.get_revision(revision) is not None
+    except Exception:  # noqa: BLE001 - 任何解析失败都视为未知版本
+        return False
+
+
+def _schema_fingerprint(connection: Connection) -> list[tuple[Any, ...]]:
+    """记录全部表、索引、触发器的定义，用来判断失败后是否完整回滚。"""
+
+    return [
+        tuple(row)
+        for row in connection.execute(
+            text(
+                "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                "ORDER BY type, name",
+            ),
+        ).all()
+    ]
+
+
+def _rolled_back_cleanly(
+    engine: Engine,
+    before: str | None,
+    schema_before: list[tuple[Any, ...]] | None,
+) -> bool:
+    """失败后检查原库：完整性通过、版本号和表结构都与升级前一致。"""
+
+    try:
+        with engine.connect() as connection:
+            integrity = connection.execute(text("PRAGMA integrity_check")).scalar()
+            if integrity != "ok":
+                return False
+            if current_revision(connection) != before:
+                return False
+            return _schema_fingerprint(connection) == schema_before
+    except Exception:  # noqa: BLE001 - 连原库都打不开时按损坏处理
+        logger.exception("检查升级失败后的数据库时出错")
+        return False
 
 
 def _has_user_tables(connection: Connection) -> bool:
@@ -223,10 +305,13 @@ def _drop_memo_search_triggers(connection: Connection) -> None:
         connection.execute(text(f"DROP TRIGGER IF EXISTS {name}"))
 
 
-def _restore_after_failure(engine: Engine, snapshot: Path, database_path: Path) -> None:
-    from app.backup_service import restore_database_snapshot
+def _restore_after_failure(
+    snapshot: Path,
+    database_path: Path,
+    backup_directory: Path,
+) -> None:
+    from app.backup_service import prune_failed_copies, restore_database_snapshot
 
-    engine.dispose()
     try:
         failed_copy = restore_database_snapshot(snapshot, database_path)
     except Exception:
@@ -236,8 +321,11 @@ def _restore_after_failure(engine: Engine, snapshot: Path, database_path: Path) 
             database_path,
         )
         raise
+    finally:
+        # 失败现场同样只留最近几份，防止反复重启写满磁盘。
+        prune_failed_copies(backup_directory, keep=FAILED_COPY_KEEP_COUNT)
     logger.error(
-        "数据库升级失败，已从快照 %s 恢复；失败现场保存在 %s",
+        "数据库升级失败且原库未能完整回滚，已从快照 %s 恢复；失败现场保存在 %s",
         snapshot,
         failed_copy,
     )

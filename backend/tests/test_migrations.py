@@ -11,10 +11,14 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from app.backup_service import restore_database_snapshot, snapshot_database
 from app.database import Base, Database
+from app.migrations import runner
 from app.migrations.runner import (
     BACKUP_DIRECTORY_NAME,
+    FAILED_COPY_KEEP_COUNT,
     MEMO_SEARCH_TRIGGERS,
     MIGRATIONS_DIRECTORY,
+    SNAPSHOT_KEEP_COUNT,
+    UnknownDatabaseRevisionError,
     current_revision,
     head_revision,
     include_object,
@@ -333,8 +337,8 @@ def test_failed_upgrade_restores_original_database(tmp_path: Path) -> None:
         ).fetchall() == before_memo
         assert connection.execute("SELECT * FROM user").fetchall() == before_user
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    failed_copies = list((tmp_path / BACKUP_DIRECTORY_NAME).glob("failed-*"))
-    assert len(failed_copies) == 1
+    # 事务已整体回滚且原库校验通过，不需要移动或复制数据库文件。
+    assert list((tmp_path / BACKUP_DIRECTORY_NAME).glob("failed-*")) == []
 
     # 修好迁移脚本后，正常启动仍然可以顺利升级。
     recovered = Database(_url(database_path))
@@ -343,6 +347,72 @@ def test_failed_upgrade_restores_original_database(tmp_path: Path) -> None:
         assert _revision(database_path) == head_revision()
     finally:
         recovered.dispose()
+
+
+def test_repeated_failed_upgrades_keep_bounded_copies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """服务被反复重启、每次升级都失败时，快照和失败现场的数量都有上限。"""
+
+    database_path = tmp_path / "legacy.db"
+    _build_legacy_database(database_path)
+    with sqlite3.connect(database_path) as connection:
+        before_memo = connection.execute("SELECT * FROM memo ORDER BY id").fetchall()
+    broken = _broken_script_location(tmp_path)
+    root = tmp_path / BACKUP_DIRECTORY_NAME
+
+    # 先走正常路径：回滚干净时只留快照，不产生失败现场。
+    for _attempt in range(SNAPSHOT_KEEP_COUNT + 2):
+        database = Database(_url(database_path))
+        try:
+            with pytest.raises(RuntimeError, match="模拟迁移失败"):
+                upgrade_database(database.engine, script_location=broken)
+        finally:
+            database.dispose()
+    assert len(_snapshots(database_path)) == SNAPSHOT_KEEP_COUNT
+    assert list(root.glob("failed-*")) == []
+
+    # 再模拟原库没能完整回滚：每次都用快照覆盖，失败现场同样只留最近几份。
+    monkeypatch.setattr(runner, "_rolled_back_cleanly", lambda *_args: False)
+    for _attempt in range(FAILED_COPY_KEEP_COUNT + 2):
+        database = Database(_url(database_path))
+        try:
+            with pytest.raises(RuntimeError, match="模拟迁移失败"):
+                upgrade_database(database.engine, script_location=broken)
+        finally:
+            database.dispose()
+    assert len(_snapshots(database_path)) == SNAPSHOT_KEEP_COUNT
+    assert len([path for path in root.glob("failed-*") if path.is_dir()]) == (
+        FAILED_COPY_KEEP_COUNT
+    )
+    assert _revision(database_path) is None
+    with sqlite3.connect(database_path) as connection:
+        assert (
+            connection.execute("SELECT * FROM memo ORDER BY id").fetchall()
+            == before_memo
+        )
+
+
+def test_database_newer_than_code_fails_without_touching_files(
+    tmp_path: Path,
+) -> None:
+    """库里的版本不在迁移脚本中时直接报错，不拍快照、不恢复。"""
+
+    database_path = tmp_path / "newer.db"
+    database = Database(_url(database_path))
+    try:
+        database.create_schema()
+        with database.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "UPDATE alembic_version SET version_num = 'from-the-future'",
+            )
+        with pytest.raises(UnknownDatabaseRevisionError, match="from-the-future"):
+            database.create_schema()
+    finally:
+        database.dispose()
+    assert _revision(database_path) == "from-the-future"
+    assert not (tmp_path / BACKUP_DIRECTORY_NAME).exists()
 
 
 def test_failed_upgrade_from_versioned_database_keeps_revision(

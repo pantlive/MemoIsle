@@ -293,8 +293,17 @@ def restore_database_snapshot(snapshot: Path, database_path: Path) -> Path:
         if existing.exists():
             shutil.move(str(existing), str(keep_dir / existing.name))
     staging = database_path.with_name(f".{database_path.name}.restoring")
+    staging.unlink(missing_ok=True)
     shutil.copy2(snapshot, staging)
     # 快照本身是 0600，恢复后沿用原库的权限，避免服务账号以外的读取方失效。
     staging.chmod(original_mode)
     staging.rename(database_path)
     return keep_dir
+
+
+def prune_failed_copies(root: Path, *, keep: int = 3) -> None:
+    """只保留最近 ``keep`` 个 ``failed-<时间>`` 失败现场目录。"""
+
+    copies = sorted(path for path in root.glob("failed-*") if path.is_dir())
+    for stale in copies[: max(len(copies) - keep, 0)]:
+        shutil.rmtree(stale, ignore_errors=True)
