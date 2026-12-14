@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps
 from sqlalchemy import (
+    ColumnElement,
     Select,
     String,
     Update,
@@ -1232,24 +1233,91 @@ def delete_memo_snapshot(
 ) -> bool:
     """删除已核对的回收站版本，确认提交后再清理附件，保护并发还原。"""
 
-    result = session.execute(
-        delete(Memo)
-        .where(
-            Memo.id == memo.id,
-            Memo.user_id == memo.user_id,
-            Memo.status == MemoStatus.TRASHED,
-            Memo.version == memo.version,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount != 1:
+    if not _delete_trash_snapshots(session, [memo], audio_directory, image_directory):
         session.rollback()
         return False
-    record_memo_deletion(session, memo)
-    session.expunge(memo)
-    session.commit()
-    _delete_memo_files(memo, audio_directory, image_directory)
     return True
+
+
+# 每批加载和删除的回收站条目数；每批只提交一次，避免逐条事务。
+TRASH_PURGE_BATCH_SIZE = 200
+
+
+def _expired_trash_condition(cutoff: datetime) -> ColumnElement[bool]:
+    """SQL 侧过期条件，与 is_trash_expired 一致：旧数据回退到更新时间。"""
+
+    # 拆成 OR 而不用 COALESCE：deleted_at 直接在 ix_memo_user_status_deleted 内比较，
+    # 只有旧数据（deleted_at 为空）才回表读取 updated_at。
+    return and_(
+        Memo.status == MemoStatus.TRASHED,
+        or_(
+            Memo.deleted_at <= cutoff,
+            and_(Memo.deleted_at.is_(None), Memo.updated_at <= cutoff),
+        ),
+    )
+
+
+def _delete_trash_snapshots(
+    session: Session,
+    memos: list[Memo],
+    audio_directory: Path,
+    image_directory: Path,
+) -> int:
+    """按快照版本删除一批回收站条目，统一提交后再清理附件。"""
+
+    deleted: list[Memo] = []
+    for memo in memos:
+        result = session.execute(
+            delete(Memo)
+            .where(
+                Memo.id == memo.id,
+                Memo.user_id == memo.user_id,
+                Memo.status == MemoStatus.TRASHED,
+                Memo.version == memo.version,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        # 已被并发还原或修改的条目直接跳过；不能回滚，否则同批删除会一起撤销。
+        if result.rowcount == 1:
+            record_memo_deletion(session, memo)
+            deleted.append(memo)
+    if not deleted:
+        return 0
+    for memo in deleted:
+        session.expunge(memo)
+    session.commit()
+    for memo in deleted:
+        _delete_memo_files(memo, audio_directory, image_directory)
+    return len(deleted)
+
+
+def _purge_trash_in_batches(
+    session: Session,
+    condition: ColumnElement[bool],
+    audio_directory: Path,
+    image_directory: Path,
+) -> int:
+    """按 id 键集分页加载满足条件的回收站条目，逐批删除。"""
+
+    deleted_count = 0
+    last_id: str | None = None
+    while True:
+        query = select(Memo).where(condition)
+        if last_id is not None:
+            query = query.where(Memo.id > last_id)
+        batch = list(
+            session.scalars(
+                query.order_by(Memo.id).limit(TRASH_PURGE_BATCH_SIZE)
+            ).all()
+        )
+        if not batch:
+            return deleted_count
+        last_id = batch[-1].id
+        deleted_count += _delete_trash_snapshots(
+            session, batch, audio_directory, image_directory
+        )
+        if len(batch) < TRASH_PURGE_BATCH_SIZE:
+            return deleted_count
 
 
 def empty_trash(
@@ -1260,17 +1328,11 @@ def empty_trash(
 ) -> int:
     """清空当前用户回收站，返回永久删除的条目数。"""
 
-    memos = list(
-        session.scalars(
-            select(Memo).where(
-                Memo.user_id == user_id,
-                Memo.status == MemoStatus.TRASHED,
-            )
-        ).all()
-    )
-    return sum(
-        delete_memo_snapshot(session, memo, audio_directory, image_directory)
-        for memo in memos
+    return _purge_trash_in_batches(
+        session,
+        and_(Memo.user_id == user_id, Memo.status == MemoStatus.TRASHED),
+        audio_directory,
+        image_directory,
     )
 
 
@@ -1319,19 +1381,14 @@ def purge_expired_trash(
     user_id: str | None = None,
     now: datetime | None = None,
 ) -> int:
-    """永久删除超过保留期限的回收站条目。"""
+    """永久删除超过保留期限的回收站条目，过期判断在 SQL 中完成。"""
 
-    query = select(Memo).where(Memo.status == MemoStatus.TRASHED)
+    cutoff = (_aware_utc(now) or datetime.now(UTC)) - timedelta(days=retention_days)
+    condition = _expired_trash_condition(cutoff)
     if user_id is not None:
-        query = query.where(Memo.user_id == user_id)
-    expired = [
-        memo
-        for memo in session.scalars(query).all()
-        if is_trash_expired(memo, retention_days, now)
-    ]
-    return sum(
-        delete_memo_snapshot(session, memo, audio_directory, image_directory)
-        for memo in expired
+        condition = and_(Memo.user_id == user_id, condition)
+    return _purge_trash_in_batches(
+        session, condition, audio_directory, image_directory
     )
 
 

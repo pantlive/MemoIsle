@@ -319,6 +319,8 @@ class Memo(Base):
         # 末尾带上 id，排序的平局字段也能直接走索引，不必建临时 B-tree。
         Index("ix_memo_user_type_updated", "user_id", "type", "updated_at", "id"),
         Index("ix_memo_user_status_updated", "user_id", "status", "updated_at", "id"),
+        # 同步前清理过期回收站时按删除时间范围筛选，避免扫描全部回收站条目。
+        Index("ix_memo_user_status_deleted", "user_id", "status", "deleted_at"),
         # 上传图片时按内容哈希查重。
         Index("ix_memo_user_image_hash", "user_id", "image_hash"),
     )
