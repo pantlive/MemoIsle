@@ -4823,7 +4823,48 @@ button.resource-user-tag:hover {
 }
 
 .image-upload-item.error .image-upload-state {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.image-upload-item.cancelled .image-upload-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.image-upload-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.image-upload-toolbar + .image-upload-list {
+  margin-top: 8px;
+}
+
+.image-upload-actions {
+  display: flex;
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.image-upload-action {
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 4px 10px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.image-upload-action:hover {
+  background: var(--hover);
 }
 
 .image-grid {
