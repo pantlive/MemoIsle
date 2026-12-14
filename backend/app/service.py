@@ -757,6 +757,38 @@ def _execute_with_lock_retry(session: Session, statement: Update) -> None:
             delay = min(delay * 2, 0.8)
 
 
+def _bump_memo_version_or_conflict(
+    session: Session,
+    user_id: str,
+    memo_id: str,
+    expected_version: int,
+    updated_at: datetime,
+) -> None:
+    """在数据库里原子校验并递增版本号，作为乐观锁的最终判定。
+
+    ``session.execute`` 会先自动 flush，把本次字段改动写进同一个事务，再执行
+    带版本条件的更新。两个请求并发提交同一版本时，数据库写锁保证只有一方
+    命中 1 行；另一方回滚（字段改动一起撤销）并拿到最新内容。调用方之后
+    必须直接 ``session.commit()``，不能用会回滚重放的 ``commit_with_retry``，
+    否则条件更新会被撤销，乐观锁失效。
+    """
+
+    result = session.execute(
+        update(Memo)
+        .where(
+            Memo.id == memo_id,
+            Memo.user_id == user_id,
+            Memo.version == expected_version,
+        )
+        .values(version=Memo.version + 1, updated_at=updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        session.rollback()
+        # 记录已不存在时 get_memo 直接抛 MemoNotFoundError。
+        raise MemoVersionConflictError(get_memo(session, user_id, memo_id))
+
+
 def record_resource_open(session: Session, user_id: str, memo_id: str) -> Memo:
     """网页资料打开次数加一，不改动版本号，避免与正在进行的编辑冲突。"""
 
@@ -835,11 +867,44 @@ def update_memo(
     memo_id: str,
     payload: MemoUpdate,
 ) -> Memo:
-    """使用乐观版本号更新条目。"""
+    """使用乐观版本号更新条目。
+
+    先用已读出的版本快速失败，最终以数据库里的条件更新为准，
+    防止两个设备同时通过校验后静默覆盖对方的修改。
+    """
 
     memo = get_memo(session, user_id, memo_id)
     if memo.version != payload.expected_version:
         raise MemoVersionConflictError(memo)
+
+    try:
+        _apply_memo_changes(session, user_id, memo, payload)
+        _bump_memo_version_or_conflict(
+            session,
+            user_id,
+            memo.id,
+            payload.expected_version,
+            # SQLite 不会可靠执行服务端时区函数，因此在应用层统一更新时间。
+            datetime.now(UTC),
+        )
+    except MemoVersionConflictError:
+        raise
+    except BaseException:
+        # 类型转换、单词重复等校验失败时撤销已改动的字段，避免脏状态留在会话里。
+        session.rollback()
+        raise
+    session.commit()
+    session.refresh(memo)
+    return memo
+
+
+def _apply_memo_changes(
+    session: Session,
+    user_id: str,
+    memo: Memo,
+    payload: MemoUpdate,
+) -> None:
+    """把客户端提交的字段及其连带效果写到条目对象上，不提交。"""
 
     changes = payload.model_dump(exclude_unset=True, exclude={"expected_version"})
     previous_source_url = memo.source_url
@@ -942,12 +1007,6 @@ def update_memo(
         memo.link_next_check_at = datetime.now(UTC)
         memo.link_effective_url = None
         memo.link_metadata_fingerprint = None
-    memo.version += 1
-    # SQLite 不会可靠执行服务端时区函数，因此在应用层统一更新时间。
-    memo.updated_at = datetime.now(UTC)
-    session.commit()
-    session.refresh(memo)
-    return memo
 
 
 def _reset_type_specific_fields(memo: Memo, target_type: MemoType) -> None:
@@ -1436,8 +1495,7 @@ def skip_review_item(
 
     now = datetime.now(UTC)
     memo.last_review_at = now
-    memo.version += 1
-    memo.updated_at = now
+    _bump_memo_version_or_conflict(session, user_id, memo.id, expected_version, now)
     session.commit()
     session.refresh(memo)
     return memo
@@ -1467,8 +1525,9 @@ def merge_word(
         memo.source_url = payload.source_url
     if payload.source_title and not memo.source_title:
         memo.source_title = payload.source_title
-    memo.version += 1
-    memo.updated_at = datetime.now(UTC)
+    _bump_memo_version_or_conflict(
+        session, user_id, memo.id, payload.expected_version, datetime.now(UTC)
+    )
     session.commit()
     session.refresh(memo)
     return memo
@@ -1505,8 +1564,9 @@ def review_word(
     memo.review_count += 1
     memo.last_review_at = now
     memo.next_review_at = now + timedelta(days=interval_days)
-    memo.version += 1
-    memo.updated_at = now
+    _bump_memo_version_or_conflict(
+        session, user_id, memo.id, payload.expected_version, now
+    )
     session.commit()
     session.refresh(memo)
     return memo
@@ -1542,21 +1602,29 @@ def attach_audio(
     audio_directory.mkdir(parents=True, exist_ok=True)
     storage_name = f"{memo.id}.audio"
     audio_path = audio_directory / storage_name
-    # 文件名完全由服务端条目标识生成，不使用客户端文件名。
-    audio_path.write_bytes(content)
+    # 文件名完全由服务端条目标识生成，不使用客户端文件名。先写临时文件，
+    # 数据库确认版本后再替换，版本冲突的一方不会覆盖另一台设备上传的录音。
+    pending_path = audio_directory / f"{storage_name}.{uuid4().hex}.pending"
+    pending_path.write_bytes(content)
 
-    now = datetime.now(UTC)
-    memo.audio_storage_name = storage_name
-    memo.audio_mime_type = normalized_mime_type
-    memo.audio_size_bytes = len(content)
-    memo.audio_duration_ms = duration_ms
-    # 会议记录会先保存转写，上传音频时不能被占位正文覆盖。
-    memo.transcript = memo.transcript or (
-        memo.body if memo.body.strip() not in {"语音记录", "会议记录"} else None
-    )
-    memo.transcript_status = "manual" if memo.transcript else "not_requested"
-    memo.version += 1
-    memo.updated_at = now
+    try:
+        now = datetime.now(UTC)
+        memo.audio_storage_name = storage_name
+        memo.audio_mime_type = normalized_mime_type
+        memo.audio_size_bytes = len(content)
+        memo.audio_duration_ms = duration_ms
+        # 会议记录会先保存转写，上传音频时不能被占位正文覆盖。
+        memo.transcript = memo.transcript or (
+            memo.body if memo.body.strip() not in {"语音记录", "会议记录"} else None
+        )
+        memo.transcript_status = "manual" if memo.transcript else "not_requested"
+        _bump_memo_version_or_conflict(session, user_id, memo.id, expected_version, now)
+        pending_path.replace(audio_path)
+    except BaseException as error:
+        pending_path.unlink(missing_ok=True)
+        if not isinstance(error, MemoVersionConflictError):
+            session.rollback()
+        raise
     session.commit()
     session.refresh(memo)
     return memo
@@ -1673,11 +1741,60 @@ def attach_image(
     image_directory.mkdir(parents=True, exist_ok=True)
     storage_name = f"{memo.id}.image"
     thumbnail_storage_name = f"{memo.id}.thumbnail.webp"
-    # 文件名完全由服务端条目标识生成，不使用客户端上传文件名。
-    (image_directory / storage_name).write_bytes(content)
-    (image_directory / thumbnail_storage_name).write_bytes(thumbnail_content)
+    # 文件名完全由服务端条目标识生成，不使用客户端上传文件名。先写临时文件，
+    # 数据库确认版本后再替换，版本冲突的一方不会覆盖另一台设备上传的图片。
+    pending_suffix = f".{uuid4().hex}.pending"
+    pending_files = [
+        (
+            image_directory / f"{storage_name}{pending_suffix}",
+            image_directory / storage_name,
+        ),
+        (
+            image_directory / f"{thumbnail_storage_name}{pending_suffix}",
+            image_directory / thumbnail_storage_name,
+        ),
+    ]
+    try:
+        pending_files[0][0].write_bytes(content)
+        pending_files[1][0].write_bytes(thumbnail_content)
+        _apply_image_upload(
+            session,
+            user_id,
+            memo,
+            content,
+            normalized_mime_type,
+            image,
+            storage_name,
+            thumbnail_storage_name,
+        )
+        _bump_memo_version_or_conflict(
+            session, user_id, memo.id, expected_version, datetime.now(UTC)
+        )
+        for pending_path, final_path in pending_files:
+            pending_path.replace(final_path)
+    except BaseException as error:
+        for pending_path, _ in pending_files:
+            pending_path.unlink(missing_ok=True)
+        if not isinstance(error, MemoVersionConflictError):
+            session.rollback()
+        raise
+    session.commit()
+    session.refresh(memo)
+    return memo
 
-    now = datetime.now(UTC)
+
+def _apply_image_upload(
+    session: Session,
+    user_id: str,
+    memo: Memo,
+    content: bytes,
+    normalized_mime_type: str,
+    image: Image.Image,
+    storage_name: str,
+    thumbnail_storage_name: str,
+) -> None:
+    """把新上传图片的元数据写到条目对象上，不提交。"""
+
     memo.image_storage_name = storage_name
     memo.image_mime_type = normalized_mime_type
     memo.image_size_bytes = len(content)
@@ -1712,11 +1829,6 @@ def attach_image(
         memo.resource_category_confidence = None
     memo.resource_ai_confirmation = None
     memo.resource_ai_confirmation_pending = False
-    memo.version += 1
-    memo.updated_at = now
-    session.commit()
-    session.refresh(memo)
-    return memo
 
 
 # 上传图片的响应头：同账号已有相同内容的图片时，值为那条图片收藏的 ID。
