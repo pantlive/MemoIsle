@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+import pytest
+from app import service
+from app.database import Database
 from app.models import Memo
+from app.schemas import MemoType, MemoUpdate
 from fastapi.testclient import TestClient
+
+LOCAL_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
 def create_idea(client: TestClient, client_id: str | None = None) -> dict[str, object]:
@@ -1129,3 +1139,226 @@ def test_audio_rejects_wrong_memo_type_and_format(client: TestClient) -> None:
         headers={"Content-Type": "text/plain"},
     )
     assert wrong_format.status_code == 422
+
+
+def _hold_first_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    parties: int = 2,
+) -> None:
+    """让前 ``parties`` 次 get_memo 都读完旧版本后再一起继续写入。
+
+    之后的读取（例如冲突后回读最新内容）直接放行，避免死锁。
+    """
+
+    original_get_memo = service.get_memo
+    barrier = threading.Barrier(parties, timeout=10)
+    lock = threading.Lock()
+    calls = {"count": 0}
+
+    def get_memo_after_all_read(*args: Any, **kwargs: Any) -> Memo:
+        memo = original_get_memo(*args, **kwargs)
+        with lock:
+            calls["count"] += 1
+            should_wait = calls["count"] <= parties
+        if should_wait:
+            barrier.wait()
+        return memo
+
+    monkeypatch.setattr(service, "get_memo", get_memo_after_all_read)
+
+
+def _run_concurrently(*requests: Callable[[], Any]) -> list[Any]:
+    """在独立线程里同时发出请求，按传入顺序返回响应。"""
+
+    responses: list[Any] = [None] * len(requests)
+    errors: list[BaseException] = []
+
+    def run(index: int, request: Callable[[], Any]) -> None:
+        try:
+            responses[index] = request()
+        except BaseException as error:  # pragma: no cover - 失败时帮助定位
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=run, args=(index, request))
+        for index, request in enumerate(requests)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not errors
+    return responses
+
+
+def test_concurrent_updates_same_version_only_one_succeeds(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """两端同时基于版本 1 修改，只允许一个成功，另一个收到 409 和最新内容。"""
+
+    memo_id = create_idea(client)["id"]
+    _hold_first_reads(monkeypatch)
+    titles = ("网页端的并发修改", "Android 端的并发修改")
+
+    responses = _run_concurrently(
+        *(
+            lambda title=title: client.patch(
+                f"/api/v1/memos/{memo_id}",
+                json={"expected_version": 1, "title": title},
+            )
+            for title in titles
+        )
+    )
+
+    status_codes = sorted(response.status_code for response in responses)
+    assert status_codes == [200, 409]
+    winner = next(response for response in responses if response.status_code == 200)
+    loser = next(response for response in responses if response.status_code == 409)
+    assert winner.json()["version"] == 2
+    current = loser.json()["detail"]["current"]
+    assert current["version"] == 2
+    assert current["title"] == winner.json()["title"]
+
+    stored = client.get(f"/api/v1/memos/{memo_id}").json()
+    assert stored["version"] == 2
+    assert stored["title"] == winner.json()["title"]
+
+
+def test_concurrent_word_reviews_same_version_only_one_succeeds(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """两端同时提交同一版本的单词复习反馈，只记一次。"""
+
+    created = client.post(
+        "/api/v1/memos",
+        json={
+            "client_id": str(uuid4()),
+            "type": "word",
+            "title": "concurrency",
+            "body": "并发",
+            "tags": [],
+        },
+    )
+    assert created.status_code == 201
+    word = created.json()
+    _hold_first_reads(monkeypatch)
+
+    responses = _run_concurrently(
+        *(
+            lambda feedback=feedback: client.post(
+                f"/api/v1/words/{word['id']}/reviews",
+                json={"expected_version": word["version"], "feedback": feedback},
+            )
+            for feedback in ("remembered", "forgot")
+        )
+    )
+
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    loser = next(response for response in responses if response.status_code == 409)
+    assert loser.json()["detail"]["current"]["version"] == word["version"] + 1
+    stored = client.get(f"/api/v1/memos/{word['id']}").json()
+    assert stored["version"] == word["version"] + 1
+    assert stored["review_count"] == 1
+
+
+def test_stale_session_update_conflicts_without_overwriting(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    """A 先读、B 更新并提交、A 再提交时，A 冲突且 B 的修改保留。"""
+
+    memo_id = create_idea(client)["id"]
+    database = Database(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
+    try:
+        with (
+            database.session_factory() as session_a,
+            database.session_factory() as session_b,
+        ):
+            stale = service.get_memo(session_a, LOCAL_USER_ID, memo_id)
+            assert stale.version == 1
+
+            updated = service.update_memo(
+                session_b,
+                LOCAL_USER_ID,
+                memo_id,
+                MemoUpdate(expected_version=1, title="B 设备先保存"),
+            )
+            assert updated.version == 2
+
+            # A 的会话仍缓存着版本 1，内存预检能通过，必须由数据库条件更新拦下。
+            with pytest.raises(service.MemoVersionConflictError) as conflict:
+                service.update_memo(
+                    session_a,
+                    LOCAL_USER_ID,
+                    memo_id,
+                    MemoUpdate(expected_version=1, title="A 设备的旧修改"),
+                )
+            assert conflict.value.current.version == 2
+            assert conflict.value.current.title == "B 设备先保存"
+    finally:
+        database.engine.dispose()
+
+    stored = client.get(f"/api/v1/memos/{memo_id}").json()
+    assert stored["version"] == 2
+    assert stored["title"] == "B 设备先保存"
+
+
+def test_failed_type_conversion_rolls_back_session(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    """类型转换因单词重复失败后，会话不留脏数据，版本号不变且可继续使用。"""
+
+    word = client.post(
+        "/api/v1/memos",
+        json={
+            "client_id": str(uuid4()),
+            "type": "word",
+            "title": "duplicate",
+            "body": "重复",
+            "tags": [],
+        },
+    )
+    assert word.status_code == 201
+    idea = client.post(
+        "/api/v1/memos",
+        json={
+            "client_id": str(uuid4()),
+            "type": "idea",
+            "title": "duplicate",
+            "body": "想转成单词的灵感",
+            "tags": [],
+        },
+    ).json()
+
+    database = Database(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
+    try:
+        with database.session_factory() as session:
+            with pytest.raises(service.WordDuplicateError):
+                service.update_memo(
+                    session,
+                    LOCAL_USER_ID,
+                    idea["id"],
+                    MemoUpdate(
+                        expected_version=1,
+                        type=MemoType.WORD,
+                        body="转换时一起改的正文",
+                    ),
+                )
+            memo = service.get_memo(session, LOCAL_USER_ID, idea["id"])
+            assert memo.type == MemoType.IDEA
+            assert memo.body == "想转成单词的灵感"
+            assert memo.version == 1
+
+            updated = service.update_memo(
+                session,
+                LOCAL_USER_ID,
+                idea["id"],
+                MemoUpdate(expected_version=1, body="继续正常编辑"),
+            )
+            assert updated.version == 2
+            assert updated.type == MemoType.IDEA
+    finally:
+        database.engine.dispose()

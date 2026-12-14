@@ -45,6 +45,7 @@ from app.service import (
     MemoNotFoundError,
     MemoTypeError,
     MemoVersionConflictError,
+    _bump_memo_version_or_conflict,
     get_memo,
     run_trash_purge,
     update_memo,
@@ -327,10 +328,15 @@ def check_resource_link(
         )
 
     apply_classification_health_gate(memo, review_confirmed)
-    memo.version += 1
-    memo.updated_at = now
     _record_event(session, memo, "automatic_check" if not force else "manual_check")
-    commit_with_retry(session)
+    if expected_version is not None:
+        # 用户手动重试带版本号：在数据库里原子校验，避免覆盖其他设备的修改。
+        _bump_memo_version_or_conflict(session, user_id, memo.id, expected_version, now)
+        session.commit()
+    else:
+        memo.version += 1
+        memo.updated_at = now
+        commit_with_retry(session)
     session.refresh(memo)
     return memo
 
@@ -457,8 +463,9 @@ def apply_link_health_action(
             memo.link_health_error = None
             memo.link_next_check_at = now
         apply_classification_health_gate(memo)
-        memo.version += 1
-        memo.updated_at = now
+        _bump_memo_version_or_conflict(
+            session, user_id, memo.id, payload.expected_version, now
+        )
         session.commit()
         session.refresh(memo)
         result = memo
