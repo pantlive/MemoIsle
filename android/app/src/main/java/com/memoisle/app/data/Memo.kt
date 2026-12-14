@@ -1,5 +1,6 @@
 package com.memoisle.app.data
 
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneOffset
 import java.net.URI
@@ -8,6 +9,7 @@ import java.util.UUID
 import com.memoisle.app.R
 import com.memoisle.app.ui.UiText
 import com.memoisle.app.ui.UiTextException
+import org.json.JSONObject
 
 enum class SyncState {
     SYNCED,
@@ -16,10 +18,53 @@ enum class SyncState {
     CONFLICT,
 }
 
+/**
+ * 增量同步游标。
+ *
+ * 新服务端按变更序号分页：[changeSeq] 与 [memoId] 组成 (change_seq, id) 游标，
+ * 不会越过尚未提交的写事务。旧服务端没有序号时退回 [timestamp] 时间游标。
+ */
 data class MemoSyncCursor(
-    val timestamp: String,
+    val timestamp: String?,
     val memoId: String?,
+    val changeSeq: Long? = null,
 )
+
+/** 构造 `sync/changes` 请求；首次同步（没有游标）也带 change_seq=0 走序号模式。 */
+fun syncChangesQuery(cursor: MemoSyncCursor?, limit: Int): String = buildString {
+    append("sync/changes?limit=$limit")
+    val changeSeq = cursor?.changeSeq
+    if (cursor == null || changeSeq != null) {
+        append("&change_seq=${changeSeq ?: 0}")
+        cursor?.memoId?.let { append("&change_seq_id=").append(encodeQuery(it)) }
+        return@buildString
+    }
+    // 只有时间游标：说明上次连的是旧服务端，继续沿用旧参数。
+    cursor.timestamp?.let { append("&cursor=").append(encodeQuery(it)) }
+    cursor.memoId?.let { append("&cursor_id=").append(encodeQuery(it)) }
+}
+
+/** 从同步响应生成下一次使用的游标；响应带序号就用序号，否则兼容旧服务端。 */
+fun syncCursorFromResponse(response: JSONObject, lastItemId: String?): MemoSyncCursor {
+    val timestamp = response.optNullableString("cursor")
+    if (response.has("change_seq") && !response.isNull("change_seq")) {
+        return MemoSyncCursor(
+            timestamp = timestamp,
+            memoId = response.optNullableString("change_seq_id"),
+            changeSeq = response.getLong("change_seq"),
+        )
+    }
+    return MemoSyncCursor(
+        timestamp = timestamp,
+        // 兼容尚未返回 cursor_id 的旧服务端；新服务端会返回权威值。
+        memoId = response.optNullableString("cursor_id") ?: lastItemId,
+    )
+}
+
+private fun JSONObject.optNullableString(name: String): String? =
+    if (!has(name) || isNull(name)) null else optString(name).ifBlank { null }
+
+private fun encodeQuery(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
 data class MemoDeletion(val memoId: String, val clientId: String)
 
@@ -363,6 +408,10 @@ fun normalizeLemma(value: String): String {
 
 fun List<Memo>.missingFromRemote(remoteIds: Set<String>): List<Memo> =
     filter { memo -> memo.id != null && memo.id !in remoteIds }
+
+/** 全量同步收尾的清理范围：只删已同步且服务端已不存在的条目，离线新建、待上传、失败和冲突一律保留。 */
+fun List<Memo>.syncedMissingFromRemote(remoteIds: Set<String>): List<Memo> =
+    filter { memo -> memo.syncState == SyncState.SYNCED }.missingFromRemote(remoteIds)
 
 fun List<Memo>.findDuplicateWord(lemma: String, exceptClientId: String? = null): Memo? {
     val normalized = normalizeLemma(lemma)

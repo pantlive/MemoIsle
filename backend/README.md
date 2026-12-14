@@ -406,6 +406,35 @@ python backend/scripts/backup.py restore /mnt/backup/memoisle/memoisle-backup-20
   `0 3 * * * cd /srv/memoisle && python backend/scripts/backup.py create --to /mnt/backup/memoisle --keep 14`
 - 备份目录里有密钥，请放在只有服务账号能读的位置。脚本会把复制出的密钥文件设为 0600。
 
+## 数据库结构迁移
+
+表结构由 Alembic 管理，迁移脚本在 `backend/app/migrations/versions/`。服务每次启动调用
+`Database.create_schema()`：
+
+1. 读取 `alembic_version`，已经是最新版本就跳过，重复启动不会重复迁移；
+2. 有数据的文件型 SQLite 先用 `VACUUM INTO` 在数据库旁的 `migration-backups/` 拍快照，
+   只保留最近 3 份；
+3. 在同一个事务里执行全部待升级脚本。失败时先回滚，再校验原库：完整性、版本号、
+   表结构都与升级前一致就不动文件；只有原库确实损坏时才用快照覆盖，原库文件留在
+   `migration-backups/failed-<时间>/`（同样只保留最近 3 份）。两种情况服务都会启动失败；
+   库里的版本不在迁移脚本中（代码比库旧）时直接报错，不拍快照；
+4. 执行每次启动都需要的状态修复，然后重建全文检索触发器（刚升级过时全量重建索引）。
+
+基线 `0001` 兼容引入 Alembic 之前的旧库：只建不存在的表，补齐旧库缺少的列并做一次性回填，
+再补建缺少的索引。修改模型后新建迁移脚本，不要改基线：
+
+```bash
+cd backend
+# 先让一份开发库升级到最新版本（启动一次服务即可），再对比模型生成脚本
+MEMOISLE_DATABASE_URL=sqlite+pysqlite:///../data/memoisle.db \
+  python -m alembic revision --autogenerate -m "说明" --rev-id 0002
+# 检查模型与数据库是否还有差异
+MEMOISLE_DATABASE_URL=sqlite+pysqlite:///../data/memoisle.db python -m alembic check
+```
+
+生成后务必人工检查：SQLite 改列、删列会走 batch 模式重建表；新增非空列要带
+`server_default`，否则旧数据无法补列。`memo_search*` 全文检索表由代码维护，不进入迁移。
+
 ## 测试
 
 ```bash

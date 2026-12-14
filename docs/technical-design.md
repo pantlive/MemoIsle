@@ -245,7 +245,7 @@ Android Client ───┘                       │
 
 历史列表的性能约束：
 
-- 索引 `(user_id, last_visited_at, id)` 覆盖排序键，翻页整段走索引，不需要临时 B 树；旧库启动时由 `_upgrade_browser_history_indexes` 自动换成三列版本。
+- 索引 `(user_id, last_visited_at, id)` 覆盖排序键，翻页整段走索引，不需要临时 B 树；未纳入版本管理的旧库在基线迁移 `0001` 中由 `app.migrations.legacy.upgrade_browser_history_indexes` 换成三列版本。
 - 查询用 `LIMIT page_size + 1` 探测是否还有下一页，末页直接用 `offset + len(items)` 得到总数，避免无谓的 `count(*)`；只有确实还有下一页时才精确计数。
 - 分页只取列表需要的 7 列，不实例化整实体。
 - 同步时 `total_count` 按「本次新增网址数」累加，只在首轮或 `replace_all` 后校准一次，不再每次同步都全表 count。

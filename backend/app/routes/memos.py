@@ -35,7 +35,7 @@ from app.meeting_service import (
     MeetingSummaryUnavailableError,
     summarize_meeting,
 )
-from app.memo_deletion_service import sync_change_page
+from app.memo_deletion_service import sync_change_page, sync_change_seq_page
 from app.models import MemoDeletion
 from app.resource_service import (
     enrich_resource_in_background,
@@ -535,8 +535,14 @@ def sync_changes_route(
     cursor: Annotated[datetime | None, Query()] = None,
     cursor_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    change_seq: Annotated[int | None, Query(ge=0)] = None,
+    change_seq_id: Annotated[UUID | None, Query()] = None,
 ) -> SyncResponse:
-    """按服务端更新时间返回增量同步数据。"""
+    """返回增量同步数据。
+
+    带 ``change_seq`` 时按变更序号分页（新客户端，首次传 0），不会遗漏提交
+    较晚的写事务；否则沿用旧的更新时间游标，兼容旧客户端。
+    """
 
     purge_expired_trash(
         session,
@@ -545,6 +551,14 @@ def sync_changes_route(
         settings.trash_retention_days,
         user_id=user_id,
     )
+    if change_seq is not None:
+        return sync_change_seq_page(
+            session,
+            user_id,
+            change_seq,
+            str(change_seq_id) if change_seq_id else None,
+            limit,
+        )
     return sync_change_page(
         session,
         user_id,

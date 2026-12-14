@@ -1852,4 +1852,18 @@ export const en = {
   "语言": "Language",
   "界面语言": "Interface language",
   "跟随系统时，系统语言为中文则显示中文，否则显示英文。偏好会保存在当前浏览器。": "When following the system, Chinese is shown if your system language is Chinese; otherwise English. The preference is saved in this browser.",
+  // 图片上传任务（App.tsx）
+  "全部重试（{count}）": "Retry all ({count})",
+  "清除已完成": "Clear finished",
+  "正在取消…": "Cancelling…",
+  "已取消": "Cancelled",
+  "移除": "Remove",
+  "创建收藏失败：{reason}": "Couldn't create the item: {reason}",
+  "图片上传失败：{reason}": "Image upload failed: {reason}",
+  "清理空条目失败：{reason}": "Couldn't clean up the empty item: {reason}",
+  "网络连接失败，请检查网络后重试": "Network connection failed. Check your network and try again",
+  "图片已经上传成功，收藏已保留。": "The image had already uploaded, so the item was kept.",
+  "重试上传 {name}": "Retry uploading {name}",
+  "取消上传 {name}": "Cancel uploading {name}",
+  "移除上传任务 {name}": "Remove upload task {name}",
 } as const satisfies Record<string, string>;

@@ -319,8 +319,12 @@ class Memo(Base):
         # 末尾带上 id，排序的平局字段也能直接走索引，不必建临时 B-tree。
         Index("ix_memo_user_type_updated", "user_id", "type", "updated_at", "id"),
         Index("ix_memo_user_status_updated", "user_id", "status", "updated_at", "id"),
+        # 同步前清理过期回收站时按删除时间范围筛选，避免扫描全部回收站条目。
+        Index("ix_memo_user_status_deleted", "user_id", "status", "deleted_at"),
         # 上传图片时按内容哈希查重。
         Index("ix_memo_user_image_hash", "user_id", "image_hash"),
+        # 增量同步按 (change_seq, id) 分页，同一批量更新共享序号时靠 id 区分。
+        Index("ix_memo_user_change_seq", "user_id", "change_seq", "id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -617,6 +621,10 @@ class Memo(Base):
         nullable=True,
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # 写事务内由 app.sync_sequence 分配的同步序号，顺序与提交顺序一致。
+    change_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -637,6 +645,7 @@ class MemoDeletion(Base):
     __table_args__ = (
         Index("ix_memo_deletion_user_time", "user_id", "deleted_at"),
         Index("ix_memo_deletion_user_client", "user_id", "client_id"),
+        Index("ix_memo_deletion_user_change_seq", "user_id", "change_seq", "memo_id"),
     )
 
     memo_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -645,6 +654,22 @@ class MemoDeletion(Base):
     deleted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now,
     )
+    change_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0"),
+    )
+
+
+class SyncChangeCounter(Base):
+    """全局单行同步序号计数器。
+
+    写事务先对这一行加锁再领号，直到提交才释放，所以已提交的序号总是一段
+    连续前缀，读者不会越过仍未提交的变更。
+    """
+
+    __tablename__ = "sync_change_counter"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    value: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class BookmarkImportBatch(Base):

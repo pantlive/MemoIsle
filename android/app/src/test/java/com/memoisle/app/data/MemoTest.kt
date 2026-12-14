@@ -133,6 +133,21 @@ class MemoTest {
     }
 
     @Test
+    fun syncedMissingFromRemoteKeepsUnsyncedLocalChanges() {
+        val localDraft = newLocalIdea("离线新建")
+        val pending = newLocalIdea("待上传修改").copy(id = "remote-pending", syncState = SyncState.PENDING)
+        val failed = newLocalIdea("上传失败").copy(id = "remote-failed", syncState = SyncState.FAILED)
+        val conflict = newLocalIdea("冲突草稿").copy(id = "remote-conflict", syncState = SyncState.CONFLICT)
+        val kept = newLocalIdea("服务端仍在").copy(id = "remote-keep", syncState = SyncState.SYNCED)
+        val stale = newLocalIdea("服务端已删").copy(id = "remote-gone", syncState = SyncState.SYNCED)
+
+        val missing = listOf(localDraft, pending, failed, conflict, kept, stale)
+            .syncedMissingFromRemote(setOf("remote-keep"))
+
+        assertEquals(listOf(stale), missing)
+    }
+
+    @Test
     fun trashedMemoIsHiddenFromLibrary() {
         val active = newLocalIdea("保留内容")
         val trashed = active.copy(status = "trashed")

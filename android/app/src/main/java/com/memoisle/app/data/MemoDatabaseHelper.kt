@@ -3,6 +3,7 @@ package com.memoisle.app.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
@@ -76,15 +77,8 @@ class MemoDatabaseHelper(context: Context) :
             """.trimIndent(),
         )
         database.execSQL("CREATE INDEX index_memo_updated ON memo(updated_at DESC)")
-        database.execSQL(
-            """
-            CREATE TABLE sync_state (
-                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
-                cursor TEXT NOT NULL,
-                cursor_id TEXT
-            )
-            """.trimIndent(),
-        )
+        database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
+        database.execSQL(CREATE_SYNC_STATE_SQL)
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -219,6 +213,17 @@ class MemoDatabaseHelper(context: Context) :
             // 升级前服务端已写好的简介不会再出现在增量同步里，重新完整同步一次。
             database.delete(TABLE_SYNC_STATE, null, null)
         }
+        if (oldVersion < 16) {
+            // 删除通知按 remote_id 批量匹配；只加索引，不清游标、不动已有数据。
+            database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
+        }
+        if (oldVersion < 17) {
+            // 增量同步改用服务端变更序号；时间游标可能已越过未提交的写入而漏数据。
+            // 重建游标表即清空旧游标，下次同步走一次全量校准；本地 PENDING/FAILED/
+            // CONFLICT 草稿由 upsertRemote 和全量清理规则保留。
+            database.execSQL("DROP TABLE IF EXISTS sync_state")
+            database.execSQL(CREATE_SYNC_STATE_SQL)
+        }
     }
 
     @Synchronized
@@ -226,8 +231,39 @@ class MemoDatabaseHelper(context: Context) :
         insertMemo(writableDatabase, memo)
     }
 
+    @Synchronized
     fun deleteByClientId(clientId: String) {
         writableDatabase.delete(TABLE_MEMO, "$COLUMN_CLIENT_ID = ?", arrayOf(clientId))
+    }
+
+    /** 按 clientId 分批删除，每批参数数不超过 SQLite 上限。 */
+    @Synchronized
+    fun deleteByClientIds(clientIds: Collection<String>) {
+        val database = writableDatabase
+        sqlInChunks(clientIds.distinct()).forEach { chunk ->
+            database.delete(
+                TABLE_MEMO,
+                "$COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                chunk.arguments,
+            )
+        }
+    }
+
+    /**
+     * 在一个事务中执行 [block]。本类方法都在同一把对象锁上同步，
+     * 因此 [block] 内可以继续调用 upsertRemote、saveSyncCursor 等方法（锁可重入）。
+     */
+    @Synchronized
+    fun <T> inTransaction(block: () -> T): T {
+        val database = writableDatabase
+        database.beginTransaction()
+        try {
+            val result = block()
+            database.setTransactionSuccessful()
+            return result
+        } finally {
+            database.endTransaction()
+        }
     }
 
     @Synchronized
@@ -348,6 +384,68 @@ class MemoDatabaseHelper(context: Context) :
         ).firstOrNull()
     }
 
+    /** 批量按 clientId 读取，结果顺序不保证。 */
+    @Synchronized
+    fun findByClientIds(clientIds: Collection<String>): List<Memo> {
+        return sqlInChunks(clientIds.distinct()).flatMap { chunk ->
+            queryMemos(
+                selection = "$COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                arguments = chunk.arguments,
+            )
+        }
+    }
+
+    /**
+     * 查出 remote_id 命中 [remoteIds] 或 client_id 命中 [clientIds] 的行，按 clientId 去重。
+     *
+     * 匹配规则与 [matchesDeletion] 一致；两组参数各按一半上限分批，
+     * 单条语句的参数总数仍不超过 [SQL_IN_MAX_ARGUMENTS]。
+     */
+    @Synchronized
+    fun findByRemoteIdsOrClientIds(
+        remoteIds: Collection<String>,
+        clientIds: Collection<String>,
+    ): List<Memo> {
+        val half = SQL_IN_MAX_ARGUMENTS / 2
+        val remoteChunks = sqlInChunks(remoteIds.distinct(), half)
+        val clientChunks = sqlInChunks(clientIds.distinct(), half)
+        val found = LinkedHashMap<String, Memo>()
+        for (index in 0 until maxOf(remoteChunks.size, clientChunks.size)) {
+            val remote = remoteChunks.getOrNull(index)
+            val client = clientChunks.getOrNull(index)
+            val clauses = listOfNotNull(
+                remote?.let { "$COLUMN_REMOTE_ID IN (${it.placeholders})" },
+                client?.let { "$COLUMN_CLIENT_ID IN (${it.placeholders})" },
+            )
+            val arguments = buildList {
+                remote?.let { addAll(it.arguments) }
+                client?.let { addAll(it.arguments) }
+            }.toTypedArray()
+            queryMemos(
+                selection = clauses.joinToString(" OR "),
+                arguments = arguments,
+            ).forEach { memo -> found.putIfAbsent(memo.clientId, memo) }
+        }
+        return found.values.toList()
+    }
+
+    /** 全量同步收尾只需要已同步且有服务端 id 的行，离线草稿、失败和冲突行不会被读出。 */
+    @Synchronized
+    fun loadSyncedWithRemoteId(): List<Memo> = queryMemos(
+        selection = "$COLUMN_SYNC_STATE = ? AND $COLUMN_REMOTE_ID IS NOT NULL",
+        arguments = arrayOf(SyncState.SYNCED.name),
+    )
+
+    @Synchronized
+    fun countUnsynced(): Int {
+        return DatabaseUtils.queryNumEntries(
+            readableDatabase,
+            TABLE_MEMO,
+            "$COLUMN_SYNC_STATE != ?",
+            arrayOf(SyncState.SYNCED.name),
+        ).toInt()
+    }
+
     /**
      * 写入服务端快照时保留本地冲突草稿，等待用户明确选择处理方式。
      */
@@ -379,7 +477,7 @@ class MemoDatabaseHelper(context: Context) :
     fun loadSyncCursor(): MemoSyncCursor? {
         return readableDatabase.query(
             TABLE_SYNC_STATE,
-            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID),
+            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID, COLUMN_CHANGE_SEQ),
             "$COLUMN_STATE_ID = ?",
             arrayOf(SYNC_STATE_ID.toString()),
             null,
@@ -389,17 +487,16 @@ class MemoDatabaseHelper(context: Context) :
             if (!cursor.moveToFirst()) {
                 return null
             }
+            val timestampIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR)
             val cursorIdIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR_ID)
-            MemoSyncCursor(
-                timestamp = cursor.getString(
-                    cursor.getColumnIndexOrThrow(COLUMN_CURSOR),
-                ),
-                memoId = if (cursor.isNull(cursorIdIndex)) {
-                    null
-                } else {
-                    cursor.getString(cursorIdIndex)
-                },
+            val changeSeqIndex = cursor.getColumnIndexOrThrow(COLUMN_CHANGE_SEQ)
+            val syncCursor = MemoSyncCursor(
+                timestamp = cursor.getString(timestampIndex).takeUnless { cursor.isNull(timestampIndex) },
+                memoId = cursor.getString(cursorIdIndex).takeUnless { cursor.isNull(cursorIdIndex) },
+                changeSeq = cursor.getLong(changeSeqIndex).takeUnless { cursor.isNull(changeSeqIndex) },
             )
+            // 既没有序号也没有时间的行不可用，当作没有游标重新全量同步。
+            syncCursor.takeIf { it.changeSeq != null || it.timestamp != null }
         }
     }
 
@@ -407,12 +504,9 @@ class MemoDatabaseHelper(context: Context) :
     fun saveSyncCursor(syncCursor: MemoSyncCursor): Unit {
         val values = ContentValues().apply {
             put(COLUMN_STATE_ID, SYNC_STATE_ID)
-            put(COLUMN_CURSOR, syncCursor.timestamp)
-            if (syncCursor.memoId == null) {
-                putNull(COLUMN_CURSOR_ID)
-            } else {
-                put(COLUMN_CURSOR_ID, syncCursor.memoId)
-            }
+            syncCursor.timestamp?.let { put(COLUMN_CURSOR, it) } ?: putNull(COLUMN_CURSOR)
+            syncCursor.memoId?.let { put(COLUMN_CURSOR_ID, it) } ?: putNull(COLUMN_CURSOR_ID)
+            syncCursor.changeSeq?.let { put(COLUMN_CHANGE_SEQ, it) } ?: putNull(COLUMN_CHANGE_SEQ)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_SYNC_STATE,
@@ -658,12 +752,23 @@ class MemoDatabaseHelper(context: Context) :
 
     private companion object {
         const val DATABASE_NAME = "memoisle.db"
-        const val DATABASE_VERSION = 15
+        const val DATABASE_VERSION = 17
+        const val CREATE_SYNC_STATE_SQL = """
+            CREATE TABLE sync_state (
+                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
+                cursor TEXT,
+                cursor_id TEXT,
+                change_seq INTEGER
+            )
+        """
+        const val CREATE_REMOTE_ID_INDEX_SQL =
+            "CREATE INDEX IF NOT EXISTS index_memo_remote_id ON memo(remote_id)"
         const val TABLE_MEMO = "memo"
         const val TABLE_SYNC_STATE = "sync_state"
         const val COLUMN_STATE_ID = "state_id"
         const val COLUMN_CURSOR = "cursor"
         const val COLUMN_CURSOR_ID = "cursor_id"
+        const val COLUMN_CHANGE_SEQ = "change_seq"
         const val SYNC_STATE_ID = 1
         const val COLUMN_CLIENT_ID = "client_id"
         const val COLUMN_REMOTE_ID = "remote_id"
@@ -782,6 +887,23 @@ class MemoDatabaseHelper(context: Context) :
             COLUMN_UPDATED_AT,
             COLUMN_SYNC_STATE,
             COLUMN_DELETED_AT,
+        )
+    }
+}
+
+/** SQLite 旧版本默认单条语句最多 999 个参数，这里留足余量。 */
+internal const val SQL_IN_MAX_ARGUMENTS = 400
+
+/** 一批 IN 查询：[placeholders] 形如 `?, ?, ?`，与 [arguments] 一一对应。 */
+internal class SqlInChunk(val placeholders: String, val arguments: Array<String>)
+
+/** 把参数切成每批不超过 [chunkSize] 个的 IN 子句；空集合返回空列表，调用方无需执行查询。 */
+internal fun sqlInChunks(values: List<String>, chunkSize: Int = SQL_IN_MAX_ARGUMENTS): List<SqlInChunk> {
+    require(chunkSize > 0) { "chunkSize must be positive" }
+    return values.chunked(chunkSize).map { chunk ->
+        SqlInChunk(
+            placeholders = chunk.joinToString(", ") { "?" },
+            arguments = chunk.toTypedArray(),
         )
     }
 }
