@@ -47,6 +47,7 @@ from app.service import (
     MemoVersionConflictError,
     _bump_memo_version_or_conflict,
     get_memo,
+    run_attachment_orphan_cleanup,
     run_trash_purge,
     update_memo,
 )
@@ -550,6 +551,8 @@ async def link_health_monitor_loop(
             )
         await asyncio.to_thread(run_due_link_checks, database_url, settings)
         await asyncio.to_thread(run_trash_purge, database_url, settings)
+        # 清理崩溃或删除失败遗留的无引用附件，函数内部按小时节流。
+        await asyncio.to_thread(run_attachment_orphan_cleanup, database_url, settings)
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
         except TimeoutError:
