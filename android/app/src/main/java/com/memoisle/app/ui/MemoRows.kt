@@ -63,6 +63,7 @@ import com.memoisle.app.data.TYPE_RESOURCE
 import com.memoisle.app.data.TYPE_WORD
 import com.memoisle.app.data.formatFileSize
 import com.memoisle.app.data.hasUploadedImage
+import com.memoisle.app.data.imageCacheToken
 import com.memoisle.app.data.imageDimensionsLabel
 import com.memoisle.app.data.resourceCategoryLabel
 import com.memoisle.app.data.resourceHost
@@ -103,7 +104,8 @@ internal fun MemoRow(
     val isImage = memo.type == TYPE_IMAGE
     val kind = memoKindStyle(memo.type, memo.audioMimeType != null)
     if (isImage) {
-        LaunchedEffect(memo.clientId, memo.version, imageThumbnail == null) {
+        // 以图片令牌（哈希，缺失时为版本）为键：只改文字不会重新请求，替换图片才会。
+        LaunchedEffect(memo.clientId, imageCacheToken(memo), imageThumbnail == null) {
             if (imageThumbnail == null) {
                 onRequestThumbnail()
             }

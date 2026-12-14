@@ -14,7 +14,9 @@ import com.memoisle.app.data.ImageCompressionResult
 import com.memoisle.app.data.ImageCompressor
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.MemoRepository
+import com.memoisle.app.data.TYPE_IMAGE
 import com.memoisle.app.data.TYPE_RESOURCE
+import com.memoisle.app.data.imageCacheToken
 import com.memoisle.app.data.imageMemoTitleFromFileName
 import com.memoisle.app.data.imageMimeTypeFromFileName
 import com.memoisle.app.data.normalizeImageMimeType
@@ -80,6 +82,10 @@ class MemoViewModel(
         private set
 
     init {
+        viewModelScope.launch {
+            // 条目被删除或图片被替换（令牌变化）时，丢掉旧图片和对应的失败记录。
+            repository.memos.collect(::pruneImageCaches)
+        }
         refresh()
     }
 
@@ -633,8 +639,8 @@ class MemoViewModel(
             result
                 .onSuccess { (created, compressed) ->
                     // 上传成功后立即用本地字节填充缩略图，避免列表再次请求服务端。
-                    cacheThumbnail(created.clientId, compressed.bytes)
-                    cacheFullImage(created.clientId, compressed.bytes)
+                    cacheThumbnail(imageKey(created, thumbnail = true), compressed.bytes)
+                    cacheFullImage(imageKey(created, thumbnail = false), compressed.bytes)
                     uiState = uiState.copy(
                         isSaving = false,
                         isUploadingImage = false,
@@ -708,9 +714,9 @@ class MemoViewModel(
         )
     }
 
-    fun imageThumbnail(memo: Memo): ByteArray? = imageThumbnails[memo.clientId]
+    fun imageThumbnail(memo: Memo): ByteArray? = imageThumbnails[imageKey(memo, thumbnail = true)]
 
-    fun imageFullImage(memo: Memo): ByteArray? = fullImages[memo.clientId]
+    fun imageFullImage(memo: Memo): ByteArray? = fullImages[imageKey(memo, thumbnail = false)]
 
     fun isImageLoading(memo: Memo, thumbnail: Boolean): Boolean =
         imageKey(memo, thumbnail) in loadingImageKeys
@@ -724,7 +730,8 @@ class MemoViewModel(
     }
 
     fun releaseFullImage(memo: Memo) {
-        fullImages = fullImages - memo.clientId
+        val prefix = "${memo.clientId}:"
+        fullImages = fullImages.filterKeys { !it.startsWith(prefix) }
     }
 
     private fun loadMemoImage(memo: Memo, thumbnail: Boolean) {
@@ -732,7 +739,7 @@ class MemoViewModel(
         if (key in loadingImageKeys || key in failedImageKeys) {
             return
         }
-        val cached = if (thumbnail) imageThumbnails[memo.clientId] else fullImages[memo.clientId]
+        val cached = if (thumbnail) imageThumbnails[key] else fullImages[key]
         if (cached != null) {
             return
         }
@@ -740,10 +747,14 @@ class MemoViewModel(
         viewModelScope.launch {
             runCatching { repository.loadMemoImage(memo, thumbnail) }
                 .onSuccess { bytes ->
-                    if (thumbnail) {
-                        cacheThumbnail(memo.clientId, bytes)
-                    } else {
-                        cacheFullImage(memo.clientId, bytes)
+                    // 请求期间同步换了图片时，迟到的旧结果直接丢弃，不覆盖新图。
+                    val current = repository.memos.value.firstOrNull { it.clientId == memo.clientId }
+                    if (current != null && imageKey(current, thumbnail) == key) {
+                        if (thumbnail) {
+                            cacheThumbnail(key, bytes)
+                        } else {
+                            cacheFullImage(key, bytes)
+                        }
                     }
                 }
                 .onFailure { error ->
@@ -758,8 +769,26 @@ class MemoViewModel(
         }
     }
 
+    /** 缓存键 = clientId + 图片令牌 + 规格，与 repository 使用同一套令牌规则。 */
     private fun imageKey(memo: Memo, thumbnail: Boolean): String =
-        "${memo.clientId}:${if (thumbnail) "t" else "f"}"
+        "${memo.clientId}:${imageCacheToken(memo)}:${if (thumbnail) "t" else "f"}"
+
+    private fun pruneImageCaches(memos: List<Memo>) {
+        val validKeys = HashSet<String>()
+        memos.forEach { memo ->
+            if (memo.type == TYPE_IMAGE) {
+                validKeys.add(imageKey(memo, thumbnail = true))
+                validKeys.add(imageKey(memo, thumbnail = false))
+            }
+        }
+        if (imageThumbnails.keys.any { it !in validKeys }) {
+            imageThumbnails = imageThumbnails.filterKeys { it in validKeys }
+        }
+        if (fullImages.keys.any { it !in validKeys }) {
+            fullImages = fullImages.filterKeys { it in validKeys }
+        }
+        failedImageKeys.retainAll(validKeys)
+    }
 
     private fun queryDisplayName(contentResolver: ContentResolver, uri: Uri): String? {
         return runCatching {

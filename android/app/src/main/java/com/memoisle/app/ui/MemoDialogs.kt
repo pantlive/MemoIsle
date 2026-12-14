@@ -82,6 +82,7 @@ import com.memoisle.app.data.TYPE_RESOURCE
 import com.memoisle.app.data.TYPE_WORD
 import com.memoisle.app.data.formatFileSize
 import com.memoisle.app.data.hasUploadedImage
+import com.memoisle.app.data.imageCacheToken
 import com.memoisle.app.data.imageDimensionsLabel
 import com.memoisle.app.data.imageOcrSourceLabel
 import com.memoisle.app.data.imageOcrStatusLabel
@@ -275,10 +276,14 @@ internal fun ImageDetailDialog(
     onShare: () -> Unit,
 ) {
     var expanded by rememberSaveable(memo.clientId) { mutableStateOf(false) }
-    LaunchedEffect(memo.clientId, memo.version) {
-        onRequestThumbnail()
+    val imageToken = imageCacheToken(memo)
+    LaunchedEffect(memo.clientId, imageToken, thumbnail == null) {
+        if (thumbnail == null) {
+            onRequestThumbnail()
+        }
     }
-    LaunchedEffect(expanded) {
+    // 详情页打开期间图片被替换时，令牌变化会重新拉取原图。
+    LaunchedEffect(expanded, imageToken, fullImage == null) {
         if (expanded && memo.id != null && fullImage == null) {
             onRequestFull()
         }
