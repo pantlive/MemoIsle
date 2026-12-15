@@ -4,6 +4,7 @@ import BrandLogo from "../BrandLogo";
 import DataMenu from "../DataMenu";
 import Icon from "../Icon";
 import MemoBatchToolbar from "../MemoBatchToolbar";
+import MemoImageGallery from "../MemoImageGallery";
 import { ImageCard, MemoListRow } from "../MemoListRow";
 import QuickAccess from "../QuickAccess";
 import ResourceClassificationInsight from "../ResourceClassificationInsight";
@@ -64,6 +65,9 @@ import { useAppView } from "./appView";
 
 export function AppImageDetail() {
   const {
+    prepareImageUpload,
+    setMemos,
+    setMessage,
     editorBody,
     editorTitle,
     handleDownloadImage,
@@ -145,6 +149,15 @@ export function AppImageDetail() {
               </div>
             )}
           </div>
+          {selectedMemo.image_mime_type && (
+            <MemoImageGallery
+              memo={selectedMemo}
+              prepareImage={prepareImageUpload}
+              onUpdated={(updated) => setMemos((current) =>
+                current.map((memo) => (memo.id === updated.id ? updated : memo)))}
+              onMessage={setMessage}
+            />
+          )}
           <ResourceClassificationInsight memo={selectedMemo} />
           <div className="image-detail-toolbar">
             <label>{t("图片分类")}<select aria-label={t("图片分类")} value={selectedMemo.resource_category || ""}

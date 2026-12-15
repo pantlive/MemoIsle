@@ -24,6 +24,9 @@ export const ForgetPanel = lazyComponent(() => import("./ForgetPanel"), <LazyLoa
 export const CategoryTemplatePanel = lazyComponent(() => import("./CategoryTemplatePanel"));
 export const ImageOrganizationPanel = lazyComponent(() => import("./ImageOrganizationPanel"));
 export const WeeklyDigest = lazyComponent(() => import("./WeeklyDigest"));
+export const StoragePanel = lazyComponent(() => import("./StoragePanel"));
+export const ImageDuplicatesDialog = lazyComponent(() => import("./ImageDuplicatesDialog"));
+export const AdminBackupPanel = lazyComponent(() => import("./AdminBackupPanel"));
 // 切到对应视图才需要的组件，同样不进首屏包。
 export const ReviewPanel = lazyComponent(() => import("./ReviewPanel"));
 export const ResourcePreviewDialog = lazyComponent(() => import("./ResourcePreviewDialog"));

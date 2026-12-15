@@ -294,6 +294,159 @@ export interface Memo {
   version: number;
   created_at: string;
   updated_at: string;
+  /** 只有带关键词的列表查询才返回：命中的关键词、来源字段和上下文片段。 */
+  search_match?: MemoSearchMatch | null;
+  /** 多图：按顺序排列，恰好一张封面；旧服务端不返回时视为只有 image_* 那一张。 */
+  images?: MemoImage[];
+}
+
+export type MemoSearchSource =
+  | "title"
+  | "content"
+  | "ocr"
+  | "transcript"
+  | "word"
+  | "summary"
+  | "link"
+  | "tags";
+
+export interface MemoSearchMatch {
+  tokens: string[];
+  sources: MemoSearchSource[];
+  snippets: { source: MemoSearchSource; text: string }[];
+}
+
+export interface MemoImage {
+  id: string;
+  position: number;
+  is_cover: boolean;
+  mime_type: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  sha256: string | null;
+  ocr_text: string | null;
+  ocr_status: string;
+  ocr_error: string | null;
+  ocr_source: string | null;
+  auto_tags: string[];
+}
+
+export type DuplicateKind = "image" | "url" | "word";
+
+export interface DuplicateItem {
+  id: string;
+  type: MemoType;
+  title: string;
+  body_excerpt: string;
+  source_url: string | null;
+  tags: string[];
+  collections: string[];
+  resource_category: string | null;
+  resource_category_label: string | null;
+  resource_categories: string[];
+  word_meaning: string | null;
+  image_size_bytes: number | null;
+  starred: boolean;
+  version: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface DuplicateGroup {
+  kind: DuplicateKind;
+  key: string;
+  count: number;
+  items: DuplicateItem[];
+}
+
+export interface DuplicateGroupList {
+  groups: DuplicateGroup[];
+  total_count: number;
+  counts: Record<DuplicateKind, number>;
+  offset: number;
+  limit: number;
+}
+
+export type DuplicateAction = "merge" | "keep" | "ignore" | "delete";
+
+export interface DuplicateResolveResult {
+  action: DuplicateAction;
+  kept_id: string | null;
+  trashed_ids: string[];
+  deleted_ids: string[];
+}
+
+export type StorageFileKind = "audio" | "image" | "attachment";
+
+export interface StorageLargeFile {
+  kind: StorageFileKind;
+  size_bytes: number;
+  memo_id: string | null;
+  image_id: string | null;
+  forget_item_id: string | null;
+  attachment_id: string | null;
+  title: string;
+  name: string | null;
+  trashed: boolean;
+  version: number | null;
+}
+
+export interface StorageUsage {
+  generated_at: string;
+  total_bytes: number;
+  categories: Record<StorageFileKind, { bytes: number; count: number }>;
+  trash: { bytes: number; count: number; retention_days: number };
+  duplicates: {
+    image_bytes: number;
+    image_group_count: number;
+    attachment_bytes: number;
+    attachment_group_count: number;
+    total_bytes: number;
+  };
+  quota: {
+    quota_bytes: number | null;
+    used_ratio: number | null;
+    warning_ratio: number;
+    warning: "near_limit" | "exceeded" | null;
+  };
+  large_files: StorageLargeFile[];
+}
+
+export type BackupAlertCode =
+  | "not_configured"
+  | "never_backed_up"
+  | "stale"
+  | "verify_failed"
+  | "backup_failed"
+  | "drill_failed";
+
+export interface BackupStatus {
+  configured: boolean;
+  interval_hours: number;
+  keep: number;
+  include_media: boolean;
+  drill_interval_days: number;
+  backup_count: number;
+  last_backup: {
+    name: string;
+    created_at: string | null;
+    size_bytes: number | null;
+    file_count: number | null;
+    missing_keys: string[] | null;
+    verified: boolean | null;
+    verified_at: string | null;
+    verify_error: string | null;
+  } | null;
+  last_failure: { at: string | null; message: string } | null;
+  last_drill: {
+    at: string | null;
+    ok: boolean;
+    message: string | null;
+    backup: string | null;
+    memo_count?: number;
+  } | null;
+  alerts: { code: BackupAlertCode; level: "warning" | "error" }[];
 }
 
 export interface MemoListResponse {
@@ -776,6 +929,9 @@ export interface WeeklySummary {
   inbox_remaining: number;
   top_tags: { tag: string; count: number }[];
   highlights: Memo[];
+  /** 长期未查看的推荐；旧服务端不返回时为空。 */
+  stale_days?: number;
+  stale_recommendations?: Memo[];
 }
 
 export type LedgerKind = "income" | "expense";

@@ -17,6 +17,7 @@ export type AppViewModel = {
   t: (key: MessageKey, params?: MessageParams) => string;
   resourceCategories: ResourceCategoryOption[];
   memos: Memo[];
+  setMemos: Dispatch<SetStateAction<Memo[]>>;
   imageUploadTasks: ImageUploadTask[];
   selectedMemo: Memo | null;
   captureTypeSuggestion: CaptureTypeSuggestion | null;

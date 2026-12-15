@@ -20,6 +20,7 @@ import { imageUploadErrorText } from "../hooks/useImageUpload";
 import { IMAGE_OCR_STATUS_LABELS } from "../hooks/useMemoEditor";
 import { formatImageBytes, imageInfoLabel, imageOcrSourceLabel } from "../imageFiles";
 import {
+  AdminBackupPanel,
   BookmarkImportDialog,
   BrowserHistoryDialog,
   CategoryGenerator,
@@ -27,6 +28,7 @@ import {
   CloudAccountDialog,
   EbookCollectDialog,
   ForgetPanel,
+  ImageDuplicatesDialog,
   ImageOrganizationPanel,
   LedgerPanel,
   LinkHealthDialog,
@@ -36,6 +38,7 @@ import {
   ResourcePreviewDialog,
   ReviewPanel,
   ShortcutHelpDialog,
+  StoragePanel,
   VaultPanel,
   VoiceLevelMeter,
   WeeklyDigest,
@@ -64,6 +67,15 @@ import { useAppView } from "./appView";
 
 export function AppOverlays() {
   const {
+    backupOpen,
+    deferConflict,
+    duplicatesOpen,
+    isAdmin,
+    refreshAfterMaintenance,
+    setBackupOpen,
+    setDuplicatesOpen,
+    setStorageOpen,
+    storageOpen,
     activeType,
     authUser,
     bookmarkImportOpen,
@@ -112,7 +124,6 @@ export function AppOverlays() {
     setBookmarkImportOpen,
     setBrowserHistoryOpen,
     setCloudAccountOpen,
-    setConflictMemo,
     setEbookCollectOpen,
     setHealthCenterOpen,
     setLanguagePreference,
@@ -164,6 +175,16 @@ export function AppOverlays() {
       )}
 
       {shortcutHelpOpen && <ShortcutHelpDialog onClose={closeShortcutHelp} />}
+      {storageOpen && <StoragePanel
+        onClose={() => setStorageOpen(false)}
+        onChanged={refreshAfterMaintenance}
+      />}
+      {duplicatesOpen && <ImageDuplicatesDialog
+        initialKind="all"
+        onClose={() => setDuplicatesOpen(false)}
+        onChanged={refreshAfterMaintenance}
+      />}
+      {backupOpen && isAdmin && <AdminBackupPanel onClose={() => setBackupOpen(false)} />}
 
       {conflictMemo && (
         <div className="dialog-backdrop conflict-backdrop" role="presentation">
@@ -172,7 +193,7 @@ export function AppOverlays() {
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setConflictMemo(null);
+                deferConflict();
               }
             }}
             role="dialog"
@@ -188,7 +209,7 @@ export function AppOverlays() {
                 autoFocus
                 className="icon-button"
                 aria-label={t("稍后处理编辑冲突")}
-                onClick={() => setConflictMemo(null)}
+                onClick={deferConflict}
               ><Icon name="close" size={16} /></button>
             </div>
             <div className="dialog-body">
@@ -197,7 +218,7 @@ export function AppOverlays() {
               </p>
             </div>
             <div className="dialog-actions conflict-actions">
-              <button type="button" className="conflict-later" onClick={() => setConflictMemo(null)}>{t("稍后处理")}</button>
+              <button type="button" className="conflict-later" onClick={deferConflict}>{t("稍后处理")}</button>
               <button type="button" onClick={useServerConflict}>
                 {t("采用服务端版本")}
               </button>

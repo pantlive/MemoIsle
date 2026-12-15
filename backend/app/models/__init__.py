@@ -26,7 +26,13 @@ from app.models.browser import (
 from app.models.folders import BookmarkFolderCategory, BookmarkFolderOverride
 from app.models.forget import ForgetAttachment, ForgetItem
 from app.models.ledger import LedgerEntry, LedgerEntryTag
-from app.models.memo import Memo, MemoDeletion, SyncChangeCounter
+from app.models.memo import (
+    DuplicateIgnore,
+    Memo,
+    MemoDeletion,
+    MemoImage,
+    SyncChangeCounter,
+)
 from app.models.resources import (
     CloudAccount,
     EbookTransferJob,

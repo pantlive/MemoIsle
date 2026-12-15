@@ -67,6 +67,11 @@ import com.memoisle.app.audio.VoiceRecorder
 import com.memoisle.app.audio.VoiceRecording
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.SyncState
+import com.memoisle.app.data.SyncStatusSummary
+import com.memoisle.app.data.failedUploads
+import com.memoisle.app.data.syncStatusSummary
+import com.memoisle.app.sync.WeeklyReminderStore
+import com.memoisle.app.sync.WeeklyReviewReminderScheduler
 import com.memoisle.app.data.TYPE_IDEA
 import com.memoisle.app.data.TYPE_IMAGE
 import com.memoisle.app.data.TYPE_RESOURCE
@@ -108,12 +113,36 @@ fun MemoHomeScreen(
     onLanguageChange: (AppLanguage) -> Unit = {},
     themePreference: ThemePreference = ThemePreference(),
     onThemeChange: (ThemePreference) -> Unit = {},
+    openWeeklyReview: Boolean = false,
+    onWeeklyReviewOpened: () -> Unit = {},
 ) {
     val memos by viewModel.memos.collectAsState()
     val uiState = viewModel.uiState
+    val syncActivity by viewModel.syncActivity.collectAsState()
+    // ViewModel 发起的刷新也算“同步中”，顶栏图标与状态面板保持一致。
+    val syncSummary = remember(memos, syncActivity, uiState.isRefreshing) {
+        memos.syncStatusSummary(syncActivity.copy(isSyncing = syncActivity.isSyncing || uiState.isRefreshing))
+    }
+    val failedUploads = remember(memos) { memos.failedUploads() }
+    val conflictMemos = remember(memos) { memos.filter { it.syncState == SyncState.CONFLICT } }
+    var showSyncPanel by rememberSaveable { mutableStateOf(false) }
+    var showWeeklyReview by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(openWeeklyReview) {
+        if (openWeeklyReview) {
+            showWeeklyReview = true
+            onWeeklyReviewOpened()
+        }
+    }
+    LaunchedEffect(showWeeklyReview) {
+        if (showWeeklyReview) {
+            viewModel.loadWeeklySummary()
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val resources = LocalResources.current
+    val reminderStore = remember(context) { WeeklyReminderStore(context) }
+    var reminderSettings by remember { mutableStateOf(reminderStore.load()) }
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val voiceRecorder = remember { VoiceRecorder(context.applicationContext) }
@@ -682,6 +711,9 @@ fun MemoHomeScreen(
                     isSaving = uiState.isSaving,
                     isExporting = uiState.isExporting,
                     isCheckingUpdate = isCheckingUpdate,
+                    syncSummary = syncSummary,
+                    onShowSyncStatus = { showSyncPanel = true },
+                    onShowWeeklyReview = { showWeeklyReview = true },
                     onShowInbox = {
                         showInbox = true
                         showTrash = false
@@ -697,7 +729,6 @@ fun MemoHomeScreen(
                         selectedMemo = null
                     },
                     onShowRelay = ::openRelay,
-                    onRefresh = viewModel::refresh,
                     onCheckUpdate = onCheckUpdate,
                     onShowLanguage = { showLanguageDialog = true },
                     onShowTheme = { showThemeDialog = true },
@@ -956,6 +987,52 @@ fun MemoHomeScreen(
                 selectedMemo = null
                 resetEditorToServerMemo = null
             },
+        )
+    }
+
+    if (showSyncPanel) {
+        SyncStatusDialog(
+            summary = syncSummary,
+            failedUploads = failedUploads,
+            conflicts = conflictMemos,
+            isCancelling = viewModel.isCancellingUploads,
+            onSyncNow = viewModel::syncNow,
+            onRetry = { ids -> viewModel.retryFailed(ids) },
+            onCancel = { ids -> viewModel.cancelFailed(ids) },
+            onOpenConflict = { memo ->
+                showSyncPanel = false
+                openMemo(memo)
+            },
+            onDismiss = { showSyncPanel = false },
+        )
+    }
+
+    if (showWeeklyReview) {
+        WeeklyReviewDialog(
+            summary = viewModel.weeklySummary,
+            isLoading = viewModel.isLoadingWeeklySummary,
+            error = viewModel.weeklySummaryError,
+            reminder = reminderSettings,
+            onReload = viewModel::loadWeeklySummary,
+            onOpenMemo = { memo ->
+                showWeeklyReview = false
+                // 回顾接口返回的是服务端快照，优先打开本机缓存里同一条，保留本地状态。
+                openMemo(memos.firstOrNull { it.id != null && it.id == memo.id } ?: memo)
+            },
+            onOpenInbox = {
+                showWeeklyReview = false
+                showInbox = true
+                showTrash = false
+                showReview = false
+                showAllMemos = false
+                selectedMemo = null
+            },
+            onSaveReminder = { settings ->
+                reminderStore.save(settings)
+                reminderSettings = settings
+                WeeklyReviewReminderScheduler.schedule(context, reminderStore)
+            },
+            onDismiss = { showWeeklyReview = false },
         )
     }
 

@@ -9,9 +9,11 @@ import {
 
 import {
   createImageMemo,
+  createMemo,
   getMemo,
   listMemos,
   trashMemo,
+  uploadMemoAudio,
   uploadMemoImage,
 } from "../api";
 import {
@@ -25,30 +27,27 @@ import {
   ImageUploadError,
   runImageUploadTask,
   type ImageUploadRecord,
-  type ImageUploadStage,
-  type ImageUploadStatus,
 } from "../imageUploadQueue";
+import {
+  AudioUploadError,
+  audioRecordFromPersisted,
+  createUploadStore,
+  describeUploadReason,
+  persistedFromAudio,
+  runAudioUploadTask,
+  summarizeUploads,
+  type AudioUploadRecord,
+  type UploadStore,
+  type UploadTask,
+} from "../uploadQueue";
 import { describeError } from "../memoListHelpers";
 import type { Memo } from "../types";
 import type { ActiveView } from "../workspaceViews";
 import { t } from "../i18n";
 import { useI18n } from "../I18nProvider";
 
-export interface ImageUploadTask {
-  id: string;
-  name: string;
-  status: ImageUploadStatus;
-  stage: ImageUploadStage;
-  memoId?: string;
-  version?: number;
-  retryable: boolean;
-  /** 失败原因，不含阶段前缀。 */
-  error?: string;
-  /** 取消时清理空条目失败的原因。 */
-  cancelError?: string;
-  /** 自动压缩提示（原大小 → 新大小、尺寸/格式变化）。 */
-  note?: string;
-}
+/** 图片与录音共用的上传任务（见 uploadQueue.ts）；保留旧名兼容拆分后的视图类型。 */
+export type ImageUploadTask = UploadTask;
 
 /** 创建响应丢失后按 client_id 找回图片条目；新建条目排在前面，最多翻 5 页。 */
 async function findImageMemoByClientId(clientId: string): Promise<Memo | null> {
@@ -73,6 +72,7 @@ export function imageUploadErrorText(task: ImageUploadTask): string {
 }
 
 export function useImageUpload(options: {
+  userId: string;
   activeType: ActiveView;
   activeTypeRef: MutableRefObject<ActiveView>;
   setMemos: Dispatch<SetStateAction<Memo[]>>;
@@ -82,6 +82,7 @@ export function useImageUpload(options: {
 }) {
   const { t } = useI18n();
   const {
+    userId,
     activeType,
     activeTypeRef,
     setMemos,
@@ -95,6 +96,14 @@ export function useImageUpload(options: {
   const imageUploadChainRef = useRef<Promise<void>>(Promise.resolve());
   // 保存文件与最新的 memoId、version；排队中的异步回调从这里读，避免闭包里的旧状态。
   const imageUploadRecordsRef = useRef(new Map<string, ImageUploadRecord>());
+  const audioUploadRecordsRef = useRef(new Map<string, AudioUploadRecord>());
+  // 失败的上传任务连同文件存在本机 IndexedDB，刷新或重新登录后可以继续。
+  const uploadStoreRef = useRef<UploadStore | null>(null);
+  const uploadStore = (): UploadStore => {
+    uploadStoreRef.current ??= createUploadStore();
+    return uploadStoreRef.current;
+  };
+  const uploadSummary = summarizeUploads(imageUploadTasks);
   const retryableImageTaskIds = imageUploadTasks
     .filter((task) => task.status === "error" && task.retryable)
     .map((task) => task.id);
@@ -123,8 +132,33 @@ export function useImageUpload(options: {
     const removed = new Set(taskIds);
     for (const taskId of removed) {
       imageUploadRecordsRef.current.delete(taskId);
+      audioUploadRecordsRef.current.delete(taskId);
+      void uploadStore().remove(taskId);
     }
     setImageUploadTasks((current) => current.filter((task) => !removed.has(task.id)));
+  };
+
+  /** 失败的图片任务连同文件存到本机，刷新后还能继续。 */
+  const persistImageFailure = (record: ImageUploadRecord, error: string): void => {
+    if (!record.retryable) {
+      void uploadStore().remove(record.taskId);
+      return;
+    }
+    void uploadStore().put({
+      id: record.taskId,
+      userId,
+      kind: "image",
+      name: record.title,
+      clientId: record.clientId,
+      memoId: record.memoId,
+      version: record.version,
+      stage: record.stage,
+      error,
+      createUncertain: record.createUncertain,
+      createdAt: new Date().toISOString(),
+      blob: record.file,
+      fileName: record.file.name,
+    });
   };
 
   const prepareImageUpload = async (file: File) => {
@@ -180,6 +214,7 @@ export function useImageUpload(options: {
         });
         record.status = "done";
         imageUploadRecordsRef.current.delete(record.taskId);
+        void uploadStore().remove(record.taskId);
         doneCount += 1;
         if (record.prepared?.note) {
           compressedCount += 1;
@@ -199,7 +234,9 @@ export function useImageUpload(options: {
       } catch (error) {
         record.status = "error";
         errorCount += 1;
-        syncImageUploadTask(record, { error: describeImageUploadError(error) });
+        const reason = describeImageUploadError(error);
+        syncImageUploadTask(record, { error: reason });
+        persistImageFailure(record, reason);
       }
     }
     if (doneCount + errorCount === 0) {
@@ -245,6 +282,7 @@ export function useImageUpload(options: {
     setImageUploadTasks((current) => [
       ...records.map((record) => ({
         id: record.taskId,
+        kind: "image" as const,
         name: record.title,
         status: record.status,
         stage: record.stage,
@@ -279,6 +317,7 @@ export function useImageUpload(options: {
     // 排队中的任务留在列表里标记已取消；失败任务清理完直接移除。
     const queued = record.status === "pending";
     const finishCancel = () => {
+      void uploadStore().remove(taskId);
       if (!queued) {
         removeImageUploadTasks([taskId]);
         return;
@@ -302,6 +341,7 @@ export function useImageUpload(options: {
       if (uploaded) {
         record.status = "done";
         imageUploadRecordsRef.current.delete(taskId);
+        void uploadStore().remove(taskId);
         syncImageUploadTask(record, { note: t("图片已经上传成功，收藏已保留。") });
       } else {
         finishCancel();
@@ -313,6 +353,178 @@ export function useImageUpload(options: {
       syncImageUploadTask(record, { cancelError: describeImageUploadError(error) });
     }
   };
+
+  const syncAudioUploadTask = (
+    record: AudioUploadRecord,
+    changes: Partial<UploadTask> = {},
+  ): void => {
+    setImageUploadTasks((current) =>
+      current.map((task) =>
+        task.id === record.taskId
+          ? {
+            ...task,
+            status: record.status,
+            stage: record.stage,
+            memoId: record.memoId,
+            version: record.version,
+            retryable: record.retryable,
+            ...changes,
+          }
+          : task),
+    );
+  };
+
+  const describeAudioUploadError = (error: unknown): string =>
+    describeUploadReason(error instanceof AudioUploadError ? error.reason : error, describeError);
+
+  const uploadAudioRecords = async (records: AudioUploadRecord[]) => {
+    for (const record of records) {
+      if (record.status !== "pending") continue;
+      record.status = "uploading";
+      syncAudioUploadTask(record);
+      try {
+        const uploaded = await runAudioUploadTask(record, {
+          createMemo: (payload, clientId) => createMemo(payload, clientId),
+          uploadMemoAudio,
+          getMemo,
+        });
+        record.status = "done";
+        audioUploadRecordsRef.current.delete(record.taskId);
+        void uploadStore().remove(record.taskId);
+        syncAudioUploadTask(record, { error: undefined });
+        if (activeTypeRef.current === "idea") {
+          setMemos((current) => [uploaded, ...current.filter((memo) => memo.id !== uploaded.id)]);
+        }
+        void refreshMemoCounts();
+        setMessage(t("录音已补传成功。"));
+      } catch (error) {
+        record.status = "error";
+        const reason = describeAudioUploadError(error);
+        syncAudioUploadTask(record, { error: reason });
+        void uploadStore().put(persistedFromAudio(record, userId, reason));
+      }
+    }
+  };
+
+  /** 录音保存失败：放进上传任务，文件留在本机，关掉录音面板也不会丢。 */
+  const queueFailedAudio = (record: AudioUploadRecord, error: unknown) => {
+    record.status = "error";
+    const reason = describeAudioUploadError(error);
+    audioUploadRecordsRef.current.set(record.taskId, record);
+    setImageUploadTasks((current) => [
+      {
+        id: record.taskId,
+        kind: "audio",
+        name: record.name,
+        status: record.status,
+        stage: record.stage,
+        memoId: record.memoId,
+        version: record.version,
+        retryable: record.retryable,
+        error: reason,
+      },
+      ...current.filter((task) => task.id !== record.taskId),
+    ]);
+    void uploadStore().put(persistedFromAudio(record, userId, reason));
+  };
+
+  const retryUploadTasks = (taskIds: string[]) => {
+    const imageIds = taskIds.filter((id) => imageUploadRecordsRef.current.has(id));
+    retryImageUploadTasks(imageIds);
+    const audioRecords = taskIds
+      .map((id) => audioUploadRecordsRef.current.get(id))
+      .filter((record): record is AudioUploadRecord =>
+        record?.status === "error" && record.retryable);
+    if (audioRecords.length === 0) return;
+    for (const record of audioRecords) {
+      record.status = "pending";
+      syncAudioUploadTask(record, { error: undefined, cancelError: undefined });
+    }
+    imageUploadChainRef.current = imageUploadChainRef.current
+      .then(() => uploadAudioRecords(audioRecords))
+      .catch(() => undefined);
+  };
+
+  const cancelUploadTasks = (taskIds: string[]) => {
+    for (const taskId of taskIds) {
+      if (imageUploadRecordsRef.current.has(taskId)) {
+        void handleCancelImageUpload(taskId);
+        continue;
+      }
+      const record = audioUploadRecordsRef.current.get(taskId);
+      if (!record || (record.status !== "pending" && record.status !== "error")) continue;
+      // 录音任务取消只丢弃本机文件；已经建好的文字条目保留，避免丢掉转写内容。
+      if (record.status === "pending") {
+        record.status = "cancelled";
+        syncAudioUploadTask(record);
+        audioUploadRecordsRef.current.delete(taskId);
+        void uploadStore().remove(taskId);
+      } else {
+        removeImageUploadTasks([taskId]);
+      }
+    }
+  };
+
+  const retryAllFailedUploads = () => {
+    retryUploadTasks(
+      imageUploadTasks
+        .filter((task) => task.status === "error" && task.retryable)
+        .map((task) => task.id),
+    );
+  };
+
+  // 恢复上次会话留下的失败上传任务（只在本机保存，按账号区分）。
+  useEffect(() => {
+    let cancelled = false;
+    void uploadStore().list(userId).then((items) => {
+      if (cancelled || items.length === 0) return;
+      const restored: UploadTask[] = [];
+      for (const item of items) {
+        if (imageUploadRecordsRef.current.has(item.id) || audioUploadRecordsRef.current.has(item.id)) {
+          continue;
+        }
+        if (item.kind === "audio") {
+          const record = audioRecordFromPersisted(item);
+          audioUploadRecordsRef.current.set(record.taskId, record);
+        } else {
+          const file = item.blob instanceof File
+            ? item.blob
+            : new File([item.blob], item.fileName || item.name, { type: item.blob.type });
+          imageUploadRecordsRef.current.set(item.id, {
+            taskId: item.id,
+            file,
+            title: item.name,
+            clientId: item.clientId,
+            status: "error",
+            stage: item.stage,
+            memoId: item.memoId,
+            version: item.version,
+            createUncertain: item.createUncertain ?? false,
+            retryable: true,
+          });
+        }
+        restored.push({
+          id: item.id,
+          kind: item.kind,
+          name: item.name,
+          status: "error",
+          stage: item.stage,
+          memoId: item.memoId,
+          version: item.version,
+          retryable: true,
+          error: item.error,
+          restored: true,
+        });
+      }
+      if (restored.length > 0) {
+        setImageUploadTasks((current) => [...current, ...restored]);
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   useEffect(() => {
     if (activeType !== "image") {
@@ -353,5 +565,11 @@ export function useImageUpload(options: {
     retryImageUploadTasks,
     removeImageUploadTasks,
     handleCancelImageUpload,
+    prepareImageUpload,
+    uploadSummary,
+    queueFailedAudio,
+    retryUploadTasks,
+    cancelUploadTasks,
+    retryAllFailedUploads,
   };
 }

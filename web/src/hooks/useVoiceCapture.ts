@@ -20,6 +20,7 @@ import { describeError } from "../memoListHelpers";
 import type { Memo } from "../types";
 import type { ActiveView } from "../workspaceViews";
 import type { VoiceState } from "../appTypes";
+import { createAudioUploadRecord, type AudioUploadRecord } from "../uploadQueue";
 import { t } from "../i18n";
 import { useI18n } from "../I18nProvider";
 
@@ -33,9 +34,18 @@ export function useVoiceCapture(options: {
   setMemos: Dispatch<SetStateAction<Memo[]>>;
   setMessage: Dispatch<SetStateAction<string>>;
   refreshMemoCounts: () => Promise<void>;
+  /** 保存失败的录音转入上传任务，由上传队列负责重试。 */
+  queueFailedAudio: (record: AudioUploadRecord, error: unknown) => void;
 }) {
   const { t } = useI18n();
-  const { activeType, switchType, setMemos, setMessage, refreshMemoCounts } = options;
+  const {
+    activeType,
+    switchType,
+    setMemos,
+    setMessage,
+    refreshMemoCounts,
+    queueFailedAudio,
+  } = options;
   const [voicePanelOpen, setVoicePanelOpen] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [voiceSeconds, setVoiceSeconds] = useState(0);
@@ -551,17 +561,29 @@ export function useVoiceCapture(options: {
     }
     setVoiceState("saving");
     setMessage("");
+    const spokenText = voiceText.trim();
+    // 会议模式把转写放进 transcript 字段，详情页才能按「我 / 对方」展示。
+    const draftPayload = {
+      type: "idea" as const,
+      body: spokenText || (meetingMode ? t("会议记录") : t("语音记录")),
+      transcript: meetingMode && spokenText ? spokenText : null,
+      // 标签是数据标记（isMeetingRecording 据此判断），固定用中文，不随界面语言变化。
+      tags: meetingMode ? ["语音", "会议"] : ["语音"],
+    };
+    // 先生成任务记录：client_id 固定，失败转入上传任务重试时不会重复建条目。
+    const audioRecord = createAudioUploadRecord({
+      name: meetingMode ? t("会议录音") : t("语音灵感"),
+      blob: voiceBlob,
+      durationMs: voiceSeconds * 1_000,
+      ...draftPayload,
+      draft: voiceDraftMemo,
+    });
     try {
-      const spokenText = voiceText.trim();
-      // 会议模式把转写放进 transcript 字段，详情页才能按「我 / 对方」展示。
-      const draft = voiceDraftMemo ?? await createMemo({
-        type: "idea",
-        body: spokenText || (meetingMode ? t("会议记录") : t("语音记录")),
-        transcript: meetingMode && spokenText ? spokenText : null,
-        // 标签是数据标记（isMeetingRecording 据此判断），固定用中文，不随界面语言变化。
-        tags: meetingMode ? ["语音", "会议"] : ["语音"],
-      });
+      const draft = voiceDraftMemo ?? await createMemo(draftPayload, audioRecord.clientId);
       setVoiceDraftMemo(draft);
+      audioRecord.memoId = draft.id;
+      audioRecord.version = draft.version;
+      audioRecord.stage = "upload";
       const uploaded = await uploadMemoAudio(
         draft.id,
         draft.version,
@@ -582,8 +604,11 @@ export function useVoiceCapture(options: {
           : t("语音灵感已保存，可在详情中播放并下载。"),
       );
     } catch (error) {
-      setVoiceState("ready");
-      setMessage(describeError(error));
+      // 录音转入上传任务，文件存在本机，可在顶栏同步状态或图片页的任务列表里重试。
+      queueFailedAudio(audioRecord, error);
+      setVoicePanelOpen(false);
+      resetVoiceCapture();
+      setMessage(t("录音保存失败：{reason}。已放入上传任务，可稍后重试。", { reason: describeError(error) }));
     }
   };
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.memo_deletion_service import record_memo_deletion
-from app.models import Memo
+from app.models import Memo, MemoImage
 from app.schemas import MemoStatus, MemoType
 import app.service as service
 
@@ -30,6 +30,7 @@ def _delete_memo_files(
     memo: Memo,
     audio_directory: Path,
     image_directory: Path,
+    extra_image_names: tuple[str, ...] = (),
 ) -> None:
     """永久删除时同时移除服务端保存的录音和图片文件。"""
 
@@ -40,6 +41,7 @@ def _delete_memo_files(
     image_names = {
         memo.image_storage_name,
         memo.image_thumbnail_storage_name,
+        *extra_image_names,
     }
     image_paths = [image_directory / name for name in image_names if name]
 
@@ -132,6 +134,7 @@ def _delete_trash_snapshots(
     """按快照版本删除一批回收站条目，统一提交后再清理附件。"""
 
     deleted: list[Memo] = []
+    image_names: dict[str, tuple[str, ...]] = {}
     for memo in memos:
         result = session.execute(
             delete(Memo)
@@ -145,6 +148,25 @@ def _delete_trash_snapshots(
         )
         # 已被并发还原或修改的条目直接跳过；不能回滚，否则同批删除会一起撤销。
         if result.rowcount == 1:
+            # SQLite 未开启外键约束，图片行要显式删除，文件在提交后一起清理。
+            image_names[memo.id] = tuple(
+                session.scalars(
+                    select(MemoImage.storage_name).where(MemoImage.memo_id == memo.id)
+                ).all()
+            ) + tuple(
+                name
+                for name in session.scalars(
+                    select(MemoImage.thumbnail_storage_name).where(
+                        MemoImage.memo_id == memo.id,
+                    )
+                ).all()
+                if name
+            )
+            session.execute(
+                delete(MemoImage)
+                .where(MemoImage.memo_id == memo.id)
+                .execution_options(synchronize_session=False)
+            )
             record_memo_deletion(session, memo)
             deleted.append(memo)
     if not deleted:
@@ -153,7 +175,9 @@ def _delete_trash_snapshots(
         session.expunge(memo)
     session.commit()
     for memo in deleted:
-        _delete_memo_files(memo, audio_directory, image_directory)
+        _delete_memo_files(
+            memo, audio_directory, image_directory, image_names.get(memo.id, ()),
+        )
     return len(deleted)
 
 

@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 每周回顾提醒：Android 13 起需要用户授权才能发通知，只在开启提醒时申请。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 自动更新：下载新版 APK 后交给系统安装器，由用户确认安装。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

@@ -51,6 +51,9 @@ export function useMemoList(options: {
   const [currentResultCount, setCurrentResultCount] = useState(0);
   const [trashTotalCount, setTrashTotalCount] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>("loading");
+  // 顶栏同步状态：最近一次成功拉取列表的时间和最近一次失败原因。
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   // 网页收藏有自己的搜索框，输入时留在当前视图，不再跳回「全部」。
@@ -156,10 +159,13 @@ export function useMemoList(options: {
       setCurrentResultCount(response.total_count);
       if (trashView) setTrashTotalCount(allTrash?.total_count ?? response.total_count);
       setLoadState("ready");
+      setLastSyncedAt(new Date());
+      setLastSyncError(null);
     } catch (error) {
       if (requestId !== loadRequestRef.current) {
         return;
       }
+      setLastSyncError(describeError(error));
       // 静默轮询失败时保留现有内容，避免网络波动导致页面闪烁。
       if (showLoading) {
         setMessage(describeError(error));
@@ -248,6 +254,8 @@ export function useMemoList(options: {
     trashTotalCount,
     setTrashTotalCount,
     loadState,
+    lastSyncedAt,
+    lastSyncError,
     searchQuery,
     setSearchQuery,
     debouncedQuery,

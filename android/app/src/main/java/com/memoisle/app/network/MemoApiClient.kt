@@ -29,7 +29,9 @@ import com.memoisle.app.data.SyncState
 import com.memoisle.app.data.TYPE_IMAGE
 import com.memoisle.app.data.TYPE_RESOURCE
 import com.memoisle.app.data.TYPE_WORD
+import com.memoisle.app.data.WeeklySummary
 import com.memoisle.app.data.normalizeImageMimeType
+import com.memoisle.app.data.parseMemoImages
 import com.memoisle.app.ui.HasUiText
 import com.memoisle.app.ui.UiText
 import com.memoisle.app.ui.UiTextException
@@ -519,6 +521,10 @@ class MemoApiClient(baseUrl: String) {
         }
         return execute("PATCH", "review-settings", body).toReviewSettings()
     }
+
+    /** 每周回顾：与 Web 共用同一个汇总接口，包含长期未查看推荐。 */
+    fun getWeeklySummary(): WeeklySummary =
+        WeeklySummary.fromJson(execute("GET", "review/weekly-summary")) { item -> item.toMemo() }
 
     fun skipReview(memo: Memo): Memo {
         val remoteId = (memo.id ?: throw UiTextException(UiText.res(R.string.error_skip_needs_sync)))
@@ -1409,5 +1415,6 @@ private fun JSONObject.toMemo(): Memo {
         updatedAt = getString("updated_at"),
         syncState = SyncState.SYNCED,
         deletedAt = if (isNull("deleted_at")) null else optString("deleted_at").ifBlank { null },
+        images = parseMemoImages(optJSONArray("images")),
     )
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Inbox
@@ -14,7 +15,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Badge
@@ -38,6 +38,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.memoisle.app.R
+import com.memoisle.app.data.SyncStatusSummary
 
 /** 顶栏右侧：收件箱（带待整理数）、同步，以及收纳回收站、检查更新、导出和退出的菜单。 */
 @Composable
@@ -50,10 +51,12 @@ internal fun TopBarActions(
     isSaving: Boolean,
     isExporting: Boolean,
     isCheckingUpdate: Boolean,
+    syncSummary: SyncStatusSummary,
+    onShowSyncStatus: () -> Unit,
+    onShowWeeklyReview: () -> Unit,
     onShowInbox: () -> Unit,
     onShowTrash: () -> Unit,
     onShowRelay: () -> Unit,
-    onRefresh: () -> Unit,
     onCheckUpdate: () -> Unit,
     onShowLanguage: () -> Unit,
     onShowTheme: () -> Unit,
@@ -77,13 +80,7 @@ internal fun TopBarActions(
         }
     }
     RelayTopBarAction(relayUnreadCount, onShowRelay)
-    IconButton(onClick = onRefresh, enabled = !isRefreshing) {
-        if (isRefreshing) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
-        } else {
-            Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.home_sync))
-        }
-    }
+    SyncStatusAction(summary = syncSummary, onClick = onShowSyncStatus)
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { menuOpen = true }) {
@@ -109,6 +106,14 @@ internal fun TopBarActions(
                     },
                 )
             }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.weekly_title)) },
+                leadingIcon = { Icon(Icons.Outlined.DateRange, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onShowWeeklyReview()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.language_menu)) },
                 leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },

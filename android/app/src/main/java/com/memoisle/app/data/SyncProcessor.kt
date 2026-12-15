@@ -117,7 +117,7 @@ internal class SyncProcessor(
                         database.upsert(buildConflictMemo(memo, error.current))
                     }
                 } else if (writeIfActive(expectedUserId) {
-                    database.updateSyncState(memo.clientId, SyncState.FAILED)
+                    database.updateSyncState(memo.clientId, SyncState.FAILED, syncFailureCodeFor(error))
                 }) {
                     // 原图丢失无法靠重试恢复，不让后台任务无限重试。
                     hasRetryableFailure = hasRetryableFailure ||

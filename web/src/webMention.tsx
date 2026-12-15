@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { BrowserOpenTab } from "./types";
+import HighlightedText from "./HighlightedText";
 import { sourceHost } from "./webUrl";
 
 /** 收藏输入框里的「@网页」：从浏览器打开的标签页中挑选。 */
@@ -26,19 +27,8 @@ export function highlightMentionMatch(text: string, query: string): ReactNode {
   if (!needle) {
     return text;
   }
-  const index = text.toLowerCase().indexOf(needle.toLowerCase());
-  if (index < 0) {
-    return text;
-  }
-  return (
-    <>
-      {text.slice(0, index)}
-      <mark className="capture-command-mark">
-        {text.slice(index, index + needle.length)}
-      </mark>
-      {text.slice(index + needle.length)}
-    </>
-  );
+  // 与搜索结果共用高亮逻辑：多个关键词同时高亮，特殊字符按字面匹配。
+  return <HighlightedText text={text} tokens={[needle]} className="capture-command-mark" />;
 }
 
 // 判断地址是否为 MemoIsle 本站页面，一键收藏时需跳过自身标签页。

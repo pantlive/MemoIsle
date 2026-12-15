@@ -72,6 +72,8 @@ export function useMemoEditor(options: {
   const [editorExample, setEditorExample] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [conflictMemo, setConflictMemo] = useState<Memo | null>(null);
+  // 编辑冲突选择「稍后处理」后仍记在同步状态里，可从顶栏重新打开。
+  const [deferredConflict, setDeferredConflict] = useState<Memo | null>(null);
   const [showWordAnswer, setShowWordAnswer] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [audioUrl, setAudioUrl] = useState("");
@@ -325,6 +327,7 @@ export function useMemoEditor(options: {
     setEditorPhonetic(savedDraft?.phonetic ?? memo.word_phonetic ?? "");
     setEditorExample(savedDraft?.example ?? memo.word_example ?? "");
     setConflictMemo(null);
+    setDeferredConflict(null);
     setShowWordAnswer(false);
     setSaveState("idle");
     // 固定编辑基准，避免后台刷新 memos 导致 version 漂移。
@@ -419,12 +422,23 @@ export function useMemoEditor(options: {
     }
   };
 
+  const deferConflict = () => {
+    setDeferredConflict(conflictMemo);
+    setConflictMemo(null);
+  };
+
+  const reopenDeferredConflict = () => {
+    setConflictMemo(deferredConflict);
+    setDeferredConflict(null);
+  };
+
   const keepLocalConflict = () => {
     // 用户选择以本地内容覆盖：基准改成服务端当前版本，否则再次保存仍会 409。
     if (conflictMemo) {
       editorBaseVersionRef.current = conflictMemo.version;
     }
     setConflictMemo(null);
+    setDeferredConflict(null);
     setSaveState("idle");
     setMessage(t("已保留本地修改，请确认内容后再次保存。"));
   };
@@ -457,6 +471,7 @@ export function useMemoEditor(options: {
     );
     setShowWordAnswer(false);
     setConflictMemo(null);
+    setDeferredConflict(null);
     setSaveState("idle");
     setMessage(t("已采用服务端版本。"));
   };
@@ -662,6 +677,9 @@ export function useMemoEditor(options: {
     setSaveState,
     conflictMemo,
     setConflictMemo,
+    deferredConflict,
+    deferConflict,
+    reopenDeferredConflict,
     showWordAnswer,
     setShowWordAnswer,
     reviewing,

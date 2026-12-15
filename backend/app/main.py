@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import router
+from app.backup_schedule_service import backup_schedule_loop
 from app.bookmark_service import run_pending_bookmark_imports
 from app.config import Settings
 from app.database import Database
@@ -84,6 +85,9 @@ def create_app(
                 resolved_settings,
             )
         )
+        backup_task = asyncio.create_task(
+            backup_schedule_loop(resolved_settings, stop_event),
+        )
         if resolved_settings.resource_health_monitor_enabled:
             monitor_task = asyncio.create_task(
                 link_health_monitor_loop(
@@ -105,6 +109,7 @@ def create_app(
             await image_ocr_recovery_task
             await ebook_recovery_task
             await relay_purge_task
+            await backup_task
             relay_hub.clear()
             resolved_database.dispose()
 

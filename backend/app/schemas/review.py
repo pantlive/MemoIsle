@@ -189,6 +189,9 @@ class WeeklySummaryResponse(BaseModel):
     inbox_remaining: int = Field(ge=0)
     top_tags: list[WeeklyTagCount]
     highlights: list[MemoRead]
+    # 长期未查看的推荐：最近一次打开、复习或修改都早于 stale_days 天。
+    stale_days: int = 60
+    stale_recommendations: list[MemoRead] = Field(default_factory=list)
 
 
 class RandomMemoResponse(BaseModel):

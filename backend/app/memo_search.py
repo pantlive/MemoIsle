@@ -253,3 +253,94 @@ def relevance_order(tokens: list[str], escape_like_pattern) -> list[ColumnElemen
     return [
         case((memo_search.c.title.like(pattern, escape="\\"), 0), else_=1).asc(),
     ]
+
+
+# ---------------------------------------------------------------------------
+# 搜索结果高亮：命中来源与上下文片段
+# ---------------------------------------------------------------------------
+
+# 片段在命中位置前后各保留的字符数。
+SNIPPET_CONTEXT = 36
+MAX_SNIPPETS = 3
+# 命中来源 → 依次检查的条目字段。标题单独处理，不出片段（列表已直接高亮标题）。
+MATCH_SOURCES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("content", ("body",)),
+    ("ocr", ("image_ocr_text",)),
+    ("transcript", ("transcript",)),
+    ("word", ("word_meaning", "word_example")),
+    (
+        "summary",
+        ("resource_ai_summary", "resource_description", "resource_page_title"),
+    ),
+    ("link", ("source_url", "source_title")),
+)
+_TAG_ATTRIBUTES = ("tags", "resource_auto_tags", "image_auto_tags")
+
+
+def _token_pattern(tokens: list[str]):
+    import re
+
+    cleaned = sorted({token for token in tokens if token}, key=len, reverse=True)
+    if not cleaned:
+        return None
+    return re.compile("|".join(re.escape(token) for token in cleaned), re.IGNORECASE)
+
+
+def build_snippet(value: str, pattern, context: int = SNIPPET_CONTEXT) -> str | None:
+    """取第一处命中前后的上下文，压缩空白，两端截断时加省略号。"""
+
+    match = pattern.search(value)
+    if match is None:
+        return None
+    start = max(match.start() - context, 0)
+    end = min(match.end() + context, len(value))
+    snippet = " ".join(value[start:end].split())
+    if start > 0:
+        snippet = "…" + snippet
+    if end < len(value):
+        snippet = snippet + "…"
+    return snippet
+
+
+def build_search_match(memo: object, tokens: list[str]) -> dict[str, object] | None:
+    """计算条目命中了哪些字段、命中了哪些关键词，以及正文等处的上下文片段。"""
+
+    pattern = _token_pattern(tokens)
+    if pattern is None:
+        return None
+    sources: list[str] = []
+    snippets: list[dict[str, str]] = []
+    matched: set[str] = set()
+
+    def collect(text: str) -> bool:
+        found = pattern.findall(text)
+        matched.update(item.casefold() for item in found)
+        return bool(found)
+
+    title = getattr(memo, "title", None) or ""
+    if title and collect(title):
+        sources.append("title")
+    for source, attributes in MATCH_SOURCES:
+        for attribute in attributes:
+            value = getattr(memo, attribute, None)
+            if not isinstance(value, str) or not value or not collect(value):
+                continue
+            if source not in sources:
+                sources.append(source)
+                if len(snippets) < MAX_SNIPPETS:
+                    snippet = build_snippet(value, pattern)
+                    if snippet:
+                        snippets.append({"source": source, "text": snippet})
+            break
+    for attribute in _TAG_ATTRIBUTES:
+        values = getattr(memo, attribute, None) or []
+        if isinstance(values, list) and any(
+            isinstance(item, str) and collect(item) for item in values
+        ):
+            if "tags" not in sources:
+                sources.append("tags")
+    return {
+        "tokens": [token for token in tokens if token.casefold() in matched],
+        "sources": sources,
+        "snippets": snippets,
+    }

@@ -5,6 +5,7 @@ import {
   ApiError,
   clearAccessToken,
   getAccessToken,
+  request,
 } from "./client";
 import { createMemo } from "./memos";
 
@@ -86,10 +87,82 @@ export async function uploadMemoImage(
   file: File | Blob,
   expectedVersion: number,
 ): Promise<UploadedImage> {
+  return postImageBytes(`/memos/${memoId}/image`, file, expectedVersion);
+}
+
+/** 多图：给图片收藏追加一张；没有图片时这张成为封面。 */
+export async function appendMemoImage(
+  memoId: string,
+  file: File | Blob,
+  expectedVersion: number,
+): Promise<UploadedImage> {
+  return postImageBytes(`/memos/${memoId}/images`, file, expectedVersion);
+}
+
+export async function deleteMemoImage(
+  memoId: string,
+  imageId: string,
+  expectedVersion: number,
+): Promise<Memo> {
+  return request<Memo>(
+    `/memos/${memoId}/images/${imageId}?expected_version=${expectedVersion}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 调整图片顺序或封面，两项都可以只传一项。 */
+export async function reorderMemoImages(
+  memoId: string,
+  expectedVersion: number,
+  changes: { order?: string[]; coverId?: string },
+): Promise<Memo> {
+  return request<Memo>(`/memos/${memoId}/images/order`, {
+    method: "PUT",
+    body: JSON.stringify({
+      expected_version: expectedVersion,
+      ...(changes.order ? { order: changes.order } : {}),
+      ...(changes.coverId ? { cover_id: changes.coverId } : {}),
+    }),
+  });
+}
+
+/** 读取多图里某一张的缩略图或原图，返回对象 URL。 */
+export async function loadMemoImageItemUrl(
+  memoId: string,
+  imageId: string,
+  variant: "thumbnail" | "original" = "thumbnail",
+): Promise<string> {
+  const accessToken = getAccessToken();
+  const suffix = variant === "original" ? "" : "/thumbnail";
+  const response = await fetch(`${API_BASE_URL}/memos/${memoId}/images/${imageId}${suffix}`, {
+    headers: {
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    throw new ApiError(
+      variant === "original"
+        ? t("原图读取失败（{status}）", { status: response.status })
+        : t("缩略图读取失败（{status}）", { status: response.status }),
+      response.status,
+    );
+  }
+  return URL.createObjectURL(await response.blob());
+}
+
+async function postImageBytes(
+  path: string,
+  file: File | Blob,
+  expectedVersion: number,
+): Promise<UploadedImage> {
   // 图片接口接收原始二进制，不使用 multipart。
   const accessToken = getAccessToken();
   const response = await fetch(
-    `${API_BASE_URL}/memos/${memoId}/image?expected_version=${expectedVersion}`,
+    `${API_BASE_URL}${path}?expected_version=${expectedVersion}`,
     {
       method: "POST",
       headers: {

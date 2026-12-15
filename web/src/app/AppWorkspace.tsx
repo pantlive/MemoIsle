@@ -9,6 +9,8 @@ import QuickAccess from "../QuickAccess";
 import ResourceClassificationInsight from "../ResourceClassificationInsight";
 import { ResourceLinkGlyph } from "../ResourceIcon";
 import SpeechPronunciation from "../SpeechPronunciation";
+import SyncStatusIndicator from "../SyncStatusIndicator";
+import UploadQueuePanel from "../UploadQueuePanel";
 import WordPronunciation from "../WordPronunciation";
 import { isMeetingRecording } from "../audioFiles";
 import {
@@ -66,6 +68,22 @@ import { useAppView } from "./appView";
 
 export function AppWorkspace() {
   const {
+    cancelUploadTasks,
+    conflictCount,
+    deferredConflict,
+    isAdmin,
+    lastSyncError,
+    lastSyncedAt,
+    online,
+    reopenDeferredConflict,
+    retryAllFailedUploads,
+    retryUploadTasks,
+    setBackupOpen,
+    setDuplicatesOpen,
+    setStorageOpen,
+    syncNow,
+    syncState,
+    uploadSummary,
     activeType,
     applyCaptureTypeSuggestion,
     applyWordLookup,
@@ -97,9 +115,7 @@ export function AppWorkspace() {
     effectiveClassificationCount,
     enterWordCapture,
     fillWordFromClipboard,
-    finishedImageTaskIds,
     forgetOpen,
-    handleCancelImageUpload,
     handleCaptureBodyChange,
     handleCreate,
     handleExport,
@@ -177,8 +193,6 @@ export function AppWorkspace() {
     resourceSearchRef,
     resourceStarredOnly,
     resourceViewMode,
-    retryImageUploadTasks,
-    retryableImageTaskIds,
     reviewBusy,
     reviewDueCount,
     reviewFilter,
@@ -279,7 +293,24 @@ export function AppWorkspace() {
               ><Icon name="close" size={16} /></button>
             )}
           </div>
-          <span className="sync-status"><span className="sync-dot" />{t(" 已同步")}</span>
+          <SyncStatusIndicator
+            state={syncState}
+            lastSyncedAt={lastSyncedAt}
+            lastError={lastSyncError}
+            uploads={uploadSummary}
+            conflicts={conflictCount}
+            online={online}
+            onSyncNow={syncNow}
+            onRetryFailed={retryAllFailedUploads}
+            onResolveConflict={deferredConflict ? reopenDeferredConflict : undefined}
+          >
+            <UploadQueuePanel
+              tasks={imageUploadTasks}
+              onRetry={retryUploadTasks}
+              onCancel={cancelUploadTasks}
+              onRemove={removeImageUploadTasks}
+            />
+          </SyncStatusIndicator>
           <button
             type="button"
             className="top-bar-button theme-toggle"
@@ -334,6 +365,9 @@ export function AppWorkspace() {
               onImportLibrary={() => libraryImportInputRef.current?.click()}
               onImportWords={() => wordImportInputRef.current?.click()}
               onExport={(format) => void handleExport(format)}
+              onOpenStorage={() => setStorageOpen(true)}
+              onOpenDuplicates={() => setDuplicatesOpen(true)}
+              onOpenBackup={isAdmin ? () => setBackupOpen(true) : undefined}
             />
           </div>
           <button
@@ -573,83 +607,12 @@ export function AppWorkspace() {
                   {t("支持 PNG、JPEG、WebP、GIF，单张不超过 20 MB，可一次选择多张。")}
                 </span>
               </div>
-              {imageUploadTasks.length > 0 && (
-                <>
-                  {(retryableImageTaskIds.length > 0 || finishedImageTaskIds.length > 0) && (
-                    <div className="image-upload-toolbar">
-                      {retryableImageTaskIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="image-upload-action"
-                          onClick={() => retryImageUploadTasks(retryableImageTaskIds)}
-                        >
-                          {t("全部重试（{count}）", { count: retryableImageTaskIds.length })}
-                        </button>
-                      )}
-                      {finishedImageTaskIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="image-upload-action"
-                          onClick={() => removeImageUploadTasks(finishedImageTaskIds)}
-                        >
-                          {t("清除已完成")}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <ul className="image-upload-list">
-                    {imageUploadTasks.map((task) => (
-                      <li className={`image-upload-item ${task.status}`} key={task.id}>
-                        <span className="image-upload-name">{task.name}</span>
-                        <span className="image-upload-state" role={task.status === "error" ? "alert" : undefined}>
-                          {task.status === "pending" && t("等待上传")}
-                          {task.status === "uploading" && t("正在上传…")}
-                          {task.status === "done" && t("已收藏")}
-                          {task.status === "cancelling" && t("正在取消…")}
-                          {task.status === "cancelled" && t("已取消")}
-                          {task.status === "error" && imageUploadErrorText(task)}
-                        </span>
-                        {task.note && (
-                          <span className="image-upload-note">{task.note}</span>
-                        )}
-                        {(task.status === "pending" || task.status === "error") && (
-                          <span className="image-upload-actions">
-                            {task.status === "error" && task.retryable && (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("重试上传 {name}", { name: task.name })}
-                                onClick={() => retryImageUploadTasks([task.id])}
-                              >
-                                {t("重试")}
-                              </button>
-                            )}
-                            {task.status === "error" && !task.retryable ? (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("移除上传任务 {name}", { name: task.name })}
-                                onClick={() => removeImageUploadTasks([task.id])}
-                              >
-                                {t("移除")}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("取消上传 {name}", { name: task.name })}
-                                onClick={() => void handleCancelImageUpload(task.id)}
-                              >
-                                {t("取消")}
-                              </button>
-                            )}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              <UploadQueuePanel
+                tasks={imageUploadTasks}
+                onRetry={retryUploadTasks}
+                onCancel={cancelUploadTasks}
+                onRemove={removeImageUploadTasks}
+              />
             </section>
           )}
 

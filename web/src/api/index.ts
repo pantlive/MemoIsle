@@ -46,9 +46,13 @@ export {
 export type { MemoListFilters, ResourceOpenStats } from "./memos";
 
 export {
+  appendMemoImage,
   createImageMemo,
+  deleteMemoImage,
   loadMemoAudioUrl,
+  loadMemoImageItemUrl,
   loadMemoImageUrl,
+  reorderMemoImages,
   uploadMemoAudio,
   uploadMemoImage,
 } from "./uploads";
@@ -198,3 +202,16 @@ export {
   testModelConnection,
   verifyCloudAccount,
 } from "./settings";
+
+export {
+  cleanupStorage,
+  clearIgnoredDuplicates,
+  getAdminProfile,
+  getBackupStatus,
+  getStorageUsage,
+  listDuplicateGroups,
+  resolveDuplicateGroup,
+  runBackupNow,
+  runRestoreDrill,
+  verifyLatestBackup,
+} from "./maintenance";

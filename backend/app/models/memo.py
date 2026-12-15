@@ -20,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.models.base import enum_values, utc_now
@@ -355,6 +355,76 @@ class Memo(Base):
         nullable=False,
         default=utc_now,
         onupdate=utc_now,
+    )
+    # 多图附件；封面图同时镜像在上面的 image_* 字段里。
+    images: Mapped[list[MemoImage]] = relationship(
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="MemoImage.position",
+    )
+
+
+class MemoImage(Base):
+    """收藏条目的一张图片。一条收藏可以挂多张图片，每张单独 OCR。
+
+    条目上的 ``image_*`` 字段继续保留，镜像封面图，旧客户端只认这一张照常可用。
+    """
+
+    __tablename__ = "memo_image"
+    __table_args__ = (
+        Index("ix_memo_image_memo_position", "memo_id", "position"),
+        Index("ix_memo_image_user_sha256", "user_id", "sha256"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    memo_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("memo.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_cover: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    storage_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    thumbnail_storage_name: Mapped[str | None] = mapped_column(
+        String(100), nullable=True,
+    )
+    mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_status: Mapped[str] = mapped_column(String(30), nullable=False, default="none")
+    ocr_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ocr_source: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    auto_tags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    ocr_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now,
+    )
+
+
+class DuplicateIgnore(Base):
+    """用户标记为「不是重复」的重复组，之后不再出现在重复整理里。
+
+    ``key_hash`` 是类型内分组键（图片哈希、规范网址、单词原形）的 SHA-256，
+    网址可能很长，用哈希保证唯一约束可用。
+    """
+
+    __tablename__ = "duplicate_ignore"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "key_hash", name="uq_duplicate_ignore_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now,
     )
 
 

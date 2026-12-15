@@ -17,6 +17,7 @@ import {
 } from "./appRoute";
 import {
   downloadUserData,
+  getAdminProfile,
   getLinkHealthCenter,
   getMemo,
   getMemoCounts,
@@ -29,6 +30,7 @@ import {
   setQuickAccessHidden,
 } from "./api";
 import type { DataExportFormat } from "./api";
+import { deriveSyncState } from "./syncStatus";
 import { useImageUpload } from "./hooks/useImageUpload";
 import { useMemoBatch } from "./hooks/useMemoBatch";
 import { useMemoCapture } from "./hooks/useMemoCapture";
@@ -106,6 +108,12 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     isStandaloneView(initialRoute.view) ? "all" : initialRoute.view,
   );
   const [message, setMessage] = useState("");
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [online, setOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine !== false);
   const [resourceCategoryFilter, setResourceCategoryFilter] = useState<
     ResourceCategory | ""
   >("");
@@ -388,6 +396,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   });
 
   const imageUpload = useImageUpload({
+    userId: authUser.id,
     activeType,
     activeTypeRef,
     setMemos: list.setMemos,
@@ -402,6 +411,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setMemos: list.setMemos,
     setMessage,
     refreshMemoCounts,
+    queueFailedAudio: imageUpload.queueFailedAudio,
   });
 
   const batch = useMemoBatch(list.loadCurrentMemos);
@@ -484,6 +494,48 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       void loadQuickAccess();
     }
   }, [activeType, memoCounts, loadQuickAccess]);
+
+  // 管理员白名单由服务端决定；读取失败时按非管理员处理。
+  useEffect(() => {
+    let cancelled = false;
+    void getAdminProfile()
+      .then((profile) => { if (!cancelled) setIsAdmin(profile.is_admin); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [authUser.id]);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    const reconnect = () => {
+      update();
+      void list.loadCurrentMemosRef.current(false);
+    };
+    window.addEventListener("online", reconnect);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("offline", update);
+    };
+  }, [list.loadCurrentMemosRef]);
+
+  const syncNow = () => {
+    void refreshMemoCounts();
+    void list.loadCurrentMemosRef.current(false);
+  };
+
+  const refreshAfterMaintenance = () => {
+    void refreshMemoCounts();
+    void list.loadCurrentMemosRef.current(false);
+  };
+
+  const conflictCount = editor.conflictMemo || editor.deferredConflict ? 1 : 0;
+  const syncState = deriveSyncState({
+    busy: list.loadState === "loading" || editor.saveState === "saving",
+    lastError: list.lastSyncError,
+    uploads: imageUpload.uploadSummary,
+    conflicts: conflictCount,
+    online,
+  });
 
   const handleExport = async (format: DataExportFormat): Promise<void> => {
     if (isExporting || isImporting) {
@@ -958,6 +1010,18 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     wordImportInputRef,
     libraryImportInputRef,
     memoRowActions,
+    storageOpen,
+    setStorageOpen,
+    duplicatesOpen,
+    setDuplicatesOpen,
+    backupOpen,
+    setBackupOpen,
+    isAdmin,
+    online,
+    syncNow,
+    syncState,
+    conflictCount,
+    refreshAfterMaintenance,
     ...list,
     ...batch,
     ...review,
