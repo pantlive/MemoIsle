@@ -13,7 +13,7 @@ import {
 const manifest = JSON.parse(
   await readFile(new URL("../manifest.json", import.meta.url), "utf8"),
 );
-const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
+const config = await readFile(new URL("../lib/config.js", import.meta.url), "utf8");
 const web = new URL("https://memo.example.com/");
 const api = new URL("https://api.example.com/api/v1");
 
@@ -27,7 +27,7 @@ test("商店版只信任正式 Web 地址，去掉本机开发地址", () => {
 });
 
 test("商店版默认地址换成正式地址", () => {
-  const result = storeBackground(background, web, api);
+  const result = storeBackground(config, web, api);
   assert.match(result, /apiBaseUrl: "https:\/\/api\.example\.com\/api\/v1"/);
   assert.match(result, /webBaseUrl: "https:\/\/memo\.example\.com\/"/);
   assert.doesNotMatch(result, /webBaseUrl: "http:\/\/localhost:5173\/"/);

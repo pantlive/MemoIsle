@@ -1,0 +1,1179 @@
+/* 安装包下载在登录页和设置中始终可见，方便手机直接安装。 */
+.auth-android-download,
+.android-download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.auth-android-download {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  color: var(--text);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .extension-download-button,
+  .android-download-button,
+  .compact-new {
+      display: none;
+    }
+  .review-card h2 {
+      font-size: 22px;
+    }
+  .review-interval-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  .web-attachment-help {
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+  .web-attachment-help-actions {
+      width: 100%;
+      justify-content: flex-end;
+    }
+  .capture-footer {
+      align-items: stretch;
+      flex-wrap: wrap;
+    }
+  .capture-card:not(:focus-within):not(.has-content) {
+      grid-template-columns: 1fr;
+    }
+  .resource-fields,
+    .word-fields {
+      grid-template-columns: 1fr;
+    }
+  .image-grid {
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 10px;
+    }
+  .image-card-media {
+      height: 110px;
+    }
+  .image-detail-toolbar {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+  .bookmark-dialog {
+      max-height: calc(100vh - 24px);
+      padding: 20px 16px;
+    }
+  .bookmark-dialog.dialog-shell {
+      padding: 0;
+    }
+  .resource-preview-dialog.dialog-shell {
+      padding: 0;
+    }
+  .health-dialog {
+      max-height: calc(100vh - 24px);
+      padding: 20px 16px;
+    }
+  .health-dialog.dialog-shell {
+      padding: 0;
+    }
+  .dialog-shell .dialog-header,
+    .dialog-shell .dialog-body,
+    .dialog-shell .dialog-error {
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+  .history-dialog.dialog-shell {
+      padding: 0;
+    }
+  .image-duplicates-dialog .dialog-actions {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  .image-duplicates-dialog .dialog-actions > span {
+      margin-right: 0;
+    }
+  .health-summary {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  .health-settings-heading,
+    .health-settings-fields {
+      align-items: stretch;
+      flex-direction: column;
+    }
+  .health-settings-heading .primary {
+      width: 100%;
+    }
+  .bookmark-summary {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  .browser-bookmark-source {
+      grid-template-columns: auto 1fr;
+    }
+  .browser-bookmark-source button {
+      grid-column: 1 / -1;
+      width: 100%;
+    }
+  .dialog-actions {
+      align-items: stretch;
+      flex-direction: column-reverse;
+    }
+  .voice-dialog.dialog-shell {
+      max-height: calc(100vh - 40px);
+      overflow: hidden;
+      padding: 0;
+    }
+  .capture-types {
+      width: 100%;
+    }
+  .type-pill {
+      padding: 5px 8px;
+    }
+  .editor-panel {
+      padding: 20px 16px calc(24px + env(safe-area-inset-bottom));
+    }
+}
+@media (max-width: 720px) {
+  .model-settings-backdrop,
+    .cloud-account-backdrop,
+    .ebook-collect-backdrop,
+    .vault-item-backdrop,
+    .vault-import-backdrop,
+    .vault-password-backdrop,
+    .shortcut-help-backdrop,
+    .conflict-backdrop,
+    .voice-backdrop,
+    .voice-discard-backdrop {
+      padding: 20px 0;
+    }
+}
+.cloud-dialog {
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  padding: 0;
+  box-shadow: var(--shadow-lg);
+}
+.cloud-account-dialog,
+.ebook-collect-dialog,
+.model-settings-dialog {
+  width: min(720px, 100%);
+}
+.cloud-dialog.dialog-shell {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.cloud-dialog .dialog-body {
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.cloud-dialog .dialog-header > div {
+  min-width: 0;
+}
+.cloud-dialog .dialog-header h2 {
+  overflow-wrap: anywhere;
+}
+.cloud-dialog .dialog-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .cloud-dialog.dialog-shell {
+      width: 100%;
+      max-height: calc(100vh - 40px);
+    }
+  .cloud-dialog .dialog-actions {
+      padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+    }
+}
+.model-settings-list {
+  display: grid;
+  gap: 16px;
+}
+/* 设置页按功能分块：浏览历史、模型服务各自独立。 */
+.model-settings-dialog .settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border);
+}
+.model-settings-dialog .settings-section:first-child {
+  padding-top: 0;
+}
+.model-settings-dialog .settings-section:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.model-settings-dialog .cloud-bind-form {
+  border: 0;
+  background: var(--surface-subtle);
+}
+.model-settings-dialog .model-settings-card-header {
+  grid-column: 1 / -1;
+}
+.model-settings-dialog .model-settings-actions {
+  justify-content: flex-end;
+}
+.model-settings-dialog .model-settings-actions .primary {
+  order: 1;
+}
+.model-settings-dialog .model-settings-actions .danger-button {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--danger);
+}
+.model-settings-dialog .android-download-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+}
+.settings-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.invite-friend-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invite-friend-code input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+.invite-friend-link,
+.invite-friend-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.invite-friend-link {
+  overflow-wrap: anywhere;
+}
+.settings-section-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.settings-section-heading p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.model-settings-note {
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.model-settings-card-header,
+.model-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.model-settings-card-header {
+  justify-content: space-between;
+}
+.model-settings-card-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.model-settings-card-header > span,
+.model-settings-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.model-settings-card .cloud-dialog-hint {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.cloud-bind-form .model-settings-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-settings-enable input {
+  margin: 0;
+}
+.model-settings-actions button {
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 12px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.model-settings-actions .primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.model-settings-actions button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+@media (max-width: 720px) {
+  .model-settings-dialog.dialog-shell {
+      padding: 0;
+    }
+}
+.cloud-dialog .cloud-bind-form :is(input:not([type="checkbox"]), select, textarea),
+.cloud-dialog .cloud-bind-form label {
+  min-width: 0;
+  width: 100%;
+}
+.cloud-dialog .cloud-account-heading {
+  flex-wrap: wrap;
+}
+.cloud-dialog .cloud-account-actions button {
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.cloud-dialog .cloud-account-actions .danger-button {
+  color: var(--danger);
+}
+.cloud-dialog .cloud-account-actions button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.cloud-dialog .cloud-dialog-message {
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+.cloud-dialog-note {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.cloud-bind-form {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  padding: 16px;
+}
+.cloud-bind-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cloud-bind-form input,
+.cloud-bind-form select,
+.cloud-bind-form textarea {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 9px 12px;
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.cloud-bind-form input:focus,
+.cloud-bind-form select:focus,
+.cloud-bind-form textarea:focus {
+  outline: 0;
+  border-color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+.cloud-dialog-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cloud-account-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+.cloud-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cloud-account {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+}
+.cloud-account-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cloud-account-heading h3 {
+  margin: 6px 0 0;
+  font-size: 15px;
+}
+.cloud-account-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+.cloud-status {
+  display: inline-block;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cloud-status.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.cloud-status.invalid {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.cloud-account-meta {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cloud-account-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.cloud-dialog-message {
+  margin: 16px 0 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+.cloud-status.pending,
+.cloud-status.running {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.cloud-status.success {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.cloud-status.failed {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.ebook-job {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+}
+.ebook-progress {
+  height: 6px;
+  margin-top: 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.ebook-progress span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+.ebook-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memo-ebook-badge {
+  display: inline-block;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  padding: 1px 8px;
+  color: var(--primary);
+  font-size: 11px;
+}
+/* 分类依据区分候选概率与自动分类置信度，长分类路径允许换行。 */
+.classification-insight-brief {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.classification-insight-brief.uncertain {
+  color: var(--warning);
+}
+.classification-insight {
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.classification-insight ul {
+  padding-left: 1.25rem;
+  margin: 0.6rem 0;
+}
+.classification-insight ul.classification-insight-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 0;
+  list-style: none;
+}
+.classification-insight-tags li,
+.classification-insight-tags li + li {
+  margin-top: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  padding: 0.1rem 0.55rem;
+  color: var(--primary-hover);
+  font-size: 0.85rem;
+}
+.resource-auto-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0.4rem 0 0.7rem;
+}
+.resource-auto-tag {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 3px 10px;
+  color: var(--primary-hover);
+  cursor: pointer;
+  font-size: 12px;
+}
+.resource-auto-tag:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.resource-row-tags {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--primary-hover);
+  overflow-wrap: anywhere;
+}
+.classification-insight li + li {
+  margin-top: 0.3rem;
+}
+.classification-insight-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+/* 口径全不匹配、改用系统兜底类时的轻量标记。 */
+.classification-insight-fallback {
+  align-self: flex-start;
+  display: inline-block;
+  margin: 0.4rem 0 0;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-radius: 999px;
+  background: var(--primary-soft);
+  padding: 0.1rem 0.55rem;
+  color: var(--primary-hover);
+  font-size: 0.85rem;
+}
+.classification-insight-reason {
+  margin: 0.3rem 0 0.6rem;
+  white-space: pre-wrap;
+}
+.classification-insight details {
+  margin-top: 0.7rem;
+}
+.classification-insight summary {
+  cursor: pointer;
+}
+.classification-insight-excerpt {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+/* 批量复核保持明确的选择范围，移动端长标题和分类路径允许换行。 */
+.resource-classification-actions button {
+  flex-shrink: 0;
+  min-height: var(--control-height);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.resource-classification-actions button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.resource-classification-actions button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.classification-review-dialog.dialog-shell {
+  overflow: hidden;
+  padding: 0;
+}
+.classification-review-dialog.dialog-shell .dialog-body {
+  min-height: 0;
+}
+.classification-review-dialog button:not(.icon-button, .primary, .danger-button, .ghost) {
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: inherit;
+  cursor: pointer;
+}
+.classification-review-dialog .dialog-actions button.primary,
+.folder-mapping-dialog .dialog-actions button.primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+@media (max-width: 640px) {
+  .classification-review-dialog.dialog-shell {
+      padding: 0;
+    }
+}
+/* 分类模板：分类与自动规则分两个标签页，表单收在「新建」后面。 */
+.classification-review-dialog button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.template-tabs button {
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 8px 12px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.template-notice.error {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+.template-notice button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.template-toolbar button,
+.template-node-actions button,
+.template-form-actions button {
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 10px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.template-toolbar button:hover:not(:disabled),
+.template-node-actions button:hover:not(:disabled),
+.template-form-actions button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+.template-toolbar button.primary,
+.template-form-actions button.primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.template-toolbar button.primary:hover:not(:disabled),
+.template-form-actions button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--on-primary);
+}
+.template-node-actions button.danger {
+  color: var(--danger);
+}
+.template-node-actions button.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+.template-toolbar button:disabled,
+.template-node-actions button:disabled,
+.template-form-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.template-node.inactive {
+  background: var(--surface-subtle);
+}
+.template-node.inactive .template-node-text {
+  opacity: 0.6;
+}
+.template-badge.muted {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+.template-form input,
+.template-form select,
+.template-form textarea {
+  min-width: 0;
+  min-height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 9px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+}
+.resource-preview-dialog:focus,
+.shortcut-help-dialog:focus {
+  outline: none;
+}
+.shortcut-help-dialog.dialog-shell {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.shortcut-help-dialog .dialog-body {
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.shortcut-help-dialog .dialog-header > div {
+  min-width: 0;
+}
+.shortcut-help-dialog .dialog-header h2 {
+  overflow-wrap: anywhere;
+}
+.shortcut-help-dialog .dialog-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .shortcut-help-dialog.dialog-shell {
+      width: 100%;
+      max-height: calc(100vh - 40px);
+    }
+  .shortcut-help-dialog .dialog-actions {
+      padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+    }
+}
+.shortcut-help-dialog .dialog-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.shortcut-help-section .icon {
+  vertical-align: middle;
+}
+@media (max-width: 640px) {
+  .shortcut-help-dialog.dialog-shell {
+      max-height: calc(100vh - 40px);
+      padding: 0;
+    }
+}
+@media (max-width: 720px) {
+  /* 手机上基本用不到键盘快捷键。 */
+}
+/* 密码库 */
+.shortcut-help-button {
+  font-size: 13px;
+}
+.resource-preview-quick-access button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+.resource-preview-quick-access button:hover {
+  text-decoration: underline;
+}
+.vault-panel .page-heading {
+  align-items: flex-end;
+}
+.vault-panel button,
+.vault-item-dialog button {
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 0 12px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vault-panel button:hover:not(:disabled),
+.vault-item-dialog button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border-strong));
+}
+.vault-panel button:disabled,
+.vault-item-dialog button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.vault-panel button.primary,
+.vault-item-dialog button.primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.vault-panel button.danger-button,
+.vault-item-dialog button.danger-button,
+.vault-item-dialog button.danger-text {
+  color: var(--danger);
+}
+.vault-gate button.primary {
+  align-self: flex-start;
+  min-height: var(--control-height);
+  padding: 0 20px;
+}
+/* 复选框、单选框沿用全局 16px 样式；:where 保持原有优先级。 */
+.vault-field input:where(:not([type="checkbox"]):not([type="radio"])),
+.vault-field textarea,
+.vault-masked-block {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 9px 11px;
+  color: var(--text);
+  font-size: 14px;
+}
+.vault-hint.warn {
+  color: var(--danger);
+}
+.vault-panel button.vault-row-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+.vault-panel .status-message button {
+  min-height: auto;
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 16px;
+}
+.vault-kind-icon.secret {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.vault-kind-icon.recovery {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+/* 云服务器用偏蓝的底色，和账号密码区分开。 */
+.vault-kind-icon.server {
+  background: var(--info-soft);
+  color: var(--info);
+}
+/* AI 订阅沿用主题色，双列字段在窄屏下改为单列。 */
+.vault-kind-icon.subscription {
+  background: var(--violet-soft);
+  color: var(--violet);
+  font-size: 12px;
+}
+.vault-item-dialog.dialog-shell {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.vault-item-dialog .dialog-body {
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.vault-item-dialog .dialog-header > div {
+  min-width: 0;
+}
+.vault-item-dialog .dialog-header h2 {
+  overflow-wrap: anywhere;
+}
+.vault-item-dialog .dialog-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .vault-item-dialog.dialog-shell {
+      width: 100%;
+      max-height: calc(100vh - 40px);
+    }
+  .vault-item-dialog .dialog-actions {
+      padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+    }
+}
+.vault-item-dialog .dialog-header h2 {
+  font-size: 20px;
+}
+.vault-item-dialog .icon-button {
+  flex-shrink: 0;
+  width: var(--control-height);
+  padding: 0;
+}
+.vault-code-list li.used code {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.vault-reminder-badge.danger,
+.vault-reminder.danger .vault-reminder-badge {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
+}
+.vault-panel .vault-kind-filter button.vault-filter-reminders:not(.active) {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border-strong));
+  color: var(--danger);
+}
+.vault-panel button.vault-reminder:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.vault-dialog-reminders li.danger {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+@media (max-width: 640px) {
+  .vault-panel .page-heading {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+  .vault-item-dialog.dialog-shell {
+      max-height: calc(100vh - 40px);
+      padding: 0;
+    }
+}
+.folder-mapping-dialog.dialog-shell {
+  overflow: hidden;
+  padding: 0;
+}
+.folder-mapping-dialog.dialog-shell .dialog-body {
+  min-height: 0;
+}
+.folder-mapping-dialog.dialog-shell .folder-mapping-summary {
+  margin-top: 0;
+}
+.classification-review-dialog button.folder-mapping-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.folder-mapping-list li.unmapped .folder-mapping-name strong {
+  color: var(--muted);
+}
+/* 第一阶段：共用控件与页面外壳，内容区结构交由第二阶段处理。 */
+:root input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.sr-only)) {
+  min-height: var(--control-height);
+  padding-block: 6px;
+  font-size: 13px;
+}
+:root select:not([multiple]) {
+  min-height: var(--control-height);
+  height: var(--control-height);
+  appearance: none;
+  border-radius: var(--radius-control);
+  /* 固定高度下清除组件的纵向内边距，避免选中文本被裁切。 */
+  padding-block: 0;
+  padding-right: 30px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+button.primary,
+button.primary-button,
+button.button-primary,
+.compact-new,
+.capture-footer button,
+.editor-actions button:not(.danger) {
+  min-height: var(--control-height);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+button:is(.primary, .primary-button, .button-primary):hover:not(:disabled),
+.capture-footer button:hover:not(:disabled),
+.editor-actions button:not(.danger):hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--on-primary);
+}
+button.secondary,
+button.button-secondary {
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+button.secondary:hover:not(:disabled),
+button.button-secondary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+  color: var(--text);
+}
+button.ghost,
+button.button-ghost,
+button.icon-button {
+  min-height: var(--control-height);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+}
+button.ghost:hover:not(:disabled),
+button.button-ghost:hover:not(:disabled),
+button.icon-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+button:is(.link-button, .danger-text) {
+  min-height: auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+button.icon-button {
+  padding: 0;
+}
+button.danger,
+button.danger-button,
+button.button-danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+  border-radius: var(--radius-control);
+  color: var(--danger);
+}
+button:is(.danger, .danger-button, .button-danger):hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.voice-discard-actions button.danger {
+  color: var(--on-primary);
+}
+button.button-lg {
+  min-height: var(--control-height-lg);
+}
+.auth-provider-grid a,
+.auth-android-download,
+.auth-dev-login {
+  min-height: var(--control-height-lg);
+}
+.auth-field input {
+  min-height: var(--control-height-lg);
+}
+.auth-password-toggle {
+  height: calc(var(--control-height-lg) - 2px);
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.type-pill,
+.resource-user-tag,
+.resource-auto-tag,
+.image-ocr-tag,
+.cluster-tag-chip {
+  border-radius: var(--radius-control);
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+:root :is(.search-box, .resource-search) input {
+  min-height: 0;
+  padding: 0;
+}
+.data-menu-list {
+  width: 280px;
+  min-width: 0;
+  max-width: calc(100vw - 32px);
+  border-radius: var(--radius-panel);
+}
+.data-menu-list a {
+  display: flex;
+  min-height: var(--control-height);
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+}
+.eyebrow {
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+}
+@media (max-width: 720px) {
+  .data-menu .top-bar-button > .icon:last-child {
+      display: none;
+    }
+  .data-menu-list {
+      right: auto;
+      left: calc(-1 * ((100vw - 72px) / 6 + 8px));
+    }
+  .capture-footer > button {
+      flex-shrink: 0;
+      padding-inline: 12px;
+    }
+  .review-plan-heading button {
+      flex-shrink: 0;
+      padding-inline: 0;
+    }
+}
+/* 外观分段控件复用已有按钮样式。 */
+.theme-options {
+  align-self: flex-start;
+}
+.theme-options button {
+  padding: 0 12px;
+}

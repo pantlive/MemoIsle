@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-import io
 import json
-import logging
 import re
 import time
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from PIL import Image, ImageOps
 from sqlalchemy import (
-    ColumnElement,
     Select,
     String,
     Update,
     and_,
     cast,
-    delete,
     func,
     or_,
     select,
@@ -31,27 +25,12 @@ from sqlalchemy.orm import Session
 
 from app import memo_search
 from app.category_service import assign_memo_categories, descendant_category_codes
-from app.config import Settings
 from app.database import (
     SQLITE_LOCK_COMMIT_ATTEMPTS,
     commit_with_retry,
     is_sqlite_lock_error,
 )
-from app.memo_deletion_service import record_memo_deletion
-from app.memo_image_service import (
-    MAX_IMAGES_PER_MEMO,
-    apply_order,
-    cover_of,
-    ensure_image_rows,
-    fill_image_row,
-    find_image,
-    image_file_names,
-    mirror_cover,
-    new_image_row,
-    ordered_images,
-    reuse_known_ocr,
-)
-from app.models import Memo, MemoImage, User
+from app.models import Memo
 from app.schemas import (
     MemoCreate,
     MemoSort,
@@ -61,15 +40,9 @@ from app.schemas import (
     ResourceKind,
     ResourceProcessStatus,
     ResourceReadingStatus,
-    ReviewFeedback,
-    ReviewSettingsUpdate,
-    WordMergeRequest,
-    WordReviewRequest,
 )
 from app.url_normalization import canonicalize_resource_url
 from app.word_service import normalize_word_lemma
-
-logger = logging.getLogger(__name__)
 
 
 class MemoNotFoundError(LookupError):
@@ -125,102 +98,6 @@ class AudioValidationError(ValueError):
 
 class ImageValidationError(ValueError):
     """图片内容或类型不符合上传约束。"""
-
-
-MAX_AUDIO_BYTES = 20 * 1024 * 1024
-ALLOWED_AUDIO_TYPES = {
-    "audio/mp4",
-    "audio/mpeg",
-    "audio/ogg",
-    "audio/webm",
-    "audio/x-m4a",
-}
-# 下载文件名跟着实际容器走，避免浏览器只能存成无法直接播放的 .audio。
-AUDIO_FILE_EXTENSIONS = {
-    "audio/mp4": "m4a",
-    "audio/mpeg": "mp3",
-    "audio/ogg": "ogg",
-    "audio/webm": "webm",
-    "audio/x-m4a": "m4a",
-}
-
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_IMAGE_DIMENSION = 12_000
-MAX_IMAGE_PIXELS = 50_000_000
-MAX_THUMBNAIL_DIMENSION = 1_280
-ALLOWED_IMAGE_TYPES = {
-    "image/gif",
-    "image/jpeg",
-    "image/jpg",
-    "image/png",
-    "image/webp",
-}
-PIL_IMAGE_MIME_TYPES = {
-    "GIF": "image/gif",
-    "JPEG": "image/jpeg",
-    "PNG": "image/png",
-    "WEBP": "image/webp",
-}
-
-DEFAULT_REVIEW_DAILY_LIMIT = 10
-DEFAULT_REVIEW_INTERVALS_DAYS = (1, 3, 7, 14, 30, 60)
-MAX_REVIEW_DAILY_LIMIT = 100
-
-
-def _normalized_review_intervals(value: object) -> tuple[int, ...]:
-    """读取数据库中的复习间隔；旧数据异常时回退到默认计划。"""
-
-    if not isinstance(value, (list, tuple)) or len(value) != 6:
-        return DEFAULT_REVIEW_INTERVALS_DAYS
-    if any(
-        isinstance(interval, bool)
-        or not isinstance(interval, int)
-        or interval < 1
-        or interval > 365
-        for interval in value
-    ):
-        return DEFAULT_REVIEW_INTERVALS_DAYS
-    return tuple(value)
-
-
-def get_review_settings(
-    session: Session,
-    user_id: str,
-) -> tuple[int, tuple[int, ...]]:
-    """读取账号复习计划；开发模式下尚未建账号时返回默认值。"""
-
-    user = session.get(User, user_id)
-    if user is None:
-        return DEFAULT_REVIEW_DAILY_LIMIT, DEFAULT_REVIEW_INTERVALS_DAYS
-    daily_limit = user.review_daily_limit
-    if not isinstance(daily_limit, int) or not (
-        1 <= daily_limit <= MAX_REVIEW_DAILY_LIMIT
-    ):
-        daily_limit = DEFAULT_REVIEW_DAILY_LIMIT
-    return daily_limit, _normalized_review_intervals(user.review_intervals_days)
-
-
-def update_review_settings(
-    session: Session,
-    user_id: str,
-    payload: ReviewSettingsUpdate,
-) -> tuple[int, tuple[int, ...]]:
-    """保存账号复习计划，并为开发模式补建本地用户配置。"""
-
-    user = session.get(User, user_id)
-    if user is None:
-        user = User(
-            id=user_id,
-            display_name="本地开发用户",
-        )
-        session.add(user)
-    if payload.daily_limit is not None:
-        user.review_daily_limit = payload.daily_limit
-    if payload.intervals_days is not None:
-        user.review_intervals_days = list(payload.intervals_days)
-    session.commit()
-    session.refresh(user)
-    return get_review_settings(session, user_id)
 
 
 def append_unique_text(existing: str | None, incoming: str | None) -> str | None:
@@ -1100,15 +977,6 @@ def _reset_type_specific_fields(memo: Memo, target_type: MemoType) -> None:
     memo.link_metadata_fingerprint = None
 
 
-def _aware_utc(value: datetime | None) -> datetime | None:
-    """把 SQLite 可能返回的无时区时间按 UTC 解释。"""
-
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
 
 def _apply_trash_status_side_effects(
     memo: Memo,
@@ -1135,54 +1003,6 @@ def _restore_status_for(memo: Memo) -> MemoStatus:
         if previous != MemoStatus.TRASHED:
             return previous
     return MemoStatus.INBOX if memo.type == MemoType.IDEA else MemoStatus.ACTIVE
-
-
-def _delete_memo_files(
-    memo: Memo,
-    audio_directory: Path,
-    image_directory: Path,
-    extra_image_names: tuple[str, ...] = (),
-) -> None:
-    """永久删除时同时移除服务端保存的录音和图片文件。"""
-
-    if not memo.audio_storage_name:
-        audio_path = None
-    else:
-        audio_path = audio_directory / memo.audio_storage_name
-    image_names = {
-        memo.image_storage_name,
-        memo.image_thumbnail_storage_name,
-        *extra_image_names,
-    }
-    image_paths = [image_directory / name for name in image_names if name]
-
-    # 调用方已提交删除；缺失附件不阻塞清理。
-    if audio_path is not None:
-        audio_path.unlink(missing_ok=True)
-    for image_path in image_paths:
-        image_path.unlink(missing_ok=True)
-
-
-def effective_deleted_at(memo: Memo) -> datetime | None:
-    """回收站条目的删除时间；旧数据回退到更新时间。"""
-
-    if memo.status != MemoStatus.TRASHED:
-        return None
-    return _aware_utc(memo.deleted_at) or _aware_utc(memo.updated_at)
-
-
-def is_trash_expired(
-    memo: Memo,
-    retention_days: int,
-    now: datetime | None = None,
-) -> bool:
-    """判断回收站条目是否已超过保留期限。"""
-
-    deleted_at = effective_deleted_at(memo)
-    if deleted_at is None:
-        return False
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
-    return deleted_at <= cutoff
 
 
 def move_memo_to_trash(
@@ -1223,1031 +1043,86 @@ def restore_memo(
     )
 
 
-def permanently_delete_memo(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-    audio_directory: Path,
-    image_directory: Path,
-) -> None:
-    """从回收站永久删除条目及附件文件。"""
 
-    memo = get_memo(session, user_id, memo_id)
-    if memo.status != MemoStatus.TRASHED:
-        raise MemoNotTrashedError("只有回收站中的条目可以永久删除")
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    if not delete_memo_snapshot(session, memo, audio_directory, image_directory):
-        raise MemoVersionConflictError(get_memo(session, user_id, memo_id))
-
-
-def delete_memo_snapshot(
-    session: Session,
-    memo: Memo,
-    audio_directory: Path,
-    image_directory: Path,
-) -> bool:
-    """删除已核对的回收站版本，确认提交后再清理附件，保护并发还原。"""
-
-    if not _delete_trash_snapshots(session, [memo], audio_directory, image_directory):
-        session.rollback()
-        return False
-    return True
-
-
-# 每批加载和删除的回收站条目数；每批只提交一次，避免逐条事务。
-TRASH_PURGE_BATCH_SIZE = 200
-
-
-def _expired_trash_condition(cutoff: datetime) -> ColumnElement[bool]:
-    """SQL 侧过期条件，与 is_trash_expired 一致：旧数据回退到更新时间。"""
-
-    # 拆成 OR 而不用 COALESCE：deleted_at 直接在 ix_memo_user_status_deleted 内比较，
-    # 只有旧数据（deleted_at 为空）才回表读取 updated_at。
-    return and_(
-        Memo.status == MemoStatus.TRASHED,
-        or_(
-            Memo.deleted_at <= cutoff,
-            and_(Memo.deleted_at.is_(None), Memo.updated_at <= cutoff),
-        ),
-    )
-
-
-def _delete_trash_snapshots(
-    session: Session,
-    memos: list[Memo],
-    audio_directory: Path,
-    image_directory: Path,
-) -> int:
-    """按快照版本删除一批回收站条目，统一提交后再清理附件。"""
-
-    deleted: list[Memo] = []
-    image_names: dict[str, tuple[str, ...]] = {}
-    for memo in memos:
-        result = session.execute(
-            delete(Memo)
-            .where(
-                Memo.id == memo.id,
-                Memo.user_id == memo.user_id,
-                Memo.status == MemoStatus.TRASHED,
-                Memo.version == memo.version,
-            )
-            .execution_options(synchronize_session=False)
-        )
-        # 已被并发还原或修改的条目直接跳过；不能回滚，否则同批删除会一起撤销。
-        if result.rowcount == 1:
-            # SQLite 未开启外键约束，图片行要显式删除，文件在提交后一起清理。
-            image_names[memo.id] = tuple(
-                session.scalars(
-                    select(MemoImage.storage_name).where(MemoImage.memo_id == memo.id)
-                ).all()
-            ) + tuple(
-                name
-                for name in session.scalars(
-                    select(MemoImage.thumbnail_storage_name).where(
-                        MemoImage.memo_id == memo.id,
-                    )
-                ).all()
-                if name
-            )
-            session.execute(
-                delete(MemoImage)
-                .where(MemoImage.memo_id == memo.id)
-                .execution_options(synchronize_session=False)
-            )
-            record_memo_deletion(session, memo)
-            deleted.append(memo)
-    if not deleted:
-        return 0
-    for memo in deleted:
-        session.expunge(memo)
-    session.commit()
-    for memo in deleted:
-        _delete_memo_files(
-            memo, audio_directory, image_directory, image_names.get(memo.id, ()),
-        )
-    return len(deleted)
-
-
-def _purge_trash_in_batches(
-    session: Session,
-    condition: ColumnElement[bool],
-    audio_directory: Path,
-    image_directory: Path,
-) -> int:
-    """按 id 键集分页加载满足条件的回收站条目，逐批删除。"""
-
-    deleted_count = 0
-    last_id: str | None = None
-    while True:
-        query = select(Memo).where(condition)
-        if last_id is not None:
-            query = query.where(Memo.id > last_id)
-        batch = list(
-            session.scalars(
-                query.order_by(Memo.id).limit(TRASH_PURGE_BATCH_SIZE)
-            ).all()
-        )
-        if not batch:
-            return deleted_count
-        last_id = batch[-1].id
-        deleted_count += _delete_trash_snapshots(
-            session, batch, audio_directory, image_directory
-        )
-        if len(batch) < TRASH_PURGE_BATCH_SIZE:
-            return deleted_count
-
-
-def empty_trash(
-    session: Session,
-    user_id: str,
-    audio_directory: Path,
-    image_directory: Path,
-) -> int:
-    """清空当前用户回收站，返回永久删除的条目数。"""
-
-    return _purge_trash_in_batches(
-        session,
-        and_(Memo.user_id == user_id, Memo.status == MemoStatus.TRASHED),
-        audio_directory,
-        image_directory,
-    )
-
-
-def restore_all_trash(session: Session, user_id: str) -> int:
-    """一次提交恢复当前账号的全部回收站条目，保留附件和原有状态。"""
-
-    memos = list(session.scalars(
-        select(Memo).where(
-            Memo.user_id == user_id,
-            Memo.status == MemoStatus.TRASHED,
-        ),
-    ).all())
-    restored_count = 0
-    now = datetime.now(UTC)
-    for memo in memos:
-        # 按版本及回收站状态更新，跳过操作期间已被其他设备处理的内容。
-        result = session.execute(
-            update(Memo)
-            .where(
-                Memo.id == memo.id,
-                Memo.user_id == user_id,
-                Memo.status == MemoStatus.TRASHED,
-                Memo.version == memo.version,
-            )
-            .values(
-                status=_restore_status_for(memo),
-                deleted_at=None,
-                status_before_trash=None,
-                resource_import_batch_id=None,
-                version=Memo.version + 1,
-                updated_at=now,
-            )
-            .execution_options(synchronize_session=False)
-        )
-        restored_count += result.rowcount
-    session.commit()
-    session.expire_all()
-    return restored_count
-
-
-def purge_expired_trash(
-    session: Session,
-    audio_directory: Path,
-    image_directory: Path,
-    retention_days: int,
-    user_id: str | None = None,
-    now: datetime | None = None,
-) -> int:
-    """永久删除超过保留期限的回收站条目，过期判断在 SQL 中完成。"""
-
-    cutoff = (_aware_utc(now) or datetime.now(UTC)) - timedelta(days=retention_days)
-    condition = _expired_trash_condition(cutoff)
-    if user_id is not None:
-        condition = and_(Memo.user_id == user_id, condition)
-    return _purge_trash_in_batches(
-        session, condition, audio_directory, image_directory
-    )
-
-
-def run_trash_purge(database_url: str, settings: Settings) -> int:
-    """打开独立会话并清理过期回收站条目。"""
-
-    from app.database import Database
-
-    database = Database(database_url)
-    try:
-        with database.session_factory() as session:
-            return purge_expired_trash(
-                session,
-                settings.audio_directory,
-                settings.image_directory,
-                settings.trash_retention_days,
-            )
-    finally:
-        database.dispose()
-
-
-# 附件文件名后缀白名单，孤立文件清理只处理这些由服务端生成的文件。
-ATTACHMENT_FILE_SUFFIXES = (".audio", ".image", ".thumbnail.webp", ".pending")
-# 孤立附件清理的宽限期和最小间隔：正在上传、尚未提交的文件不会被误删。
-ATTACHMENT_ORPHAN_MIN_AGE = timedelta(hours=1)
-ATTACHMENT_ORPHAN_CLEANUP_INTERVAL_SECONDS = 60 * 60
-_last_attachment_orphan_cleanup: float | None = None
-
-
-def _new_attachment_token() -> str:
-    """每次上传附件使用的独立标识，避免覆盖仍被数据库引用的文件。"""
-
-    return uuid4().hex
-
-
-def _write_attachment_file(final_path: Path, content: bytes) -> None:
-    """先写同目录临时文件再改名，读取方不会看到写了一半的附件。"""
-
-    pending_path = final_path.with_name(f"{final_path.name}.pending")
-    try:
-        pending_path.write_bytes(content)
-        pending_path.replace(final_path)
-    except BaseException:
-        pending_path.unlink(missing_ok=True)
-        raise
-
-
-def _discard_attachment_files(paths: list[Path]) -> None:
-    """撤销本次上传新增的文件；清理失败留给定期孤立文件清理。"""
-
-    for path in paths:
-        for candidate in (path, path.with_name(f"{path.name}.pending")):
-            try:
-                candidate.unlink(missing_ok=True)
-            except OSError:
-                logger.warning("清理未提交的附件文件失败：%s", candidate.name)
-
-
-def _remove_replaced_attachment_files(
-    directory: Path,
-    previous_names: list[str | None],
-    current_names: set[str],
-) -> None:
-    """数据库提交成功后删除被替换的旧附件，失败只记日志。"""
-
-    for name in previous_names:
-        # 只删除服务端生成的纯文件名，防止异常数据指向目录外。
-        if not name or name in current_names or name != Path(name).name:
-            continue
-        try:
-            (directory / name).unlink(missing_ok=True)
-        except OSError:
-            logger.warning("删除被替换的附件文件失败：%s", name)
-
-
-def purge_orphan_attachment_files(
-    session: Session,
-    audio_directory: Path,
-    image_directory: Path,
-    min_age: timedelta = ATTACHMENT_ORPHAN_MIN_AGE,
-) -> int:
-    """删除没有任何条目引用、且超过宽限期的附件和临时文件。"""
-
-    referenced: set[str] = set()
-    rows = session.execute(
-        select(
-            Memo.audio_storage_name,
-            Memo.image_storage_name,
-            Memo.image_thumbnail_storage_name,
-        )
-    )
-    for row in rows:
-        referenced.update(name for name in row if name)
-    # 多图条目里非封面的图片只记录在图片表里。
-    for row in session.execute(
-        select(MemoImage.storage_name, MemoImage.thumbnail_storage_name)
-    ):
-        referenced.update(name for name in row if name)
-    cutoff = time.time() - min_age.total_seconds()
-
-    removed = 0
-    for directory in {audio_directory, image_directory}:
-        if not directory.is_dir():
-            continue
-        for path in directory.iterdir():
-            if path.name in referenced or not path.name.endswith(
-                ATTACHMENT_FILE_SUFFIXES
-            ):
-                continue
-            try:
-                if not path.is_file() or path.is_symlink():
-                    continue
-                if path.stat().st_mtime >= cutoff:
-                    continue
-                path.unlink()
-            except FileNotFoundError:
-                continue
-            except OSError:
-                logger.warning("清理孤立附件文件失败：%s", path.name)
-                continue
-            removed += 1
-    return removed
-
-
-def run_attachment_orphan_cleanup(
-    database_url: str,
-    settings: Settings,
-    *,
-    force: bool = False,
-) -> int:
-    """打开独立会话清理孤立附件，默认最多每小时执行一次。"""
-
-    global _last_attachment_orphan_cleanup
-
-    now = time.monotonic()
-    if (
-        not force
-        and _last_attachment_orphan_cleanup is not None
-        and now - _last_attachment_orphan_cleanup
-        < ATTACHMENT_ORPHAN_CLEANUP_INTERVAL_SECONDS
-    ):
-        return 0
-    _last_attachment_orphan_cleanup = now
-
-    from app.database import Database
-
-    database = Database(database_url)
-    try:
-        with database.session_factory() as session:
-            return purge_orphan_attachment_files(
-                session,
-                settings.audio_directory,
-                settings.image_directory,
-            )
-    finally:
-        database.dispose()
-
-
-def _start_of_utc_day(now: datetime) -> datetime:
-    """按服务端 UTC 约定计算当天零点，用于排除已经跳过或复习过的条目。"""
-
-    return now.replace(hour=0, minute=0, second=0, microsecond=0)
-
-
-def _not_reviewed_today(now: datetime):
-    """今天已经跳过、复习或处理过的条目不再进入今日回顾。"""
-
-    return or_(
-        Memo.last_review_at.is_(None),
-        Memo.last_review_at < _start_of_utc_day(now),
-    )
-
-
-def _count_review_items(session: Session, *filters: object) -> int:
-    """统计满足回顾条件的条目数量。"""
-
-    return int(session.scalar(select(func.count(Memo.id)).where(*filters)) or 0)
-
-
-def _load_review_items(
-    session: Session,
-    *filters: object,
-    order_by: tuple[object, ...],
-    limit: int,
-) -> list[Memo]:
-    """读取一类回顾候选，条数不超过本次回顾上限。"""
-
-    query = select(Memo).where(*filters).order_by(*order_by).limit(limit)
-    return list(session.scalars(query).all())
-
-
-def _interleave_review_items(*groups: list[Memo], limit: int) -> list[Memo]:
-    """按单词、资料、灵感轮询混合，保证一次回顾不超过 5 至 10 条。"""
-
-    items: list[Memo] = []
-    index = 0
-    while len(items) < limit:
-        added = False
-        for group in groups:
-            if index < len(group):
-                items.append(group[index])
-                added = True
-                if len(items) >= limit:
-                    break
-        if not added:
-            break
-        index += 1
-    return items
-
-
-def list_review_queue(
-    session: Session,
-    user_id: str,
-    limit: int | None = None,
-    memo_type: MemoType | None = None,
-) -> tuple[list[Memo], dict[str, int]]:
-    """读取今日回顾：到期单词、未读资料和待整理灵感。"""
-
-    daily_limit, _ = get_review_settings(session, user_id)
-    # 显式 limit 只能缩小本次队列，不能绕过账号设置的每日上限。
-    effective_limit = min(limit or daily_limit, daily_limit)
-    now = datetime.now(UTC)
-    not_reviewed_today = _not_reviewed_today(now)
-    word_filters = (
-        Memo.user_id == user_id,
-        Memo.type == MemoType.WORD,
-        Memo.status != MemoStatus.TRASHED,
-        or_(Memo.next_review_at.is_(None), Memo.next_review_at <= now),
-        not_reviewed_today,
-    )
-    resource_filters = (
-        Memo.user_id == user_id,
-        Memo.type == MemoType.RESOURCE,
-        Memo.status != MemoStatus.TRASHED,
-        Memo.resource_reading_status == ResourceReadingStatus.UNREAD,
-        not_reviewed_today,
-    )
-    idea_filters = (
-        Memo.user_id == user_id,
-        Memo.type == MemoType.IDEA,
-        Memo.status == MemoStatus.INBOX,
-        not_reviewed_today,
-    )
-    counts = {
-        "word_count": _count_review_items(session, *word_filters),
-        "resource_count": _count_review_items(session, *resource_filters),
-        "idea_count": _count_review_items(session, *idea_filters),
-    }
-    words = _load_review_items(
-        session,
-        *word_filters,
-        order_by=(Memo.next_review_at.asc(), Memo.created_at.asc()),
-        limit=effective_limit,
-    )
-    resources = _load_review_items(
-        session,
-        *resource_filters,
-        order_by=(Memo.created_at.asc(), Memo.id.asc()),
-        limit=effective_limit,
-    )
-    ideas = _load_review_items(
-        session,
-        *idea_filters,
-        order_by=(Memo.created_at.asc(), Memo.id.asc()),
-        limit=effective_limit,
-    )
-    if memo_type == MemoType.WORD:
-        items = words[:effective_limit]
-    elif memo_type == MemoType.RESOURCE:
-        items = resources[:effective_limit]
-    elif memo_type == MemoType.IDEA:
-        items = ideas[:effective_limit]
-    else:
-        items = _interleave_review_items(
-            words,
-            resources,
-            ideas,
-            limit=effective_limit,
-        )
-    counts["daily_limit"] = daily_limit
-    counts["scheduled_count"] = len(items)
-    return items, counts
-
-
-def skip_review_item(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-) -> Memo:
-    """把当前条目移出今日回顾，不改变熟悉度或阅读进度。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    if memo.status == MemoStatus.TRASHED:
-        raise MemoTypeError("回收站中的内容不能进入回顾")
-
-    now = datetime.now(UTC)
-    memo.last_review_at = now
-    _bump_memo_version_or_conflict(session, user_id, memo.id, expected_version, now)
-    session.commit()
-    session.refresh(memo)
-    return memo
-
-
-def merge_word(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    payload: WordMergeRequest,
-) -> Memo:
-    """把新的释义、例句或来源合并进已有单词。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.WORD:
-        raise MemoTypeError("只有英语单词可以合并语境")
-    if memo.version != payload.expected_version:
-        raise MemoVersionConflictError(memo)
-
-    if payload.word_phonetic and not (memo.word_phonetic or "").strip():
-        memo.word_phonetic = payload.word_phonetic
-    memo.word_meaning = append_unique_text(memo.word_meaning, payload.word_meaning)
-    memo.word_example = append_unique_text(memo.word_example, payload.word_example)
-    if payload.word_meaning:
-        memo.body = memo.word_meaning or memo.body
-    if payload.source_url and not memo.source_url:
-        memo.source_url = payload.source_url
-    if payload.source_title and not memo.source_title:
-        memo.source_title = payload.source_title
-    _bump_memo_version_or_conflict(
-        session, user_id, memo.id, payload.expected_version, datetime.now(UTC)
-    )
-    session.commit()
-    session.refresh(memo)
-    return memo
-
-
-def review_word(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    payload: WordReviewRequest,
-) -> Memo:
-    """记录复习反馈并计算下一次复习时间。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.WORD:
-        raise MemoTypeError("只有英语单词可以提交复习反馈")
-    if memo.version != payload.expected_version:
-        raise MemoVersionConflictError(memo)
-
-    _, intervals_days = get_review_settings(session, user_id)
-    current_familiarity = memo.familiarity
-    if payload.feedback == ReviewFeedback.FORGOT:
-        next_familiarity = max(0, current_familiarity - 1)
-        interval_days = intervals_days[0]
-    elif payload.feedback == ReviewFeedback.FUZZY:
-        next_familiarity = current_familiarity
-        interval_days = intervals_days[1]
-    else:
-        next_familiarity = min(5, current_familiarity + 1)
-        interval_days = intervals_days[next_familiarity]
-
-    now = datetime.now(UTC)
-    memo.familiarity = next_familiarity
-    memo.review_count += 1
-    memo.last_review_at = now
-    memo.next_review_at = now + timedelta(days=interval_days)
-    _bump_memo_version_or_conflict(
-        session, user_id, memo.id, payload.expected_version, now
-    )
-    session.commit()
-    session.refresh(memo)
-    return memo
-
-
-def attach_audio(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-    content: bytes,
-    mime_type: str,
-    duration_ms: int | None,
-    audio_directory: Path,
-) -> Memo:
-    """校验并保存录音文件，再更新条目的音频元数据。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.IDEA:
-        raise MemoTypeError("当前仅支持为灵感添加语音")
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
-    if normalized_mime_type not in ALLOWED_AUDIO_TYPES:
-        raise AudioValidationError("不支持的音频格式")
-    if not content:
-        raise AudioValidationError("录音内容不能为空")
-    if len(content) > MAX_AUDIO_BYTES:
-        raise AudioValidationError("录音不能超过 20 MB")
-    if duration_ms is not None and not 0 <= duration_ms <= 60 * 60 * 1000:
-        raise AudioValidationError("录音时长超出允许范围")
-
-    audio_directory.mkdir(parents=True, exist_ok=True)
-    # 每次上传使用独立文件名，不覆盖当前附件；数据库提交成功后才切换引用，
-    # 提交失败或版本冲突时原附件保持可用。文件名完全由服务端生成。
-    storage_name = f"{memo.id}.{_new_attachment_token()}.audio"
-    previous_storage_name = memo.audio_storage_name
-    new_files = [audio_directory / storage_name]
-
-    try:
-        _write_attachment_file(new_files[0], content)
-        now = datetime.now(UTC)
-        memo.audio_storage_name = storage_name
-        memo.audio_mime_type = normalized_mime_type
-        memo.audio_size_bytes = len(content)
-        memo.audio_duration_ms = duration_ms
-        # 会议记录会先保存转写，上传音频时不能被占位正文覆盖。
-        memo.transcript = memo.transcript or (
-            memo.body if memo.body.strip() not in {"语音记录", "会议记录"} else None
-        )
-        memo.transcript_status = "manual" if memo.transcript else "not_requested"
-        _bump_memo_version_or_conflict(session, user_id, memo.id, expected_version, now)
-        session.commit()
-    except BaseException as error:
-        _discard_attachment_files(new_files)
-        if not isinstance(error, MemoVersionConflictError):
-            session.rollback()
-        raise
-    _remove_replaced_attachment_files(
-        audio_directory, [previous_storage_name], {storage_name}
-    )
-    session.refresh(memo)
-    return memo
-
-
-def get_audio_path(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    audio_directory: Path,
-) -> tuple[Memo, Path]:
-    """解析当前用户条目的录音文件。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.audio_storage_name is None:
-        raise MemoNotFoundError
-    audio_path = audio_directory / memo.audio_storage_name
-    if not audio_path.is_file():
-        raise MemoNotFoundError
-    return memo, audio_path
-
-
-def audio_download_filename(memo: Memo) -> str:
-    """生成带真实容器扩展名的下载文件名，不暴露用户原始文件名。"""
-
-    extension = AUDIO_FILE_EXTENSIONS.get(memo.audio_mime_type or "", "audio")
-    return f"memoisle-{memo.id}.{extension}"
-
-
-def decode_image(content: bytes, declared_mime_type: str) -> Image.Image:
-    """校验真实图片格式并解码。
-
-    记账图片识别只读这一张图，不把原图写入图片目录。
-    """
-
-    return _decode_image(content, declared_mime_type)
-
-
-def _decode_image(content: bytes, declared_mime_type: str) -> Image.Image:
-    """校验真实图片格式并解码，防止只依赖 Content-Type 的伪图片。"""
-
-    normalized_mime_type = declared_mime_type.split(";", maxsplit=1)[0].strip().lower()
-    # 浏览器偶发会把 JPEG 声明成 image/jpg，服务端统一保存标准 MIME。
-    if normalized_mime_type == "image/jpg":
-        normalized_mime_type = "image/jpeg"
-    if normalized_mime_type not in ALLOWED_IMAGE_TYPES:
-        raise ImageValidationError("不支持的图片格式")
-    if not content:
-        raise ImageValidationError("图片内容不能为空")
-    if len(content) > MAX_IMAGE_BYTES:
-        raise ImageValidationError("图片不能超过 20 MB")
-
-    try:
-        image = Image.open(io.BytesIO(content))
-        actual_mime_type = PIL_IMAGE_MIME_TYPES.get(image.format or "")
-        if actual_mime_type != normalized_mime_type:
-            raise ImageValidationError("图片内容与声明格式不一致")
-        if (
-            image.width <= 0
-            or image.height <= 0
-            or image.width > MAX_IMAGE_DIMENSION
-            or image.height > MAX_IMAGE_DIMENSION
-            or image.width * image.height > MAX_IMAGE_PIXELS
-        ):
-            raise ImageValidationError("图片尺寸超出允许范围")
-        # 强制解码当前帧，能发现被截断的图片数据。
-        image.load()
-        return image
-    except ImageValidationError:
-        raise
-    except Exception as error:
-        raise ImageValidationError("图片文件无效或已损坏") from error
-
-
-def _build_image_thumbnail(image: Image.Image) -> bytes:
-    """生成最大边 1280 像素的 WebP 缩略图。"""
-
-    thumbnail = ImageOps.exif_transpose(image).copy()
-    # WebP 统一使用 RGB/RGBA，避免调色板、CMYK 等模式保存失败。
-    if thumbnail.mode not in {"RGB", "RGBA"}:
-        thumbnail = thumbnail.convert("RGBA")
-    thumbnail.thumbnail(
-        (MAX_THUMBNAIL_DIMENSION, MAX_THUMBNAIL_DIMENSION),
-        Image.Resampling.LANCZOS,
-    )
-    buffer = io.BytesIO()
-    thumbnail.save(buffer, format="WEBP", quality=85)
-    return buffer.getvalue()
-
-
-def attach_image(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-    content: bytes,
-    mime_type: str,
-    image_directory: Path,
-) -> Memo:
-    """校验并保存图片，再更新条目的图片元数据。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.IMAGE:
-        raise MemoTypeError("当前仅支持为图片收藏上传图片")
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-
-    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
-    if normalized_mime_type == "image/jpg":
-        normalized_mime_type = "image/jpeg"
-    image = _decode_image(content, normalized_mime_type)
-    thumbnail_content = _build_image_thumbnail(image)
-
-    image_directory.mkdir(parents=True, exist_ok=True)
-    # 原图和缩略图共用一个上传标识，一起创建、一起清理。每次上传都是新文件名，
-    # 两个文件都写完后才在同一事务里切换引用，提交失败时旧图仍然完整可读。
-    token = _new_attachment_token()
-    storage_name = f"{memo.id}.{token}.image"
-    thumbnail_storage_name = f"{memo.id}.{token}.thumbnail.webp"
-    # 旧接口的语义是「替换图片」：多图条目里只替换封面，其余图片不动。
-    cover = cover_of(ensure_image_rows(session, memo))
-    previous_names = (
-        [cover.storage_name, cover.thumbnail_storage_name]
-        if cover is not None
-        else [memo.image_storage_name, memo.image_thumbnail_storage_name]
-    )
-    new_files = [
-        image_directory / storage_name,
-        image_directory / thumbnail_storage_name,
-    ]
-    try:
-        _write_attachment_file(new_files[0], content)
-        _write_attachment_file(new_files[1], thumbnail_content)
-        _apply_image_upload(
-            session,
-            user_id,
-            memo,
-            content,
-            normalized_mime_type,
-            image,
-            storage_name,
-            thumbnail_storage_name,
-        )
-        _bump_memo_version_or_conflict(
-            session, user_id, memo.id, expected_version, datetime.now(UTC)
-        )
-        session.commit()
-    except BaseException as error:
-        _discard_attachment_files(new_files)
-        if not isinstance(error, MemoVersionConflictError):
-            session.rollback()
-        raise
-    _remove_replaced_attachment_files(
-        image_directory, previous_names, {storage_name, thumbnail_storage_name}
-    )
-    session.refresh(memo)
-    return memo
-
-
-def _apply_image_upload(
-    session: Session,
-    user_id: str,
-    memo: Memo,
-    content: bytes,
-    normalized_mime_type: str,
-    image: Image.Image,
-    storage_name: str,
-    thumbnail_storage_name: str,
-) -> None:
-    """把新上传图片写成封面图（没有图片时新建一行），并镜像到条目字段，不提交。"""
-
-    images = ensure_image_rows(session, memo)
-    cover = cover_of(images)
-    if cover is None:
-        cover = new_image_row(memo, 0)
-        cover.is_cover = True
-        memo.images.append(cover)
-    fill_image_row(
-        cover,
-        content,
-        normalized_mime_type,
-        image,
-        storage_name,
-        thumbnail_storage_name,
-    )
-    # 同一张图已经识别过时直接沿用结果，不再重复调用 OCR / 视觉模型。
-    reuse_known_ocr(session, user_id, cover)
-    mirror_cover(memo)
-    # 新图不能沿用旧图的模型判断，手动分类仍然保留。
-    memo.resource_ai_classified_at = None
-    memo.resource_ai_assessment = None
-    if memo.resource_category_source not in {"manual", "user_rule"}:
-        memo.resource_category = None
-        memo.resource_category_label = None
-        memo.resource_categories = []
-        memo.resource_category_source = None
-        memo.resource_category_status = "none"
-        memo.resource_category_confidence = None
-    memo.resource_ai_confirmation = None
-    memo.resource_ai_confirmation_pending = False
-
-
-def _clear_image_classification(memo: Memo) -> None:
-    """图片变了，模型判断不再可靠；手动分类仍然保留。"""
-
-    memo.resource_ai_classified_at = None
-    memo.resource_ai_assessment = None
-    if memo.resource_category_source not in {"manual", "user_rule"}:
-        memo.resource_category = None
-        memo.resource_category_label = None
-        memo.resource_categories = []
-        memo.resource_category_source = None
-        memo.resource_category_status = "none"
-        memo.resource_category_confidence = None
-    memo.resource_ai_confirmation = None
-    memo.resource_ai_confirmation_pending = False
-
-
-def append_memo_image(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-    content: bytes,
-    mime_type: str,
-    image_directory: Path,
-) -> tuple[Memo, MemoImage]:
-    """给图片收藏追加一张图片；没有图片时这张成为封面。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.IMAGE:
-        raise MemoTypeError("当前仅支持为图片收藏上传图片")
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    images = ensure_image_rows(session, memo)
-    if len(images) >= MAX_IMAGES_PER_MEMO:
-        raise ImageValidationError(f"一条收藏最多 {MAX_IMAGES_PER_MEMO} 张图片")
-    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
-    if normalized_mime_type == "image/jpg":
-        normalized_mime_type = "image/jpeg"
-    image = _decode_image(content, normalized_mime_type)
-    thumbnail_content = _build_image_thumbnail(image)
-    image_directory.mkdir(parents=True, exist_ok=True)
-    token = _new_attachment_token()
-    storage_name = f"{memo.id}.{token}.image"
-    thumbnail_storage_name = f"{memo.id}.{token}.thumbnail.webp"
-    new_files = [
-        image_directory / storage_name,
-        image_directory / thumbnail_storage_name,
-    ]
-    try:
-        _write_attachment_file(new_files[0], content)
-        _write_attachment_file(new_files[1], thumbnail_content)
-        row = new_image_row(memo, len(images))
-        row.is_cover = not images
-        fill_image_row(
-            row, content, normalized_mime_type, image, storage_name,
-            thumbnail_storage_name,
-        )
-        memo.images.append(row)
-        reuse_known_ocr(session, user_id, row)
-        mirror_cover(memo)
-        if row.is_cover:
-            _clear_image_classification(memo)
-        _bump_memo_version_or_conflict(
-            session, user_id, memo.id, expected_version, datetime.now(UTC)
-        )
-        session.commit()
-    except BaseException as error:
-        _discard_attachment_files(new_files)
-        if not isinstance(error, MemoVersionConflictError):
-            session.rollback()
-        raise
-    session.refresh(memo)
-    return memo, row
-
-
-def delete_memo_image(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    image_id: str,
-    expected_version: int,
-    image_directory: Path,
-) -> Memo:
-    """删除一张图片；删掉封面时下一张顶上，全部删完时条目的图片字段清空。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    ensure_image_rows(session, memo)
-    row = find_image(memo, image_id)
-    was_cover = row.is_cover
-    names = image_file_names([row])
-    memo.images.remove(row)
-    mirror_cover(memo)
-    if was_cover:
-        _clear_image_classification(memo)
-    try:
-        _bump_memo_version_or_conflict(
-            session, user_id, memo.id, expected_version, datetime.now(UTC)
-        )
-        session.commit()
-    except MemoVersionConflictError:
-        raise
-    except BaseException:
-        session.rollback()
-        raise
-    _remove_replaced_attachment_files(image_directory, names, set())
-    session.refresh(memo)
-    return memo
-
-
-def reorder_memo_images(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    expected_version: int,
-    order: list[str] | None,
-    cover_id: str | None,
-) -> Memo:
-    """调整图片顺序或封面。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
-    images = ensure_image_rows(session, memo)
-    previous_cover = cover_of(images)
-    apply_order(memo, order, cover_id)
-    if cover_of(ordered_images(memo)) is not previous_cover:
-        _clear_image_classification(memo)
-    _bump_memo_version_or_conflict(
-        session, user_id, memo.id, expected_version, datetime.now(UTC)
-    )
-    session.commit()
-    session.refresh(memo)
-    return memo
-
-
-# 上传图片的响应头：同账号已有相同内容的图片时，值为那条图片收藏的 ID。
-IMAGE_DUPLICATE_HEADER = "X-MemoIsle-Duplicate-Of"
-
-
-def find_image_duplicate(session: Session, user_id: str, memo: Memo) -> Memo | None:
-    """找出同一账号里内容完全相同（同 SHA-256）的另一条图片收藏。
-
-    优先返回已识别的那条，便于复用 OCR 结果；回收站里的条目不算。
-    """
-
-    if not memo.image_hash:
-        return None
-    return session.scalar(
-        select(Memo)
-        .where(
-            Memo.user_id == user_id,
-            Memo.id != memo.id,
-            Memo.type == MemoType.IMAGE,
-            Memo.status != MemoStatus.TRASHED,
-            Memo.image_hash == memo.image_hash,
-        )
-        .order_by(
-            (Memo.image_ocr_status == "ready").desc(),
-            Memo.created_at.asc(),
-        )
-        .limit(1)
-    )
-
-
-def get_image_path(
-    session: Session,
-    user_id: str,
-    memo_id: str,
-    image_directory: Path,
-    thumbnail: bool = False,
-) -> tuple[Memo, Path]:
-    """解析当前用户图片收藏的原图或缩略图。"""
-
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.IMAGE:
-        raise MemoTypeError("当前条目不是图片收藏")
-    storage_name = (
-        memo.image_thumbnail_storage_name
-        if thumbnail
-        else memo.image_storage_name
-    )
-    if storage_name is None or storage_name != Path(storage_name).name:
-        raise MemoNotFoundError
-    image_path = image_directory / storage_name
-    if not image_path.is_file():
-        raise MemoNotFoundError
-    return memo, image_path
+_LAZY_EXPORTS = {
+    "DEFAULT_REVIEW_DAILY_LIMIT": "app.review_service",
+    "DEFAULT_REVIEW_INTERVALS_DAYS": "app.review_service",
+    "MAX_REVIEW_DAILY_LIMIT": "app.review_service",
+    "_normalized_review_intervals": "app.review_service",
+    "get_review_settings": "app.review_service",
+    "update_review_settings": "app.review_service",
+    "_start_of_utc_day": "app.review_service",
+    "_not_reviewed_today": "app.review_service",
+    "_count_review_items": "app.review_service",
+    "_load_review_items": "app.review_service",
+    "_interleave_review_items": "app.review_service",
+    "list_review_queue": "app.review_service",
+    "skip_review_item": "app.review_service",
+    "merge_word": "app.review_service",
+    "review_word": "app.review_service",
+    "_aware_utc": "app.trash_service",
+    "_delete_memo_files": "app.trash_service",
+    "effective_deleted_at": "app.trash_service",
+    "is_trash_expired": "app.trash_service",
+    "permanently_delete_memo": "app.trash_service",
+    "delete_memo_snapshot": "app.trash_service",
+    "TRASH_PURGE_BATCH_SIZE": "app.trash_service",
+    "_expired_trash_condition": "app.trash_service",
+    "_delete_trash_snapshots": "app.trash_service",
+    "_purge_trash_in_batches": "app.trash_service",
+    "empty_trash": "app.trash_service",
+    "restore_all_trash": "app.trash_service",
+    "purge_expired_trash": "app.trash_service",
+    "run_trash_purge": "app.trash_service",
+    "MAX_AUDIO_BYTES": "app.attachment_service",
+    "ALLOWED_AUDIO_TYPES": "app.attachment_service",
+    "AUDIO_FILE_EXTENSIONS": "app.attachment_service",
+    "MAX_IMAGE_BYTES": "app.attachment_service",
+    "MAX_IMAGE_DIMENSION": "app.attachment_service",
+    "MAX_IMAGE_PIXELS": "app.attachment_service",
+    "MAX_THUMBNAIL_DIMENSION": "app.attachment_service",
+    "ALLOWED_IMAGE_TYPES": "app.attachment_service",
+    "PIL_IMAGE_MIME_TYPES": "app.attachment_service",
+    "ATTACHMENT_FILE_SUFFIXES": "app.attachment_service",
+    "ATTACHMENT_ORPHAN_MIN_AGE": "app.attachment_service",
+    "ATTACHMENT_ORPHAN_CLEANUP_INTERVAL_SECONDS": "app.attachment_service",
+    "_last_attachment_orphan_cleanup": "app.attachment_service",
+    "_new_attachment_token": "app.attachment_service",
+    "_write_attachment_file": "app.attachment_service",
+    "_discard_attachment_files": "app.attachment_service",
+    "_remove_replaced_attachment_files": "app.attachment_service",
+    "purge_orphan_attachment_files": "app.attachment_service",
+    "run_attachment_orphan_cleanup": "app.attachment_service",
+    "attach_audio": "app.attachment_service",
+    "get_audio_path": "app.attachment_service",
+    "audio_download_filename": "app.attachment_service",
+    "decode_image": "app.attachment_service",
+    "_decode_image": "app.attachment_service",
+    "_build_image_thumbnail": "app.attachment_service",
+    "attach_image": "app.attachment_service",
+    "_apply_image_upload": "app.attachment_service",
+    "_clear_image_classification": "app.attachment_service",
+    "append_memo_image": "app.attachment_service",
+    "delete_memo_image": "app.attachment_service",
+    "reorder_memo_images": "app.attachment_service",
+    "IMAGE_DUPLICATE_HEADER": "app.attachment_service",
+    "find_image_duplicate": "app.attachment_service",
+    "get_image_path": "app.attachment_service",
+}
+
+
+def __getattr__(name: str):
+    """按需从拆出的服务模块再导出，保持 ``from app.service import X`` 兼容。"""
+
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    value = getattr(importlib.import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))

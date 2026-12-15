@@ -1,7 +1,9 @@
 package com.memoisle.app.data
 
 import com.memoisle.app.R
+import com.memoisle.app.network.ApiException
 import com.memoisle.app.ui.UiText
+import com.memoisle.app.ui.UiTextStateException
 
 /** 顶栏同步入口展示的总体状态，优先级：冲突 > 失败 > 同步中 > 等待上传 > 已同步。 */
 enum class SyncOverallState {
@@ -116,6 +118,15 @@ fun syncFailureCode(
     statusCode == 408 || statusCode == 429 || statusCode >= 500 -> SyncFailureCode.SERVER
     statusCode in 400..499 -> SyncFailureCode.REJECTED
     else -> SyncFailureCode.UNKNOWN
+}
+
+/** 把同步过程中的异常映射成原因代码；仓库与同步处理器共用。 */
+internal fun syncFailureCodeFor(error: Throwable): String = when (error) {
+    is PendingImageMissingException -> syncFailureCode(null, imageMissing = true)
+    is java.nio.file.NoSuchFileException -> syncFailureCode(null, audioMissing = true)
+    is ApiException -> syncFailureCode(error.statusCode)
+    is UiTextStateException -> SyncFailureCode.SERVER
+    else -> syncFailureCode(null)
 }
 
 fun isRetryableFailureCode(code: String?): Boolean =

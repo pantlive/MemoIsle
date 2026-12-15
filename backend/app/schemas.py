@@ -838,54 +838,6 @@ class MemoUpdate(BaseModel):
         return normalize_optional_text(value)
 
 
-class MemoImageRead(BaseModel):
-    """条目里的一张图片；文件通过 /memos/{id}/images/{image_id} 读取。"""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    position: int
-    is_cover: bool
-    mime_type: str
-    size_bytes: int
-    width: int | None = None
-    height: int | None = None
-    sha256: str | None = None
-    ocr_text: str | None = None
-    ocr_status: str = "none"
-    ocr_error: str | None = None
-    ocr_source: str | None = None
-    auto_tags: list[str] = Field(default_factory=list)
-
-    @field_validator("auto_tags", mode="before")
-    @classmethod
-    def default_auto_tags(cls, value: object) -> object:
-        return value or []
-
-
-class MemoImageOrderUpdate(BaseModel):
-    """调整图片顺序或封面；两项都可以只传一项。"""
-
-    expected_version: int = Field(ge=1)
-    order: list[UUID] | None = None
-    cover_id: UUID | None = None
-
-
-class MemoSearchSnippet(BaseModel):
-    """搜索命中处的上下文片段。"""
-
-    source: str
-    text: str
-
-
-class MemoSearchMatch(BaseModel):
-    """搜索命中信息：命中的关键词、来源字段与上下文片段。"""
-
-    tokens: list[str] = Field(default_factory=list)
-    sources: list[str] = Field(default_factory=list)
-    snippets: list[MemoSearchSnippet] = Field(default_factory=list)
-
-
 class MemoRead(BaseModel):
     """返回给客户端的条目。"""
 
@@ -978,10 +930,6 @@ class MemoRead(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
-    # 只在带关键词的列表查询里返回，其余场景为空。
-    search_match: MemoSearchMatch | None = None
-    # 多图：按顺序排列，恰好一张 is_cover；旧客户端忽略此字段，只看 image_*。
-    images: list[MemoImageRead] = Field(default_factory=list)
 
     @field_validator("resource_categories", mode="before")
     @classmethod
@@ -1707,9 +1655,6 @@ class WeeklySummaryResponse(BaseModel):
     inbox_remaining: int = Field(ge=0)
     top_tags: list[WeeklyTagCount]
     highlights: list[MemoRead]
-    # 长期未查看的推荐：最近一次打开、复习或修改都早于 stale_days 天。
-    stale_days: int = 60
-    stale_recommendations: list[MemoRead] = Field(default_factory=list)
 
 
 class RandomMemoResponse(BaseModel):

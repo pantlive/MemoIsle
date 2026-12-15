@@ -28,6 +28,11 @@ def test_browser_extension_download_contains_runtime_files(
             "memoisle-extension/README.md",
             "memoisle-extension/background.js",
             "memoisle-extension/content.js",
+            "memoisle-extension/lib/api.js",
+            "memoisle-extension/lib/bookmark-sync.js",
+            "memoisle-extension/lib/config.js",
+            "memoisle-extension/lib/history-sync.js",
+            "memoisle-extension/lib/image-capture.js",
             "memoisle-extension/icons/icon16.png",
             "memoisle-extension/icons/icon32.png",
             "memoisle-extension/icons/icon48.png",
@@ -87,7 +92,7 @@ def test_download_uses_configured_deployment_origin(
     assert response.status_code == 200
     with ZipFile(BytesIO(response.content)) as archive:
         manifest = json.loads(archive.read("memoisle-extension/manifest.json"))
-        background = archive.read("memoisle-extension/background.js").decode()
+        config = archive.read("memoisle-extension/lib/config.js").decode()
         installer = archive.read("memoisle-extension/install.ps1").decode()
     assert manifest["version"] == "0.5.1"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
@@ -97,7 +102,7 @@ def test_download_uses_configured_deployment_origin(
         for value in manifest["host_permissions"]
     )
     config_match = re.search(
-        r"const DEFAULT_CONFIG = (\{.*?\});", background, re.DOTALL
+        r"const DEFAULT_CONFIG = (\{.*?\});", config, re.DOTALL
     )
     assert config_match is not None
     assert json.loads(config_match[1]) == {
@@ -105,7 +110,7 @@ def test_download_uses_configured_deployment_origin(
         "webBaseUrl": f"{origin}/",
     }
     assert f'[string]$ApiBase = "{origin}/api/v1"' in installer
-    assert "untrusted.example" not in background
+    assert "untrusted.example" not in config
 
 
 def test_local_download_keeps_development_port_discovery(client: TestClient) -> None:

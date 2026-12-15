@@ -1,0 +1,420 @@
+import type {
+  AuthProvidersResponse,
+  InvitationCreateResponse,
+  InvitationStatus,
+  AuthProvider,
+  AuthSession,
+  AuthUser,
+  EmailRegisterResponse,
+  Memo,
+  WordImportResponse,
+} from "../types";
+import { t } from "../i18n";
+
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
+const ACCESS_TOKEN_STORAGE_KEY = "memoisle_access_token";
+const EXTENSION_MESSAGE_SOURCE = "memoisle-web";
+const EXTENSION_RESPONSE_SOURCE = "memoisle-extension";
+const REQUEST_WEB_CONTEXT_MESSAGE = "request-web-context";
+const WEB_CONTEXT_MESSAGE = "web-context";
+
+// 扩展按这个地址回连 API。开发时 Vite 会把 /api 代理到真实后端，
+// 所以本地端口由启动器改到 5174/5175 也不会让扩展连错地址。
+function extensionApiBaseUrl(): string | null {
+  try {
+    const resolved = new URL(API_BASE_URL, window.location.origin);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+      return null;
+    }
+    return resolved.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function notifyBrowserExtension(
+  accessToken: string | null,
+  requestId?: string,
+): void {
+  // 扩展内容脚本只在 MemoIsle 页面接收此消息，token 不进入 URL 或服务端日志。
+  window.postMessage(
+    {
+      source: EXTENSION_MESSAGE_SOURCE,
+      type: "set-access-token",
+      accessToken,
+      requestId,
+      webOrigin: window.location.origin,
+      apiBaseUrl: extensionApiBaseUrl(),
+    },
+    window.location.origin,
+  );
+}
+
+function notifyBrowserExtensionWebContext(): void {
+  window.postMessage(
+    {
+      source: EXTENSION_MESSAGE_SOURCE,
+      type: WEB_CONTEXT_MESSAGE,
+      webOrigin: window.location.origin,
+      apiBaseUrl: extensionApiBaseUrl(),
+    },
+    window.location.origin,
+  );
+}
+
+// 扩展内容脚本注入后会询问当前地址，网页先回答，未登录也能回答。
+window.addEventListener("message", (event) => {
+  if (
+    event.source !== window ||
+    event.origin !== window.location.origin ||
+    event.data?.source !== EXTENSION_RESPONSE_SOURCE ||
+    event.data.type !== REQUEST_WEB_CONTEXT_MESSAGE
+  ) {
+    return;
+  }
+  notifyBrowserExtensionWebContext();
+});
+
+export function getAccessToken(): string | null {
+  return window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+}
+
+export function setAccessToken(token: string): void {
+  window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+  notifyBrowserExtension(token);
+}
+
+export function clearAccessToken(): void {
+  window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  notifyBrowserExtension(null);
+}
+
+export async function syncBrowserExtension(): Promise<boolean> {
+  const accessToken = getAccessToken();
+  if (!accessToken) {
+    return false;
+  }
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (connected: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("message", handleMessage);
+      resolve(connected);
+    };
+    const handleMessage = (event: MessageEvent): void => {
+      if (
+        event.source !== window ||
+        event.origin !== window.location.origin ||
+        event.data?.source !== EXTENSION_RESPONSE_SOURCE ||
+        event.data.type !== "access-token-synced" ||
+        event.data.requestId !== requestId
+      ) {
+        return;
+      }
+      finish(event.data.ok === true);
+    };
+    const timeoutId = window.setTimeout(() => finish(false), 3_000);
+    window.addEventListener("message", handleMessage);
+    notifyBrowserExtension(accessToken, requestId);
+  });
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly current?: Memo;
+
+  constructor(message: string, status: number, code?: string, current?: Memo) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.current = current;
+  }
+}
+
+export function readApiErrorDetail(
+  detail: string | { message?: string } | Array<{ msg?: string }> | undefined,
+  fallback: string,
+): string {
+  if (typeof detail === "string") {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    const msg = detail.find((item) => typeof item?.msg === "string")?.msg;
+    return msg ? msg.replace(/^Value error, /, "") : fallback;
+  }
+  if (detail && typeof detail.message === "string") {
+    return detail.message;
+  }
+  return fallback;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (import.meta.env.DEV && /^\/api\//.test(path)) {
+    // API_BASE_URL 默认就是 /api/v1，调用方再写一遍会变成
+    // /api/v1/api/v1/...，而 tsc 与打包都不会报错，只有运行时 404。
+    // 开发期直接抛错，避免同类问题再次悄悄上线。
+    throw new Error(t("路径不要自带 /api 前缀：{path}", { path }));
+  }
+  const accessToken = getAccessToken();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    // 密码库授权 Cookie 在跨域部署时也要带上。同源请求本来就会带 Cookie。
+    credentials: init?.credentials ?? "include",
+    headers: {
+      "Content-Type": "application/json",
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...init?.headers,
+    },
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      detail?: string | {
+        message?: string;
+        code?: string;
+        current?: Memo;
+      } | Array<{ msg?: string }>;
+    } | null;
+    const detail = payload?.detail;
+    const message = readApiErrorDetail(detail, t("请求失败（{status}）", { status: response.status }));
+    const code = detail && !Array.isArray(detail) && typeof detail === "object"
+      ? detail.code
+      : undefined;
+    const current = detail && !Array.isArray(detail) && typeof detail === "object"
+      ? detail.current
+      : undefined;
+    throw new ApiError(message, response.status, code, current);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export function authAuthorizationUrl(
+  provider: AuthProvider,
+  redirectTo: string,
+): string {
+  const searchParams = new URLSearchParams({ redirect_to: redirectTo });
+  return `${API_BASE_URL}/auth/${provider}/authorize?${searchParams}`;
+}
+
+export function androidDownloadUrl(): string {
+  return `${API_BASE_URL}/android/download`;
+}
+
+export async function getAuthProviders(): Promise<AuthProvidersResponse> {
+  return request<AuthProvidersResponse>("/auth/providers");
+}
+
+export async function devLogin(): Promise<AuthSession> {
+  return request<AuthSession>("/auth/dev-login", { method: "POST" });
+}
+
+export async function registerWithEmail(
+  email: string,
+  password: string,
+  confirmPassword: string,
+  verificationCode: string,
+  displayName?: string,
+  inviteCode?: string,
+): Promise<EmailRegisterResponse> {
+  const normalizedInviteCode = inviteCode?.trim();
+  return request<EmailRegisterResponse>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      password,
+      confirm_password: confirmPassword,
+      verification_code: verificationCode,
+      display_name: displayName?.trim() || undefined,
+      ...(normalizedInviteCode ? { invite_code: normalizedInviteCode } : {}),
+    }),
+  });
+}
+
+export async function requestVerificationCode(
+  email: string,
+  inviteCode?: string,
+): Promise<void> {
+  const normalizedInviteCode = inviteCode?.trim();
+  await request<{ status: string }>("/auth/verification-code", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      ...(normalizedInviteCode ? { invite_code: normalizedInviteCode } : {}),
+    }),
+  });
+}
+
+export async function getInvitations(): Promise<InvitationStatus> {
+  return request<InvitationStatus>("/auth/invitations");
+}
+
+export async function createInvitation(): Promise<InvitationCreateResponse> {
+  return request<InvitationCreateResponse>("/auth/invitations", { method: "POST" });
+}
+
+export async function requestEmailVerification(email: string): Promise<void> {
+  await request<{ status: string }>("/auth/verify-email/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function verifyEmailToken(token: string): Promise<void> {
+  await request<{ status: string }>("/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await request<{ status: string }>("/auth/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(
+  token: string,
+  password: string,
+  confirmPassword: string,
+): Promise<void> {
+  await request<{ status: string }>("/auth/password-reset", {
+    method: "POST",
+    body: JSON.stringify({
+      token,
+      password,
+      confirm_password: confirmPassword,
+    }),
+  });
+}
+
+export async function loginWithEmail(
+  email: string,
+  password: string,
+): Promise<AuthSession> {
+  return request<AuthSession>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function changePassword(
+  currentPassword: string,
+  password: string,
+  confirmPassword: string,
+): Promise<void> {
+  await request<{ status: string }>("/auth/password-change", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      password,
+      confirm_password: confirmPassword,
+    }),
+  });
+}
+
+export async function getAuthUser(): Promise<AuthUser> {
+  return request<AuthUser>("/auth/me");
+}
+
+export type DataExportFormat = "json" | "csv" | "markdown";
+
+export async function downloadUserData(
+  format: DataExportFormat = "json",
+): Promise<Blob> {
+  const accessToken = getAccessToken();
+  const response = await fetch(`${API_BASE_URL}/exports/${format}`, {
+    headers: {
+      Accept: "application/json",
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new ApiError(
+      payload?.detail ?? t("数据导出失败（{status}）", { status: response.status }),
+      response.status,
+    );
+  }
+  return response.blob();
+}
+
+export async function importLibraryData(file: File): Promise<WordImportResponse> {
+  const accessToken = getAccessToken();
+  const format = file.name.toLowerCase().endsWith(".csv") ? "csv" : "json";
+  const response = await fetch(`${API_BASE_URL}/imports?format=${format}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": format === "csv" ? "text/csv" : "application/json",
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new ApiError(
+      payload?.detail ?? t("数据导入失败（{status}）", { status: response.status }),
+      response.status,
+    );
+  }
+  return (await response.json()) as WordImportResponse;
+}
+
+export async function importWords(file: File): Promise<WordImportResponse> {
+  // 从 JSON 导出或 CSV 文件导入单词，原始文件内容只发送到当前 API。
+  const accessToken = getAccessToken();
+  const format = file.name.toLowerCase().endsWith(".csv") ? "csv" : "json";
+  const response = await fetch(`${API_BASE_URL}/words/import?format=${format}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": format === "csv" ? "text/csv" : "application/json",
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new ApiError(
+      payload?.detail ?? t("单词导入失败（{status}）", { status: response.status }),
+      response.status,
+    );
+  }
+  return (await response.json()) as WordImportResponse;
+}
+
+export async function logout(): Promise<void> {
+  await request<{ revoked: boolean }>("/auth/logout", { method: "POST" });
+  clearAccessToken();
+}
