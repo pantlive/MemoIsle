@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +84,9 @@ import com.memoisle.app.data.TYPE_WORD
 import com.memoisle.app.data.formatFileSize
 import com.memoisle.app.data.hasUploadedImage
 import com.memoisle.app.data.imageCacheToken
+import com.memoisle.app.data.imageCount
 import com.memoisle.app.data.imageDimensionsLabel
+import com.memoisle.app.data.imagesWithOcr
 import com.memoisle.app.data.imageOcrSourceLabel
 import com.memoisle.app.data.imageOcrStatusLabel
 import com.memoisle.app.data.linkHealthLabel
@@ -345,6 +348,10 @@ internal fun ImageDetailDialog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val imageCount = memo.imageCount()
+            if (imageCount > 1) {
+                ImageMetaChip(pluralStringResource(R.plurals.dialog_image_count, imageCount, imageCount))
+            }
             imageDimensionsLabel(memo.imageWidth, memo.imageHeight)?.let { ImageMetaChip(it.asString()) }
             formatFileSize(memo.imageSizeBytes)?.let { ImageMetaChip(it) }
             imageMimeLabel(memo.imageMimeType)?.let { ImageMetaChip(it) }
@@ -355,12 +362,46 @@ internal fun ImageDetailDialog(
             }
         }
         ImageOcrSection(memo)
+        PerImageOcrSection(memo)
         if (memo.id == null || !memo.hasUploadedImage()) {
             InfoPill(
                 stringResource(R.string.dialog_image_not_uploaded),
                 color = WarmAmberText,
                 background = WarmAmberSoft,
                 icon = Icons.Outlined.CloudUpload,
+            )
+        }
+    }
+}
+
+/** 多图收藏逐张列出识别文字；图片顺序与封面在 Web 端调整，这里只读展示。 */
+@Composable
+private fun PerImageOcrSection(memo: Memo) {
+    val images = memo.imagesWithOcr()
+    if (images.isEmpty()) {
+        return
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceSubtle, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(stringResource(R.string.dialog_ocr_per_image), color = TextMuted, fontSize = 11.sp)
+        images.forEach { (number, image) ->
+            Text(
+                stringResource(
+                    if (image.isCover) R.string.dialog_ocr_image_cover else R.string.dialog_ocr_image_number,
+                    number,
+                ),
+                color = DeepTeal,
+                fontSize = 11.sp,
+            )
+            Text(
+                image.ocrText.orEmpty().trim(),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 6,
             )
         }
     }

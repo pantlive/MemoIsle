@@ -19,7 +19,13 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, normalize_image_ocr_provider
 from app.database import Database
-from app.models import Memo
+from app.memo_image_service import (
+    MemoImageNotFoundError,
+    ensure_image_rows,
+    find_image,
+    mirror_cover,
+)
+from app.models import Memo, MemoImage
 from app.schemas import MemoType
 from app.service import MemoNotFoundError, MemoTypeError, get_memo
 
@@ -478,11 +484,21 @@ def run_image_ocr(
 
 
 def mark_image_ocr_pending(session: Session, memo: Memo) -> None:
-    """上传或替换图片后标记等待识别。"""
+    """上传或替换图片后，把还没识别好的图片标记为等待识别。"""
 
-    memo.image_ocr_status = OCR_STATUS_PENDING
-    memo.image_ocr_error = None
-    memo.image_ocr_updated_at = datetime.now(UTC)
+    images = ensure_image_rows(session, memo)
+    now = datetime.now(UTC)
+    for row in images:
+        if row.ocr_status != OCR_STATUS_READY:
+            row.ocr_status = OCR_STATUS_PENDING
+            row.ocr_error = None
+            row.ocr_updated_at = now
+    if images:
+        mirror_cover(memo)
+    else:
+        memo.image_ocr_status = OCR_STATUS_PENDING
+        memo.image_ocr_error = None
+        memo.image_ocr_updated_at = now
     session.commit()
     session.refresh(memo)
 
@@ -498,12 +514,18 @@ def reset_image_ocr_fields(memo: Memo) -> None:
     memo.image_ocr_updated_at = None
 
 
-def _record_ocr_failure(memo: Memo, status: str, message: str) -> None:
+def _record_ocr_failure(row: MemoImage, status: str, message: str) -> None:
     """记录失败状态，保留上一次可用的文字与标签。"""
 
-    memo.image_ocr_status = status
-    memo.image_ocr_error = message[:500]
-    memo.image_ocr_updated_at = datetime.now(UTC)
+    row.ocr_status = status
+    row.ocr_error = message[:500]
+    row.ocr_updated_at = datetime.now(UTC)
+
+
+def _finish(session: Session, memo: Memo) -> None:
+    mirror_cover(memo)
+    session.commit()
+    session.refresh(memo)
 
 
 def recognize_image_ocr(
@@ -513,63 +535,78 @@ def recognize_image_ocr(
     settings: Settings,
     local_extractor: LocalExtractor | None = None,
     llm_extractor: LlmExtractor | None = None,
+    image_id: str | None = None,
 ) -> Memo:
-    """同步识别一条图片收藏的文字，失败时记录状态而不是抛给调用方。"""
+    """逐张识别图片收藏的文字，结果汇总回条目；失败时记录状态而不是抛出。
+
+    指定 ``image_id`` 时只识别那一张；否则识别所有还没识别好的图片，
+    全部都已识别时（手动重试）重新识别全部。
+    """
 
     memo = get_memo(session, user_id, memo_id)
     if memo.type != MemoType.IMAGE:
         raise MemoTypeError("只有图片收藏可以识别文字")
-    if memo.image_storage_name is None or memo.image_storage_name != Path(
-        memo.image_storage_name,
-    ).name:
+    images = ensure_image_rows(session, memo)
+    if not images:
         raise MemoTypeError("这张图片还没有上传文件")
-    image_path = settings.image_directory / memo.image_storage_name
-    if not image_path.is_file():
-        raise MemoNotFoundError
+    if image_id is not None:
+        try:
+            targets = [find_image(memo, image_id)]
+        except MemoImageNotFoundError as error:
+            raise MemoNotFoundError from error
+    else:
+        pending = [row for row in images if row.ocr_status != OCR_STATUS_READY]
+        targets = pending or images
+    for row in targets:
+        if row.storage_name != Path(row.storage_name).name:
+            raise MemoTypeError("这张图片还没有上传文件")
+        image_path = settings.image_directory / row.storage_name
+        if not image_path.is_file():
+            if len(targets) == 1:
+                raise MemoNotFoundError
+            _record_ocr_failure(row, OCR_STATUS_FAILED, "图片文件不存在")
+            _finish(session, memo)
+            continue
+        try:
+            image_bytes = image_path.read_bytes()
+        except OSError as error:
+            _record_ocr_failure(row, OCR_STATUS_FAILED, f"读取图片失败：{error}")
+            _finish(session, memo)
+            continue
 
-    try:
-        image_bytes = image_path.read_bytes()
-    except OSError as error:
-        _record_ocr_failure(memo, OCR_STATUS_FAILED, f"读取图片失败：{error}")
+        row.ocr_status = OCR_STATUS_PROCESSING
+        row.ocr_error = None
+        mirror_cover(memo)
         session.commit()
-        session.refresh(memo)
-        return memo
 
-    memo.image_ocr_status = OCR_STATUS_PROCESSING
-    memo.image_ocr_error = None
-    session.commit()
+        try:
+            result = run_image_ocr(
+                settings,
+                image_bytes,
+                row.mime_type or "",
+                local_extractor=local_extractor,
+                llm_extractor=llm_extractor,
+            )
+        except OcrNotConfiguredError as error:
+            _record_ocr_failure(row, OCR_STATUS_DISABLED, str(error))
+            _finish(session, memo)
+            continue
+        except Exception as error:  # noqa: BLE001 - 后台任务不能因单条失败中断
+            _record_ocr_failure(
+                row,
+                OCR_STATUS_FAILED,
+                str(error) or "图片文字识别失败",
+            )
+            _finish(session, memo)
+            continue
 
-    try:
-        result = run_image_ocr(
-            settings,
-            image_bytes,
-            memo.image_mime_type or "",
-            local_extractor=local_extractor,
-            llm_extractor=llm_extractor,
-        )
-    except OcrNotConfiguredError as error:
-        _record_ocr_failure(memo, OCR_STATUS_DISABLED, str(error))
-        session.commit()
-        session.refresh(memo)
-        return memo
-    except Exception as error:  # noqa: BLE001 - 后台任务不能因单条失败中断
-        _record_ocr_failure(
-            memo,
-            OCR_STATUS_FAILED,
-            str(error) or "图片文字识别失败",
-        )
-        session.commit()
-        session.refresh(memo)
-        return memo
-
-    memo.image_ocr_text = result.text or None
-    memo.image_ocr_status = OCR_STATUS_READY
-    memo.image_ocr_error = None
-    memo.image_ocr_source = result.source
-    memo.image_auto_tags = result.tags
-    memo.image_ocr_updated_at = datetime.now(UTC)
-    session.commit()
-    session.refresh(memo)
+        row.ocr_text = result.text or None
+        row.ocr_status = OCR_STATUS_READY
+        row.ocr_error = None
+        row.ocr_source = result.source
+        row.auto_tags = result.tags
+        row.ocr_updated_at = datetime.now(UTC)
+        _finish(session, memo)
     return memo
 
 

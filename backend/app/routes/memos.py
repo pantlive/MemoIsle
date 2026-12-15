@@ -37,8 +37,14 @@ from app.meeting_service import (
     MeetingSummaryUnavailableError,
     summarize_meeting,
 )
-from app.memo_deletion_service import sync_change_page
-from app.models import MemoDeletion
+from app.memo_deletion_service import sync_change_page, sync_change_seq_page
+from app.memo_image_service import (
+    MemoImageError,
+    MemoImageNotFoundError,
+    resolve_image_file,
+)
+from app.memo_search import build_search_match
+from app.models import Memo, MemoDeletion
 from app.resource_service import (
     enrich_resource_in_background,
 )
@@ -50,8 +56,10 @@ from app.schemas import (
     MeetingSummaryResponse,
     MemoCountsResponse,
     MemoCreate,
+    MemoImageOrderUpdate,
     MemoListResponse,
     MemoRead,
+    MemoSearchMatch,
     MemoSort,
     MemoStatus,
     MemoType,
@@ -74,6 +82,7 @@ from app.service import (
     PreparedImage,
     ResourceDuplicateError,
     WordDuplicateError,
+    append_memo_image,
     attach_audio,
     attach_image,
     audio_download_filename,
@@ -81,6 +90,7 @@ from app.service import (
     count_memos,
     count_memos_by_type,
     create_memo,
+    delete_memo_image,
     empty_trash,
     find_image_duplicate,
     get_audio_path,
@@ -92,8 +102,10 @@ from app.service import (
     permanently_delete_memo,
     prepare_image_upload,
     purge_expired_trash,
+    reorder_memo_images,
     restore_all_trash,
     restore_memo,
+    split_search_tokens,
     update_memo,
 )
 from app.speech_service import (
@@ -273,9 +285,24 @@ def list_memos_route(
         created_from=normalized_created_from,
         created_to=normalized_created_to,
     )
+    search_tokens = split_search_tokens(query_text) if query_text else []
     return MemoListResponse(
-        items=[MemoRead.model_validate(item) for item in items],
+        items=[_with_search_match(item, search_tokens) for item in items],
         total_count=total_count,
+    )
+
+
+def _with_search_match(memo: Memo, tokens: list[str]) -> MemoRead:
+    """带关键词查询时附上命中来源和上下文片段，供客户端高亮。"""
+
+    read = MemoRead.model_validate(memo)
+    if not tokens:
+        return read
+    match = build_search_match(memo, tokens)
+    if match is None:
+        return read
+    return read.model_copy(
+        update={"search_match": MemoSearchMatch.model_validate(match)},
     )
 
 
@@ -542,8 +569,14 @@ def sync_changes_route(
     cursor: Annotated[datetime | None, Query()] = None,
     cursor_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    change_seq: Annotated[int | None, Query(ge=0)] = None,
+    change_seq_id: Annotated[UUID | None, Query()] = None,
 ) -> SyncResponse:
-    """按服务端更新时间返回增量同步数据。"""
+    """返回增量同步数据。
+
+    带 ``change_seq`` 时按变更序号分页（新客户端，首次传 0），不会遗漏提交
+    较晚的写事务；否则沿用旧的更新时间游标，兼容旧客户端。
+    """
 
     purge_expired_trash(
         session,
@@ -552,6 +585,14 @@ def sync_changes_route(
         settings.trash_retention_days,
         user_id=user_id,
     )
+    if change_seq is not None:
+        return sync_change_seq_page(
+            session,
+            user_id,
+            change_seq,
+            str(change_seq_id) if change_seq_id else None,
+            limit,
+        )
     return sync_change_page(
         session,
         user_id,
@@ -796,6 +837,225 @@ def download_memo_image_thumbnail_route(
         filename=f"memoisle-{memo.id}.thumbnail.webp",
         content_disposition_type="inline",
     )
+
+
+def _image_conflict(error: MemoVersionConflictError) -> HTTPException:
+    current = MemoRead.model_validate(error.current)
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"message": str(error), "current": current.model_dump(mode="json")},
+    )
+
+
+@router.post("/memos/{memo_id}/images", response_model=MemoRead, tags=["image"])
+async def append_memo_image_route(
+    memo_id: UUID,
+    request: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+    expected_version: Annotated[int, Query(ge=1)],
+) -> MemoRead:
+    """给图片收藏追加一张图片（原始字节），每张单独识别文字。"""
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400, detail="Content-Length 无效",
+            ) from error
+        if declared_size > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="图片不能超过 20 MB")
+    content = await request.body()
+    try:
+        memo, row = append_memo_image(
+            session=session,
+            user_id=user_id,
+            memo_id=str(memo_id),
+            expected_version=expected_version,
+            content=content,
+            mime_type=request.headers.get("content-type", ""),
+            image_directory=settings.image_directory,
+        )
+    except MemoNotFoundError as error:
+        raise HTTPException(status_code=404, detail="图片收藏不存在") from error
+    except (MemoTypeError, ImageValidationError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except MemoVersionConflictError as error:
+        raise _image_conflict(error) from error
+    duplicate = find_image_duplicate(session, user_id, memo)
+    if duplicate is not None and row.is_cover:
+        response.headers[IMAGE_DUPLICATE_HEADER] = duplicate.id
+    if (
+        normalize_image_ocr_provider(settings.image_ocr_provider) != "none"
+        and row.ocr_status != "ready"
+    ):
+        mark_image_ocr_pending(session, memo)
+        background_tasks.add_task(
+            process_image_ocr_in_background,
+            settings.database_url,
+            user_id,
+            memo.id,
+            settings,
+        )
+    return MemoRead.model_validate(memo)
+
+
+@router.delete(
+    "/memos/{memo_id}/images/{image_id}",
+    response_model=MemoRead,
+    tags=["image"],
+)
+def delete_memo_image_route(
+    memo_id: UUID,
+    image_id: UUID,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+    expected_version: Annotated[int, Query(ge=1)],
+) -> MemoRead:
+    """删除一张图片；删掉封面时下一张自动成为封面。"""
+
+    try:
+        memo = delete_memo_image(
+            session,
+            user_id,
+            str(memo_id),
+            str(image_id),
+            expected_version,
+            settings.image_directory,
+        )
+    except (MemoNotFoundError, MemoImageNotFoundError) as error:
+        raise HTTPException(status_code=404, detail="图片不存在") from error
+    except MemoVersionConflictError as error:
+        raise _image_conflict(error) from error
+    return MemoRead.model_validate(memo)
+
+
+@router.put("/memos/{memo_id}/images/order", response_model=MemoRead, tags=["image"])
+def reorder_memo_images_route(
+    memo_id: UUID,
+    payload: MemoImageOrderUpdate,
+    session: SessionDependency,
+    user_id: UserDependency,
+) -> MemoRead:
+    """调整图片顺序或设置封面。"""
+
+    try:
+        memo = reorder_memo_images(
+            session,
+            user_id,
+            str(memo_id),
+            payload.expected_version,
+            (
+                [str(item) for item in payload.order]
+                if payload.order is not None
+                else None
+            ),
+            str(payload.cover_id) if payload.cover_id is not None else None,
+        )
+    except (MemoNotFoundError, MemoImageNotFoundError) as error:
+        raise HTTPException(status_code=404, detail="图片不存在") from error
+    except MemoImageError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except MemoVersionConflictError as error:
+        raise _image_conflict(error) from error
+    return MemoRead.model_validate(memo)
+
+
+def _memo_image_file(
+    session: SessionDependency,
+    user_id: str,
+    memo_id: UUID,
+    image_id: UUID,
+    image_directory,
+    thumbnail: bool,
+):
+    try:
+        memo = get_memo(session, user_id, str(memo_id))
+        return resolve_image_file(
+            memo, str(image_id), image_directory, thumbnail=thumbnail,
+        )
+    except (MemoNotFoundError, MemoImageNotFoundError) as error:
+        raise HTTPException(status_code=404, detail="图片不存在") from error
+    except MemoImageError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/memos/{memo_id}/images/{image_id}", tags=["image"])
+def download_memo_image_item_route(
+    memo_id: UUID,
+    image_id: UUID,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> FileResponse:
+    """读取多图里某一张的原图。"""
+
+    row, path = _memo_image_file(
+        session, user_id, memo_id, image_id, settings.image_directory, False,
+    )
+    return FileResponse(
+        path=path,
+        media_type=row.mime_type or "application/octet-stream",
+        filename=f"memoisle-{row.id}.image",
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/memos/{memo_id}/images/{image_id}/thumbnail", tags=["image"])
+def download_memo_image_item_thumbnail_route(
+    memo_id: UUID,
+    image_id: UUID,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> FileResponse:
+    """读取多图里某一张的缩略图。"""
+
+    row, path = _memo_image_file(
+        session, user_id, memo_id, image_id, settings.image_directory, True,
+    )
+    return FileResponse(
+        path=path,
+        media_type="image/webp",
+        filename=f"memoisle-{row.id}.thumbnail.webp",
+        content_disposition_type="inline",
+    )
+
+
+@router.post(
+    "/memos/{memo_id}/images/{image_id}/ocr",
+    response_model=MemoRead,
+    tags=["image"],
+)
+def recognize_memo_image_item_ocr_route(
+    memo_id: UUID,
+    image_id: UUID,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> MemoRead:
+    """重新识别多图里的某一张。"""
+
+    if normalize_image_ocr_provider(settings.image_ocr_provider) == "none":
+        raise HTTPException(
+            status_code=503,
+            detail="服务端未启用图片 OCR（MEMOISLE_IMAGE_OCR_PROVIDER）",
+        )
+    try:
+        memo = recognize_image_ocr(
+            session, user_id, str(memo_id), settings, image_id=str(image_id),
+        )
+    except MemoNotFoundError as error:
+        raise HTTPException(status_code=404, detail="图片不存在") from error
+    except MemoTypeError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return MemoRead.model_validate(memo)
 
 
 @router.post(

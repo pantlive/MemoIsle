@@ -72,21 +72,16 @@ class MemoDatabaseHelper(context: Context) :
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 sync_state TEXT NOT NULL,
-                deleted_at TEXT
+                deleted_at TEXT,
+                sync_error TEXT,
+                images_json TEXT NOT NULL DEFAULT '[]'
             )
             """.trimIndent(),
         )
         database.execSQL("CREATE INDEX index_memo_updated ON memo(updated_at DESC)")
         database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
-        database.execSQL(
-            """
-            CREATE TABLE sync_state (
-                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
-                cursor TEXT NOT NULL,
-                cursor_id TEXT
-            )
-            """.trimIndent(),
-        )
+        database.execSQL(CREATE_SYNC_STATE_SQL)
+        database.execSQL(CREATE_SYNC_META_SQL)
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -225,6 +220,19 @@ class MemoDatabaseHelper(context: Context) :
             // 删除通知按 remote_id 批量匹配；只加索引，不清游标、不动已有数据。
             database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
         }
+        if (oldVersion < 17) {
+            // 增量同步改用服务端变更序号；时间游标可能已越过未提交的写入而漏数据。
+            // 重建游标表即清空旧游标，下次同步走一次全量校准；本地 PENDING/FAILED/
+            // CONFLICT 草稿由 upsertRemote 和全量清理规则保留。
+            database.execSQL("DROP TABLE IF EXISTS sync_state")
+            database.execSQL(CREATE_SYNC_STATE_SQL)
+        }
+        if (oldVersion < 18) {
+            // 失败原因与多图列表都是本机缓存，旧数据保持空值即可，下次同步会补齐图片列表。
+            database.execSQL("ALTER TABLE memo ADD COLUMN sync_error TEXT")
+            database.execSQL("ALTER TABLE memo ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'")
+            database.execSQL(CREATE_SYNC_META_SQL)
+        }
     }
 
     @Synchronized
@@ -359,12 +367,16 @@ class MemoDatabaseHelper(context: Context) :
             put(COLUMN_UPDATED_AT, memo.updatedAt)
             put(COLUMN_SYNC_STATE, memo.syncState.name)
             put(COLUMN_DELETED_AT, memo.deletedAt)
+            put(COLUMN_SYNC_ERROR, memo.syncError)
+            put(COLUMN_IMAGES, memoImagesToJson(memo.images))
         }
 
     @Synchronized
-    fun updateSyncState(clientId: String, syncState: SyncState) {
+    fun updateSyncState(clientId: String, syncState: SyncState, syncError: String? = null) {
         val values = ContentValues().apply {
             put(COLUMN_SYNC_STATE, syncState.name)
+            // 只有失败才保留原因；改回等待或已同步时一并清掉旧原因。
+            put(COLUMN_SYNC_ERROR, if (syncState == SyncState.FAILED) syncError else null)
         }
         writableDatabase.update(
             TABLE_MEMO,
@@ -472,13 +484,63 @@ class MemoDatabaseHelper(context: Context) :
     fun clearAll(): Unit {
         writableDatabase.delete(TABLE_MEMO, null, null)
         writableDatabase.delete(TABLE_SYNC_STATE, null, null)
+        writableDatabase.delete(TABLE_SYNC_META, null, null)
+    }
+
+    /** 失败的条目一次改回等待上传；返回实际改动的条数。 */
+    @Synchronized
+    fun markFailedAsPending(clientIds: Collection<String>?): Int {
+        val values = ContentValues().apply {
+            put(COLUMN_SYNC_STATE, SyncState.PENDING.name)
+            putNull(COLUMN_SYNC_ERROR)
+        }
+        val database = writableDatabase
+        if (clientIds == null) {
+            return database.update(TABLE_MEMO, values, "$COLUMN_SYNC_STATE = ?", arrayOf(SyncState.FAILED.name))
+        }
+        return sqlInChunks(clientIds.distinct()).sumOf { chunk ->
+            database.update(
+                TABLE_MEMO,
+                values,
+                "$COLUMN_SYNC_STATE = ? AND $COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                arrayOf(SyncState.FAILED.name, *chunk.arguments),
+            )
+        }
+    }
+
+    @Synchronized
+    fun loadSyncMeta(key: String): String? {
+        return readableDatabase.query(
+            TABLE_SYNC_META,
+            arrayOf(COLUMN_META_VALUE),
+            "$COLUMN_META_KEY = ?",
+            arrayOf(key),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    }
+
+    @Synchronized
+    fun saveSyncMeta(key: String, value: String?) {
+        if (value == null) {
+            writableDatabase.delete(TABLE_SYNC_META, "$COLUMN_META_KEY = ?", arrayOf(key))
+            return
+        }
+        val values = ContentValues().apply {
+            put(COLUMN_META_KEY, key)
+            put(COLUMN_META_VALUE, value)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_SYNC_META, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     @Synchronized
     fun loadSyncCursor(): MemoSyncCursor? {
         return readableDatabase.query(
             TABLE_SYNC_STATE,
-            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID),
+            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID, COLUMN_CHANGE_SEQ),
             "$COLUMN_STATE_ID = ?",
             arrayOf(SYNC_STATE_ID.toString()),
             null,
@@ -488,17 +550,16 @@ class MemoDatabaseHelper(context: Context) :
             if (!cursor.moveToFirst()) {
                 return null
             }
+            val timestampIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR)
             val cursorIdIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR_ID)
-            MemoSyncCursor(
-                timestamp = cursor.getString(
-                    cursor.getColumnIndexOrThrow(COLUMN_CURSOR),
-                ),
-                memoId = if (cursor.isNull(cursorIdIndex)) {
-                    null
-                } else {
-                    cursor.getString(cursorIdIndex)
-                },
+            val changeSeqIndex = cursor.getColumnIndexOrThrow(COLUMN_CHANGE_SEQ)
+            val syncCursor = MemoSyncCursor(
+                timestamp = cursor.getString(timestampIndex).takeUnless { cursor.isNull(timestampIndex) },
+                memoId = cursor.getString(cursorIdIndex).takeUnless { cursor.isNull(cursorIdIndex) },
+                changeSeq = cursor.getLong(changeSeqIndex).takeUnless { cursor.isNull(changeSeqIndex) },
             )
+            // 既没有序号也没有时间的行不可用，当作没有游标重新全量同步。
+            syncCursor.takeIf { it.changeSeq != null || it.timestamp != null }
         }
     }
 
@@ -506,12 +567,9 @@ class MemoDatabaseHelper(context: Context) :
     fun saveSyncCursor(syncCursor: MemoSyncCursor): Unit {
         val values = ContentValues().apply {
             put(COLUMN_STATE_ID, SYNC_STATE_ID)
-            put(COLUMN_CURSOR, syncCursor.timestamp)
-            if (syncCursor.memoId == null) {
-                putNull(COLUMN_CURSOR_ID)
-            } else {
-                put(COLUMN_CURSOR_ID, syncCursor.memoId)
-            }
+            syncCursor.timestamp?.let { put(COLUMN_CURSOR, it) } ?: putNull(COLUMN_CURSOR)
+            syncCursor.memoId?.let { put(COLUMN_CURSOR_ID, it) } ?: putNull(COLUMN_CURSOR_ID)
+            syncCursor.changeSeq?.let { put(COLUMN_CHANGE_SEQ, it) } ?: putNull(COLUMN_CHANGE_SEQ)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_SYNC_STATE,
@@ -617,6 +675,8 @@ class MemoDatabaseHelper(context: Context) :
             }
         }
         val deletedAtIndex = getColumnIndex(COLUMN_DELETED_AT)
+        val syncErrorIndex = getColumnIndex(COLUMN_SYNC_ERROR)
+        val imagesIndex = getColumnIndex(COLUMN_IMAGES)
         val syncStateName = getString(getColumnIndexOrThrow(COLUMN_SYNC_STATE))
         val collectionsArray = JSONArray(
             getString(getColumnIndexOrThrow(COLUMN_COLLECTIONS)),
@@ -752,12 +812,35 @@ class MemoDatabaseHelper(context: Context) :
             syncState = runCatching { SyncState.valueOf(syncStateName) }
                 .getOrDefault(SyncState.FAILED),
             deletedAt = deletedAtIndex.takeIf { it >= 0 && !isNull(it) }?.let(::getString),
+            syncError = syncErrorIndex.takeIf { it >= 0 && !isNull(it) }?.let(::getString),
+            images = imagesIndex.takeIf { it >= 0 && !isNull(it) }
+                ?.let { memoImagesFromJson(getString(it)) }
+                .orEmpty(),
         )
     }
 
     private companion object {
         const val DATABASE_NAME = "memoisle.db"
-        const val DATABASE_VERSION = 16
+        const val DATABASE_VERSION = 18
+        const val CREATE_SYNC_STATE_SQL = """
+            CREATE TABLE sync_state (
+                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
+                cursor TEXT,
+                cursor_id TEXT,
+                change_seq INTEGER
+            )
+        """
+        const val CREATE_SYNC_META_SQL = """
+            CREATE TABLE IF NOT EXISTS sync_meta (
+                meta_key TEXT PRIMARY KEY,
+                meta_value TEXT
+            )
+        """
+        const val TABLE_SYNC_META = "sync_meta"
+        const val COLUMN_META_KEY = "meta_key"
+        const val COLUMN_META_VALUE = "meta_value"
+        const val COLUMN_SYNC_ERROR = "sync_error"
+        const val COLUMN_IMAGES = "images_json"
         const val CREATE_REMOTE_ID_INDEX_SQL =
             "CREATE INDEX IF NOT EXISTS index_memo_remote_id ON memo(remote_id)"
         const val TABLE_MEMO = "memo"
@@ -765,6 +848,7 @@ class MemoDatabaseHelper(context: Context) :
         const val COLUMN_STATE_ID = "state_id"
         const val COLUMN_CURSOR = "cursor"
         const val COLUMN_CURSOR_ID = "cursor_id"
+        const val COLUMN_CHANGE_SEQ = "change_seq"
         const val SYNC_STATE_ID = 1
         const val COLUMN_CLIENT_ID = "client_id"
         const val COLUMN_REMOTE_ID = "remote_id"
@@ -883,9 +967,14 @@ class MemoDatabaseHelper(context: Context) :
             COLUMN_UPDATED_AT,
             COLUMN_SYNC_STATE,
             COLUMN_DELETED_AT,
+            COLUMN_SYNC_ERROR,
+            COLUMN_IMAGES,
         )
     }
 }
+
+/** 同步元数据键：最近一次完整同步成功的时间（ISO-8601）。 */
+internal const val META_LAST_SYNC_SUCCESS_AT = "last_sync_success_at"
 
 /** SQLite 旧版本默认单条语句最多 999 个参数，这里留足余量。 */
 internal const val SQL_IN_MAX_ARGUMENTS = 400

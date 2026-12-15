@@ -125,6 +125,17 @@ def bounded_hours(raw: str, name: str) -> int:
     return hours
 
 
+def parse_email_list(raw: str) -> tuple[str, ...]:
+    """拆开逗号分隔的邮箱，统一小写并去重。"""
+
+    emails: list[str] = []
+    for part in raw.split(","):
+        email = part.strip().casefold()
+        if email and "@" in email and email not in emails:
+            emails.append(email)
+    return tuple(emails)
+
+
 def environment_flag(name: str, default: bool) -> bool:
     """读取常见布尔环境变量表达。"""
 
@@ -256,6 +267,19 @@ class Settings:
     # 只有直连地址落在这里时才采信 X-Forwarded-For。
     # 采信时从右往左跳过仍属于这份名单的地址，避免客户端伪造最左边的来源。
     trusted_proxy_ips: str = ""
+    # 管理员邮箱白名单（逗号分隔，不区分大小写）。默认为空：管理接口一律 403。
+    admin_emails: tuple[str, ...] = ()
+    # 定期自动备份：未配置目录或间隔为 0 时不自动备份，管理员仍可手动触发
+    # （手动触发同样需要先配置目录）。
+    backup_directory: Path | None = None
+    backup_interval_hours: int = 0
+    backup_keep: int = 7
+    backup_include_media: bool = True
+    # 恢复演练间隔（天）：把最近一份备份恢复到临时目录校验后删除；0 表示关闭。
+    backup_drill_interval_days: int = 7
+    # 每个账号的存储容量（MB），0 表示不限制、不预警；用量超过比例时提示。
+    storage_quota_mb: int = 0
+    storage_warning_ratio: float = 0.8
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -655,6 +679,34 @@ class Settings:
                 parse_cidr_list(
                     os.environ.get("MEMOISLE_TRUSTED_PROXY_IPS", ""),
                     "MEMOISLE_TRUSTED_PROXY_IPS",
+                ),
+            ),
+            admin_emails=parse_email_list(
+                os.environ.get("MEMOISLE_ADMIN_EMAILS", ""),
+            ),
+            backup_directory=(
+                Path(os.environ["MEMOISLE_BACKUP_DIRECTORY"]).expanduser()
+                if os.environ.get("MEMOISLE_BACKUP_DIRECTORY", "").strip()
+                else None
+            ),
+            backup_interval_hours=max(
+                0, int(os.environ.get("MEMOISLE_BACKUP_INTERVAL_HOURS", "0")),
+            ),
+            backup_keep=max(1, int(os.environ.get("MEMOISLE_BACKUP_KEEP", "7"))),
+            backup_include_media=environment_flag(
+                "MEMOISLE_BACKUP_INCLUDE_MEDIA", True,
+            ),
+            backup_drill_interval_days=max(
+                0, int(os.environ.get("MEMOISLE_BACKUP_DRILL_INTERVAL_DAYS", "7")),
+            ),
+            storage_quota_mb=max(
+                0, int(os.environ.get("MEMOISLE_STORAGE_QUOTA_MB", "0")),
+            ),
+            storage_warning_ratio=min(
+                1.0,
+                max(
+                    0.1,
+                    float(os.environ.get("MEMOISLE_STORAGE_WARNING_RATIO", "0.8")),
                 ),
             ),
         )

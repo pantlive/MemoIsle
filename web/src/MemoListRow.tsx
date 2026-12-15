@@ -1,6 +1,7 @@
 import { type CSSProperties, memo as memoComponent, useState } from "react";
 import { categoryDepth } from "./categoryTree";
 import Icon from "./Icon";
+import HighlightedText from "./HighlightedText";
 import { formatImageBytes, imageDimensionLabel } from "./imageFiles";
 import MemoImageThumb from "./MemoImageThumb";
 import {
@@ -12,6 +13,7 @@ import { trashDaysRemaining } from "./memoListHelpers";
 import ResourceClassificationInsight from "./ResourceClassificationInsight";
 import ResourceMonogram from "./ResourceIcon";
 import { resourceSummary } from "./resourceSummary";
+import { searchSourceLabel } from "./searchHighlight";
 import type { Memo, ResourceCategoryOption } from "./types";
 import { siteHue, sourceHost } from "./webUrl";
 import { type ActiveView, timeFormatter, viewCopy } from "./workspaceViews";
@@ -134,6 +136,11 @@ function MemoListRowView({
 }: MemoListRowProps) {
   const { t } = useI18n();
   const [pickerOpen, setPickerOpen] = useState(false);
+  // 搜索时服务端返回命中的关键词与上下文；正文本身命中时直接高亮正文，
+  // 只有命中在正文以外（或正文很长）时才显示片段。
+  const searchMatch = memo.search_match ?? null;
+  const searchTokens = searchMatch?.tokens ?? [];
+  const searchSnippet = searchMatch?.snippets[0] ?? null;
   return (
     <article
       className={
@@ -208,20 +215,35 @@ function MemoListRowView({
               if (event.button === 1) actions.opened(memo);
             }}
           >
-            {memo.title}
+            <HighlightedText text={memo.title} tokens={searchTokens} />
           </a>
         ) : (
-          <strong>{memo.starred && <Icon name="star" size={16} className="is-filled" />}{memo.title}</strong>
+          <strong>{memo.starred && <Icon name="star" size={16} className="is-filled" />}<HighlightedText text={memo.title} tokens={searchTokens} /></strong>
         )}
-        <span>
-          {memo.type === "resource"
-            ? resourceSummary(memo) || sourceHost(memo.source_url)
-            : memo.type === "word"
-              ? memo.word_phonetic || memo.word_meaning || t("等待补充释义")
-              : memo.type === "image"
-                ? memo.body || t("图片收藏")
-                : memo.body}
-        </span>
+        {searchSnippet ? (
+          <span className="memo-search-snippet">
+            <span className="memo-search-source">{searchSourceLabel(searchSnippet.source)}</span>
+            <HighlightedText text={searchSnippet.text} tokens={searchTokens} />
+          </span>
+        ) : (
+          <span>
+            <HighlightedText
+              tokens={searchTokens}
+              text={memo.type === "resource"
+                ? resourceSummary(memo) || sourceHost(memo.source_url)
+                : memo.type === "word"
+                  ? memo.word_phonetic || memo.word_meaning || t("等待补充释义")
+                  : memo.type === "image"
+                    ? memo.body || t("图片收藏")
+                    : memo.body}
+            />
+          </span>
+        )}
+        {searchMatch && searchMatch.sources.length > 0 && (
+          <small className="memo-search-hits" aria-label={t("命中位置")}>
+            {t("命中：{sources}", { sources: searchMatch.sources.map(searchSourceLabel).join(" · ") })}
+          </small>
+        )}
         {memo.type === "resource" && <ResourceClassificationInsight memo={memo} compact />}
         <small className="memo-meta-line">
           {memo.type === "resource"

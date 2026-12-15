@@ -13,11 +13,23 @@ const exportOptions: { format: DataExportFormat; label: string }[] = [
 ];
 
 // 顶栏「数据」菜单共用原有的键盘导航，下载链接也收在这里。
-export default function DataMenu({ busyLabel, onImportLibrary, onImportWords, onExport }: {
+export default function DataMenu({
+  busyLabel,
+  onImportLibrary,
+  onImportWords,
+  onExport,
+  onOpenStorage,
+  onOpenDuplicates,
+  onOpenBackup,
+}: {
   busyLabel: string;
   onImportLibrary: () => void;
   onImportWords: () => void;
   onExport: (format: DataExportFormat) => void;
+  onOpenStorage?: () => void;
+  onOpenDuplicates?: () => void;
+  /** 只有管理员才传入。 */
+  onOpenBackup?: () => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -84,6 +96,16 @@ export default function DataMenu({ busyLabel, onImportLibrary, onImportWords, on
           {option.label}
         </button>
       ))}
+      {(onOpenStorage || onOpenDuplicates || onOpenBackup) && <hr />}
+      {onOpenStorage && <button type="button" role="menuitem" onClick={() => choose(onOpenStorage)}>
+        {t("存储空间")}<small>{t("查看占用、大文件与回收站")}</small>
+      </button>}
+      {onOpenDuplicates && <button type="button" role="menuitem" onClick={() => choose(onOpenDuplicates)}>
+        {t("重复整理")}<small>{t("重复图片、网址与单词")}</small>
+      </button>}
+      {onOpenBackup && <button type="button" role="menuitem" onClick={() => choose(onOpenBackup)}>
+        {t("备份状态")}<small>{t("管理员：备份、校验与恢复演练")}</small>
+      </button>}
       <hr />
       <a role="menuitem" href={browserExtensionDownloadUrl()} download={browserExtensionArchiveFilename()}
         title={t("下载后解压，并在 Chrome 或 Edge 中加载已解压的扩展")} onClick={() => setOpen(false)}>

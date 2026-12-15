@@ -50,6 +50,10 @@ class Database:
         self.engine: Engine = create_engine(database_url, **engine_options)
         if database_url.startswith("sqlite"):
             self._enable_sqlite_concurrency()
+        # 注册同步序号事件（模块导入时挂到 Session 类上）；放在这里避免
+        # models -> database 的循环导入。
+        import app.sync_sequence  # noqa: F401
+
         self.session_factory = sessionmaker(
             bind=self.engine,
             class_=Session,

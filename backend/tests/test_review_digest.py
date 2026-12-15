@@ -79,3 +79,33 @@ def test_random_walk_respects_type_and_exclusions(client: TestClient) -> None:
         params={"type": "idea", "exclude": [first["id"], second["id"]]},
     ).json()
     assert fallback["item"]["id"] in {first["id"], second["id"]}
+
+
+def test_weekly_summary_recommends_long_unviewed(client: TestClient) -> None:
+    forgotten = _create(client, title="很久没看")
+    opened_recently = _create(
+        client, type="resource", title="最近打开过", source_url="https://example.com/r",
+    )
+    fresh = _create(client, title="刚改过")
+    database = client.app.state.database
+    now = datetime.now(UTC)
+    old = now - timedelta(days=120)
+    from sqlalchemy import update
+
+    with database.session_factory() as session:
+        session.execute(
+            update(Memo)
+            .where(Memo.id.in_([str(forgotten["id"]), str(opened_recently["id"])]))
+            .values(updated_at=old, created_at=old)
+        )
+        session.execute(
+            update(Memo)
+            .where(Memo.id == str(opened_recently["id"]))
+            .values(resource_last_opened_at=now - timedelta(days=3))
+        )
+        session.commit()
+    summary = client.get("/api/v1/review/weekly-summary").json()
+    ids = [item["id"] for item in summary["stale_recommendations"]]
+    assert ids == [forgotten["id"]]
+    assert fresh["id"] not in ids
+    assert summary["stale_days"] == 60

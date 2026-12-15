@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.memoisle.app.data.ContentDefaults
 import com.memoisle.app.sync.MemoSyncScheduler
+import com.memoisle.app.sync.WeeklyReviewReminderScheduler
 import com.memoisle.app.ui.AuthScreen
 import com.memoisle.app.ui.MemoHomeScreen
 import com.memoisle.app.ui.MemoIsleTheme
@@ -63,6 +64,8 @@ class MainActivity : ComponentActivity() {
         UpdateViewModel.factory(applicationContext, appUpdater)
     }
     private var sharedText by mutableStateOf<String?>(null)
+    // 点每周回顾提醒通知进入时，首页直接打开回顾面板。
+    private var openWeeklyReview by mutableStateOf(false)
 
     /** 主题偏好只存在本机；切换时直接改这个状态，不重建 Activity。 */
     private var themePreference by mutableStateOf(ThemePreference())
@@ -81,6 +84,7 @@ class MainActivity : ComponentActivity() {
         val languagePreference = LocaleController.currentPreference(this)
         themePreference = ThemeController.load(this)
         sharedText = extractSharedText(intent)
+        openWeeklyReview = intent.wantsWeeklyReview()
         extractAuthToken(intent)?.let(authViewModel::completeLogin)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -116,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 if (authState.status == AuthStatus.AUTHENTICATED) {
                     // 每次登录（包括退出后重新登录）都重新拉取当前账号的数据。
                     MemoSyncScheduler.schedule(context)
+                    WeeklyReviewReminderScheduler.schedule(context)
                     viewModel.refresh()
                     // 只有正式包自动检查更新；debug 包包名不同，也装不上正式包。
                     if (!BuildConfig.DEBUG) {
@@ -123,6 +128,8 @@ class MainActivity : ComponentActivity() {
                     }
                 } else if (authState.status == AuthStatus.ANONYMOUS) {
                     MemoSyncScheduler.cancel(context)
+                    // 退出登录后不再提醒；设置保留在本机，重新登录时按原设置恢复。
+                    WeeklyReviewReminderScheduler.cancel(context)
                     // 退出登录后内存里不留解锁后的库密钥。
                     vaultViewModel.reset()
                     ledgerViewModel.reset()
@@ -147,6 +154,8 @@ class MainActivity : ComponentActivity() {
                         forgetViewModel = forgetViewModel,
                         sharedText = sharedText,
                         onSharedTextConsumed = { sharedText = null },
+                        openWeeklyReview = openWeeklyReview,
+                        onWeeklyReviewOpened = { openWeeklyReview = false },
                         onLogout = authViewModel::logout,
                         updateCheckMessage = updateState.snackbarMessage,
                         isCheckingUpdate = updateState.phase == UpdatePhase.CHECKING,
@@ -249,8 +258,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         sharedText = extractSharedText(intent)
+        openWeeklyReview = intent.wantsWeeklyReview()
         extractAuthToken(intent)?.let(authViewModel::completeLogin)
     }
+
+    private fun Intent?.wantsWeeklyReview(): Boolean =
+        this?.getBooleanExtra(WeeklyReviewReminderScheduler.EXTRA_OPEN_WEEKLY_REVIEW, false) == true
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") {

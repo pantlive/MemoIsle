@@ -1,0 +1,95 @@
+import type {
+  CloudAccount,
+  CloudAccountCreateRequest,
+  EbookJob,
+  EbookJobCreateRequest,
+  ModelConnectionResult,
+  ModelProvider,
+  ModelSetting,
+  ModelSettingUpdate,
+} from "../types";
+import { request } from "./client";
+
+export async function listModelSettings(): Promise<ModelSetting[]> {
+  return request<ModelSetting[]>("/model-settings");
+}
+
+export async function saveModelSetting(
+  provider: ModelProvider,
+  payload: ModelSettingUpdate,
+): Promise<ModelSetting> {
+  return request<ModelSetting>(`/model-settings/${provider}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resetModelSetting(
+  provider: ModelProvider,
+): Promise<ModelSetting> {
+  return request<ModelSetting>(`/model-settings/${provider}`, {
+    method: "DELETE",
+  });
+}
+
+export async function testModelConnection(
+  provider: ModelProvider,
+  payload: ModelSettingUpdate,
+): Promise<ModelConnectionResult> {
+  return request<ModelConnectionResult>(`/model-settings/${provider}/test`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listCloudAccounts(): Promise<CloudAccount[]> {
+  return request<CloudAccount[]>("/cloud-accounts");
+}
+
+export async function createCloudAccount(
+  payload: CloudAccountCreateRequest,
+): Promise<CloudAccount> {
+  return request<CloudAccount>("/cloud-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCloudAccount(
+  accountId: string,
+): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/cloud-accounts/${accountId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function verifyCloudAccount(
+  accountId: string,
+): Promise<CloudAccount> {
+  return request<CloudAccount>(`/cloud-accounts/${accountId}/verify`, {
+    method: "POST",
+  });
+}
+
+export async function listEbookJobs(): Promise<EbookJob[]> {
+  return request<EbookJob[]>("/ebooks/jobs");
+}
+
+export async function createEbookJob(
+  payload: EbookJobCreateRequest,
+): Promise<EbookJob> {
+  return request<EbookJob>("/ebooks/jobs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getEbookJob(jobId: string): Promise<EbookJob> {
+  return request<EbookJob>(`/ebooks/jobs/${jobId}`);
+}
+
+export async function retryEbookJob(jobId: string): Promise<EbookJob> {
+  return request<EbookJob>(`/ebooks/jobs/${jobId}/retry`, {
+    method: "POST",
+  });
+}

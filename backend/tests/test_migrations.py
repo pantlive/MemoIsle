@@ -280,12 +280,12 @@ def _broken_script_location(tmp_path: Path) -> Path:
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     (location / "versions" / "9999_broken.py").write_text(
-        '''
+        f'''
 import sqlalchemy as sa
 from alembic import op
 
 revision = "9999"
-down_revision = "0001"
+down_revision = "{head_revision()}"
 branch_labels = None
 depends_on = None
 
@@ -436,7 +436,7 @@ def test_failed_upgrade_from_versioned_database_keeps_revision(
             )
     finally:
         database.dispose()
-    assert _revision(database_path) == "0001"
+    assert _revision(database_path) == head_revision()
     assert "broken_column" not in _table_columns(database_path, "memo")
     with sqlite3.connect(database_path) as connection:
         assert connection.execute("SELECT display_name FROM user").fetchall() == [

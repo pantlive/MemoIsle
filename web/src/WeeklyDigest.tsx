@@ -124,6 +124,20 @@ export default function WeeklyDigest({ onOpen }: WeeklyDigestProps) {
               ))}
             </ul>
           )}
+          {(summary.stale_recommendations?.length ?? 0) > 0 && (
+            <>
+              <p className="weekly-digest-note">
+                {t("超过 {days} 天没看过的内容", { days: summary.stale_days ?? 60 })}
+              </p>
+              <ul className="weekly-digest-highlights" aria-label={t("长期未查看")}>
+                {summary.stale_recommendations!.map((memo) => (
+                  <li key={memo.id}>
+                    <button type="button" onClick={() => onOpen(memo)}>{memo.title}</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {summary.created_total === 0 && (
             <p className="weekly-digest-note">{t("这周还没有新收藏，试试「随便看看」重新遇见旧内容。")}</p>
           )}

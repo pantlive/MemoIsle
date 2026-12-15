@@ -387,6 +387,10 @@ def weekly_summary_route(
             "highlights": [
                 MemoRead.model_validate(memo) for memo in summary["highlights"]
             ],
+            "stale_recommendations": [
+                MemoRead.model_validate(memo)
+                for memo in summary["stale_recommendations"]
+            ],
         }
     )
 

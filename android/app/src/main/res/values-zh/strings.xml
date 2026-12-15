@@ -1041,4 +1041,93 @@
         <item quantity="other">有 %1$s 台云服务器引用了这把密钥（%2$s），删除后它们将无法取到私钥。</item>
     </plurals>
     <string name="vault_copy_ssh_command">ssh 命令</string>
+    <!-- 90_sync_weekly -->
+    <string name="sync_failure_network">网络不可用</string>
+    <string name="sync_failure_server">服务器繁忙，请稍后重试</string>
+    <string name="sync_failure_auth">登录已过期</string>
+    <string name="sync_failure_rejected">服务器拒绝了这次上传</string>
+    <string name="sync_failure_too_large">文件太大</string>
+    <string name="sync_failure_image_missing">原图已丢失</string>
+    <string name="sync_failure_audio_missing">录音文件已丢失</string>
+    <string name="sync_failure_unknown">未知原因</string>
+    <string name="sync_state_synced">已同步</string>
+    <string name="sync_state_syncing">同步中…</string>
+    <string name="sync_state_pending">等待上传</string>
+    <string name="sync_state_failed">上传失败</string>
+    <string name="sync_state_conflict">有冲突待处理</string>
+    <string name="upload_kind_image">图片</string>
+    <string name="upload_kind_audio">录音</string>
+    <string name="upload_kind_content">内容</string>
+    <string name="memo_msg_retry_done">失败的内容已重新上传</string>
+    <string name="memo_msg_retry_partial">仍有内容上传失败，可在同步面板查看</string>
+    <plurals name="memo_msg_uploads_cancelled">
+        <item quantity="other">已取消 %1$d 个上传任务</item>
+    </plurals>
+    <string name="memo_msg_cancel_upload_failed">取消失败：%1$s</string>
+    <string name="sync_status_cd">同步状态：%1$s</string>
+    <string name="sync_panel_title">同步状态</string>
+    <string name="sync_panel_last_success">最近成功同步：%1$s</string>
+    <string name="sync_panel_never_synced">本机还没有成功同步过</string>
+    <string name="sync_panel_last_error">上次同步失败：%1$s</string>
+    <string name="sync_panel_counts">等待 %1$d · 失败 %2$d · 冲突 %3$d</string>
+    <string name="sync_panel_conflicts">冲突</string>
+    <string name="sync_panel_resolve_conflict">去处理</string>
+    <string name="sync_panel_failed_uploads">失败的上传</string>
+    <string name="sync_panel_select_all">全选</string>
+    <string name="sync_panel_select_none">清除选择</string>
+    <plurals name="sync_panel_retry_selected">
+        <item quantity="other">重试 %1$d 项</item>
+    </plurals>
+    <plurals name="sync_panel_cancel_selected">
+        <item quantity="other">取消 %1$d 项</item>
+    </plurals>
+    <string name="sync_panel_retry_all">全部重试</string>
+    <string name="sync_panel_sync_now">立即同步</string>
+    <string name="sync_panel_close">关闭</string>
+    <string name="sync_cancel_confirm_title">取消上传？</string>
+    <plurals name="sync_cancel_confirm_text">
+        <item quantity="other">从未上传过的内容会从本机删除；服务器上已有的内容恢复成服务器版本。这 %1$d 项的本机修改和文件将被丢弃。</item>
+    </plurals>
+    <string name="sync_cancel_confirm_action">丢弃</string>
+    <string name="sync_cancel_keep">保留</string>
+    <string name="sync_failed_row_detail">%1$s · %2$s</string>
+    <string name="sync_failed_retry">重试</string>
+    <string name="sync_failed_cancel">取消</string>
+    <string name="weekly_reminder_channel_name">每周回顾</string>
+    <string name="weekly_reminder_channel_description">提醒你回顾这周收藏的内容</string>
+    <string name="weekly_reminder_notification_title">该做每周回顾了</string>
+    <string name="weekly_reminder_notification_text">花几分钟看看这周收藏了什么。</string>
+    <string name="weekly_reminder_notification_summary">本周新增 %1$d 条，待整理 %2$d 条，%3$d 条很久没看了。</string>
+    <string name="weekly_title">每周回顾</string>
+    <string name="weekly_loading">正在读取本周回顾…</string>
+    <string name="weekly_unavailable">暂时无法读取每周回顾</string>
+    <string name="weekly_reload">重新加载</string>
+    <string name="weekly_done">完成</string>
+    <string name="weekly_stat_created">新增</string>
+    <string name="weekly_stat_reviewed">复习</string>
+    <string name="weekly_stat_inbox">待整理</string>
+    <string name="weekly_opened_resources">打开资料：%1$d 次</string>
+    <string name="weekly_top_tags">常用标签：%1$s</string>
+    <string name="weekly_highlights">本周精选</string>
+    <string name="weekly_stale_title">超过 %1$d 天没看过</string>
+    <string name="weekly_stale_empty">没有被遗忘的收藏，不错。</string>
+    <string name="weekly_reminder_title">回顾提醒</string>
+    <string name="weekly_reminder_off">未开启</string>
+    <string name="weekly_reminder_edit">设置</string>
+    <string name="weekly_reminder_desc_weekly">每%1$s %2$s</string>
+    <string name="weekly_reminder_desc_biweekly">每两周的%1$s %2$s</string>
+    <string name="weekly_reminder_enable">开启提醒</string>
+    <string name="weekly_reminder_permission_denied">MemoIsle 的通知已关闭，请在系统设置中允许通知才能收到提醒。</string>
+    <string name="weekly_reminder_day">星期</string>
+    <string name="weekly_reminder_time">时间</string>
+    <string name="weekly_reminder_frequency">频率</string>
+    <string name="weekly_reminder_every_week">每周</string>
+    <string name="weekly_reminder_every_two_weeks">每两周</string>
+    <string name="weekly_reminder_save">保存</string>
+    <plurals name="dialog_image_count">
+        <item quantity="other">共 %1$d 张图片</item>
+    </plurals>
+    <string name="dialog_ocr_per_image">逐张识别文字</string>
+    <string name="dialog_ocr_image_cover">第 %1$d 张（封面）</string>
+    <string name="dialog_ocr_image_number">第 %1$d 张</string>
 </resources>

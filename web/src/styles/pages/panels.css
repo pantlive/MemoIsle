@@ -1,0 +1,103 @@
+/* 回顾页：本周摘要与随机漫游。 */
+/* 独立记账页：币种分开呈现，窄屏流水允许换行。 */
+.weekly-digest-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--primary);
+  padding: 0 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.weekly-digest-heading button:hover:not(:disabled) {
+  background: var(--primary-soft);
+}
+.weekly-digest-heading button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.weekly-digest-highlights button {
+  max-width: 100%;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 2px 0;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.weekly-digest-highlights button:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.vault-loading {
+  padding: 32px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.ledger-panel .page-heading { margin-bottom: 0; gap: 12px; flex-wrap: wrap; }
+.ledger-panel button, .ledger-dialog button {
+  min-height: var(--control-height); border: 1px solid var(--border-strong);
+  border-radius: 9px; background: var(--surface); color: var(--text);
+  padding: 7px 12px; cursor: pointer;
+}
+.ledger-panel button.primary, .ledger-dialog button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.ledger-panel button:disabled, .ledger-dialog button:disabled { opacity: .55; cursor: not-allowed; }
+.ledger-actions .primary { display: inline-flex; align-items: center; gap: 6px; }
+/* 一句话记账：输入框占满剩余宽度，识别失败的提示独占一行。 */
+.ledger-error, .ledger-panel button.danger-text { color: var(--danger); }
+.ledger-category-totals .ledger-category-filter.is-selected {
+  border-color: var(--primary); color: var(--primary); font-weight: 600;
+}
+.ledger-tag-filter.is-selected { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.ledger-tag-filter.is-selected .ledger-tag-amounts,
+.ledger-tag-filter.is-selected small { color: inherit; font-weight: 500; }
+.ledger-daily-list button {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+  gap: 4px 12px; width: 100%; min-width: 0; min-height: 0; border: 0; background: transparent;
+  padding: 6px 2px; color: inherit; text-align: left; cursor: pointer;
+}
+.ledger-daily-list button.is-highlighted { border-radius: 8px; background: var(--primary-soft); padding-inline: 8px; }
+/* 传输：网页与手机互传文字、图片、小文件 */
+.relay-panel .page-heading { margin-bottom: 0; }
+.relay-panel button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.relay-panel button:disabled { opacity: .55; cursor: not-allowed; }
+.relay-drop.active { border-color: var(--primary); color: var(--primary); }
+.relay-panel .relay-thumb-button {
+  display: block; margin: 0 0 8px; padding: 0; border: 0; background: transparent;
+  max-width: 160px; min-height: 0; line-height: 0; cursor: pointer;
+}
+.relay-preview-stage.is-zoomed { cursor: grab; }
+.relay-preview-stage.is-panning { cursor: grabbing; }
+.relay-preview-overlay button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-height);
+  border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface);
+  color: var(--text); padding: 7px 12px; cursor: pointer;
+}
+.relay-preview-overlay button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+/* 易忘事项：文字、图片和文件放在同一条里。 */
+.relay-preview-overlay button:disabled { opacity: .55; cursor: not-allowed; }
+.forget-panel .page-heading { margin-bottom: 0; gap: 12px; flex-wrap: wrap; }
+.forget-panel button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-height);
+  border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface);
+  color: var(--text); padding: 7px 12px; cursor: pointer;
+}
+.forget-panel button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.forget-panel button.danger-text { color: var(--danger); background: transparent; }
+.forget-panel button:disabled { opacity: .55; cursor: not-allowed; }
+.forget-list button.active { border-color: var(--primary); }
+.forget-drop.active { border-color: var(--primary); color: var(--primary); }
+@media (prefers-reduced-motion: reduce) {
+  .side-navigation,
+    .workspace {
+      transition: none;
+    }
+}

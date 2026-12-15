@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Memo
@@ -23,6 +23,9 @@ from app.schemas import MemoStatus, MemoType
 WEEKLY_DAYS = 7
 TOP_TAG_LIMIT = 5
 HIGHLIGHT_LIMIT = 5
+# 「长期未查看」：最近一次打开、复习或修改都早于这么多天。
+STALE_DAYS = 60
+STALE_LIMIT = 5
 # 随机漫游最多排除的最近条目数，避免超长 IN 列表。
 MAX_RANDOM_EXCLUDE = 50
 
@@ -78,6 +81,7 @@ def weekly_summary(
             .order_by(Memo.created_at.desc(), Memo.id.desc())
         )
     )
+    stale = stale_memos(session, user_id, now=current)
     tag_counter: Counter[str] = Counter()
     for memo in recent:
         # 手动标签优先；同一条目里的重复标签只计一次。
@@ -95,7 +99,48 @@ def weekly_summary(
             for tag, count in tag_counter.most_common(TOP_TAG_LIMIT)
         ],
         "highlights": recent[:HIGHLIGHT_LIMIT],
+        "stale_days": STALE_DAYS,
+        "stale_recommendations": stale,
     }
+
+
+def stale_memos(
+    session: Session,
+    user_id: str,
+    *,
+    now: datetime | None = None,
+    days: int = STALE_DAYS,
+    limit: int = STALE_LIMIT,
+) -> list[Memo]:
+    """很久没打开、没复习、也没改过的条目，最久的排在前面。
+
+    「最近一次接触」取打开时间、复习时间与更新时间中最晚的一个；
+    SQLite 的多参数 max() 遇到 NULL 会返回 NULL，所以先用更新时间补齐。
+    """
+
+    current = now or datetime.now(UTC)
+    cutoff = current - timedelta(days=days)
+    opened = func.coalesce(Memo.resource_last_opened_at, Memo.updated_at)
+    reviewed = func.coalesce(Memo.last_review_at, Memo.updated_at)
+    latest_opened_or_updated = case(
+        (opened > Memo.updated_at, opened), else_=Memo.updated_at,
+    )
+    last_touched = case(
+        (reviewed > latest_opened_or_updated, reviewed),
+        else_=latest_opened_or_updated,
+    )
+    return list(
+        session.scalars(
+            select(Memo)
+            .where(
+                *_visible(user_id),
+                Memo.status != MemoStatus.ARCHIVED,
+                last_touched < cutoff,
+            )
+            .order_by(last_touched.asc(), Memo.id.asc())
+            .limit(limit)
+        )
+    )
 
 
 def random_memo(
