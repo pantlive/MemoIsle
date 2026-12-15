@@ -15,6 +15,11 @@ EXTENSION_RUNTIME_FILES = (
     "manifest.json",
     "background.js",
     "content.js",
+    "lib/config.js",
+    "lib/api.js",
+    "lib/history-sync.js",
+    "lib/bookmark-sync.js",
+    "lib/image-capture.js",
     "README.md",
     "icons/icon16.png",
     "icons/icon32.png",
@@ -72,11 +77,11 @@ def _deployment_files(web_base_url: str) -> dict[str, bytes]:
         "apiBaseUrl": api_base_url,
         "webBaseUrl": f"{origin}{parsed.path.rstrip('/')}/",
     }
-    background = (EXTENSION_DIRECTORY / "background.js").read_text()
-    background, replacements = re.subn(
+    config = (EXTENSION_DIRECTORY / "lib/config.js").read_text()
+    config, replacements = re.subn(
         r"\Aconst DEFAULT_CONFIG = \{.*?\n\};",
         lambda _: "const DEFAULT_CONFIG = " + json.dumps(defaults, indent=2) + ";",
-        background,
+        config,
         count=1,
         flags=re.DOTALL,
     )
@@ -107,7 +112,7 @@ def _deployment_files(web_base_url: str) -> dict[str, bytes]:
         raise ValueError("extension_installer_api_not_found")
     return {
         "manifest.json": (json.dumps(manifest, indent=2) + "\n").encode(),
-        "background.js": background.encode(),
+        "lib/config.js": config.encode(),
         "install.ps1": installer.encode(),
     }
 

@@ -5,72 +5,29 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.automirrored.outlined.StickyNote2
-import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -90,15 +47,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.memoisle.app.AppLanguage
@@ -106,8 +59,8 @@ import com.memoisle.app.ForgetViewModel
 import com.memoisle.app.LedgerViewModel
 import com.memoisle.app.MemoViewModel
 import com.memoisle.app.R
-import com.memoisle.app.ThemePreference
 import com.memoisle.app.RelayViewModel
+import com.memoisle.app.ThemePreference
 import com.memoisle.app.VaultViewModel
 import com.memoisle.app.audio.SherpaOnnxSpeechToText
 import com.memoisle.app.audio.VoiceRecorder
@@ -127,7 +80,6 @@ import com.memoisle.app.data.isUnreadResource
 import com.memoisle.app.data.isVisibleInLibrary
 import com.memoisle.app.data.matchesQuery
 import com.memoisle.app.data.newLocalWord
-import com.memoisle.app.data.normalizeResourceUrl
 import com.memoisle.app.data.parseClipboardWord
 import com.memoisle.app.data.todayReviewCounts
 import com.memoisle.app.data.todayReviewItems
@@ -135,13 +87,8 @@ import com.memoisle.app.isUndoableSaveMessage
 import com.memoisle.app.network.WordLookupResponse
 import com.memoisle.app.network.WordLookupSense
 import java.nio.file.Paths
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
 
 @Composable
 fun MemoHomeScreen(
@@ -814,330 +761,74 @@ fun MemoHomeScreen(
             }
         },
     ) { innerPadding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 4.dp,
-                end = 16.dp,
-                bottom = 104.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (!showReview) item {
-                MemoSearchField(
-                    value = searchQuery,
-                    onValueChange = { value ->
-                        searchQuery = value
-                        if (value.isNotBlank() && !showTrash && !showInbox) {
-                            showAllMemos = true
-                        }
-                    },
-                    onClear = { searchQuery = "" },
+        HomeScrollContent(
+            innerPadding = innerPadding,
+            listState = listState,
+            viewModel = viewModel,
+            showInbox = showInbox,
+            showTrash = showTrash,
+            showReview = showReview,
+            showAllMemos = showAllMemos,
+            showCreateDialog = showCreateDialog,
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            onShowAllMemosChange = { showAllMemos = it },
+            inboxMemos = inboxMemos,
+            trashMemos = trashMemos,
+            visibleMemos = visibleMemos,
+            normalizedSearchQuery = normalizedSearchQuery,
+            isSaving = uiState.isSaving,
+            isUploadingImage = uiState.isUploadingImage,
+            isLookingUpWord = uiState.isLookingUpWord,
+            wordLookup = uiState.wordLookup,
+            onOpenMemo = ::openMemo,
+            onRestoreMemo = { viewModel.restoreMemo(it) },
+            onPermanentDelete = { pendingPermanentDelete = it },
+            currentReview = currentReview,
+            reviewWordCount = reviewCounts.wordCount,
+            reviewResourceCount = reviewCounts.resourceCount,
+            reviewIdeaCount = reviewCounts.ideaCount,
+            remainingReviewCount = filteredReviewItems.size,
+            reviewLimit = reviewLimit,
+            reviewFilter = reviewFilter,
+            onReviewFilterChange = { reviewFilter = it },
+            onOpenReviewSettings = { showReviewSettingsDialog = true },
+            showReviewAnswer = showReviewAnswer,
+            onShowReviewAnswerChange = { showReviewAnswer = it },
+            activeType = activeType,
+            onActiveTypeChange = { activeType = it },
+            libraryTypeFilter = libraryTypeFilter,
+            onLibraryTypeFilterChange = { libraryTypeFilter = it },
+            resourceCategoryFilter = resourceCategoryFilter,
+            onResourceCategoryFilterChange = { resourceCategoryFilter = it },
+            onStartReview = {
+                showReview = true
+                showReviewAnswer = false
+            },
+            onShowCreateDialogChange = { showCreateDialog = it },
+            onShowVoiceDialog = { showVoiceDialog = true },
+            onPickImage = {
+                imagePickerLauncher.launch(
+                    PickVisualMediaRequest(
+                        ActivityResultContracts.PickVisualMedia.ImageOnly,
+                    ),
                 )
-            }
-            if (showInbox) {
-                if (inboxMemos.isEmpty()) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Outlined.Inbox,
-                            title = if (normalizedSearchQuery.isNotEmpty()) stringResource(R.string.home_inbox_no_match) else stringResource(R.string.home_inbox_empty),
-                            message = stringResource(R.string.home_inbox_empty_hint),
-                        )
-                    }
-                } else {
-                    items(items = inboxMemos, key = Memo::clientId) { memo ->
-                        InboxMemoRow(
-                            memo = memo,
-                            isSaving = uiState.isSaving,
-                            onOpen = { openMemo(memo) },
-                            onOrganize = {
-                                viewModel.organizeIdea(memo, memo.title, memo.body) {}
-                            },
-                            onArchive = { viewModel.archiveIdea(memo) {} },
-                        )
-                    }
-                }
-            } else if (showTrash) {
-                if (trashMemos.isEmpty()) {
-                    item {
-                        EmptyState(
-                            icon = Icons.Outlined.DeleteOutline,
-                            title = if (normalizedSearchQuery.isNotEmpty()) stringResource(R.string.home_trash_no_match) else stringResource(R.string.home_trash_empty),
-                            message = stringResource(R.string.home_trash_empty_hint),
-                        )
-                    }
-                } else {
-                    items(items = trashMemos, key = Memo::clientId) { memo ->
-                        TrashMemoRow(
-                            memo = memo,
-                            isSaving = uiState.isSaving,
-                            onRestore = { viewModel.restoreMemo(memo) },
-                            onPermanentDelete = { pendingPermanentDelete = memo },
-                        )
-                    }
-                }
-            } else if (showReview) {
-                item {
-                    ReviewSession(
-                        current = currentReview,
-                        wordCount = reviewCounts.wordCount,
-                        resourceCount = reviewCounts.resourceCount,
-                        ideaCount = reviewCounts.ideaCount,
-                        remainingCount = filteredReviewItems.size,
-                        dailyLimit = reviewLimit,
-                        filter = reviewFilter,
-                        onFilterChange = { reviewFilter = it },
-                        onOpenSettings = { showReviewSettingsDialog = true },
-                        showAnswer = showReviewAnswer,
-                        isSaving = uiState.isSaving,
-                        onShowAnswer = { showReviewAnswer = true },
-                        onSkip = {
-                            currentReview?.let { memo ->
-                                viewModel.skipReview(memo) { showReviewAnswer = false }
-                            }
-                        },
-                        onReviewWord = { feedback ->
-                            currentReview?.let { memo ->
-                                viewModel.reviewWord(memo, feedback) { showReviewAnswer = false }
-                            }
-                        },
-                        onOpenResource = {
-                            currentReview?.sourceUrl?.let(uriHandler::openUri)
-                            currentReview?.let { memo ->
-                                viewModel.recordResourceOpen(memo)
-                                viewModel.markResourceOpened(memo) { showReviewAnswer = false }
-                            }
-                        },
-                        onStarResource = {
-                            currentReview?.let(viewModel::toggleStar)
-                        },
-                        onOrganizeIdea = {
-                            currentReview?.let { memo ->
-                                viewModel.organizeIdea(memo, memo.title, memo.body) {
-                                    showReviewAnswer = false
-                                }
-                            }
-                        },
-                        onArchiveIdea = {
-                            currentReview?.let { memo ->
-                                viewModel.archiveIdea(memo) { showReviewAnswer = false }
-                            }
-                        },
-                    )
-                }
-            } else if (!showAllMemos && normalizedSearchQuery.isEmpty()) {
-                item {
-                    ReviewCard(
-                        wordCount = reviewCounts.wordCount,
-                        resourceCount = reviewCounts.resourceCount,
-                        ideaCount = reviewCounts.ideaCount,
-                        onStart = {
-                            showReview = true
-                            showReviewAnswer = false
-                        },
-                    )
-                }
-                item {
-                    QuickActions(
-                        activeType = activeType,
-                        isUploadingImage = uiState.isUploadingImage,
-                        onSelectWord = {
-                            fillWordFromClipboard(overwrite = wordLemma.isBlank())
-                            activeType = TYPE_WORD
-                            showAllMemos = false
-                            showCreateDialog = true
-                        },
-                        onSelectIdea = {
-                            activeType = TYPE_IDEA
-                            showAllMemos = false
-                            showCreateDialog = true
-                        },
-                        onBrowseResource = {
-                            viewModel.clearWordLookup()
-                            activeType = TYPE_RESOURCE
-                            showAllMemos = false
-                            showCreateDialog = false
-                        },
-                        onSelectVoice = { showVoiceDialog = true },
-                        onSelectImage = {
-                            activeType = TYPE_IMAGE
-                            showAllMemos = false
-                            showCreateDialog = false
-                            imagePickerLauncher.launch(
-                                PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                ),
-                            )
-                        },
-                    )
-                }
-                item {
-                    if (activeType == TYPE_IDEA) {
-                        IdeaComposer(
-                            value = draft,
-                            isSaving = uiState.isSaving,
-                            onValueChange = { draft = it },
-                            onSave = {
-                                viewModel.createIdea(draft) {
-                                    draft = ""
-                                }
-                            },
-                        )
-                    } else if (activeType == TYPE_RESOURCE) {
-                        ResourceReadOnlyCard()
-                    } else if (activeType == TYPE_IMAGE) {
-                        ImageComposerCard(
-                            isUploading = uiState.isUploadingImage,
-                            onPickImage = {
-                                imagePickerLauncher.launch(
-                                    PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                    ),
-                                )
-                            },
-                        )
-                    } else {
-                        WordComposer(
-                            lemma = wordLemma,
-                            phonetic = wordPhonetic,
-                            meaning = wordMeaning,
-                            example = wordExample,
-                            isSaving = uiState.isSaving,
-                            isLookingUp = uiState.isLookingUpWord,
-                            lookup = uiState.wordLookup,
-                            showLookupPreview = !showCreateDialog,
-                            onLemmaChange = {
-                                wordLemma = it
-                                viewModel.clearWordLookup()
-                            },
-                            onPhoneticChange = { wordPhonetic = it },
-                            onMeaningChange = { wordMeaning = it },
-                            onExampleChange = { wordExample = it },
-                            onFillClipboard = { fillWordFromClipboard(overwrite = true) },
-                            onLookup = { viewModel.lookupWord(wordLemma) },
-                            onClearLookup = viewModel::clearWordLookup,
-                            onApplyLookup = ::applyWordLookup,
-                            onSave = {
-                                viewModel.createWord(
-                                    wordLemma,
-                                    wordPhonetic,
-                                    wordMeaning,
-                                    wordExample,
-                                ) {
-                                    viewModel.clearWordLookup()
-                                    wordLemma = ""
-                                    wordPhonetic = ""
-                                    wordMeaning = ""
-                                    wordExample = ""
-                                }
-                            },
-                        )
-                    }
-                }
-                if (activeType == TYPE_RESOURCE) {
-                    if (normalizedSearchQuery.isEmpty() && viewModel.quickAccessLoaded) {
-                        item {
-                            QuickAccessSection(
-                                entries = viewModel.quickAccess,
-                                onOpen = { memo ->
-                                    memo.sourceUrl?.let(uriHandler::openUri)
-                                    viewModel.recordResourceOpen(memo)
-                                },
-                                onRemove = { memo ->
-                                    viewModel.setQuickAccessHidden(memo, true) { succeeded ->
-                                        coroutineScope.launch {
-                                            if (!succeeded) {
-                                                snackbarHostState.showSnackbar(resources.getString(R.string.home_quick_access_remove_failed))
-                                                return@launch
-                                            }
-                                            val result = snackbarHostState.showSnackbar(
-                                                message = resources.getString(R.string.home_quick_access_removed, memo.title),
-                                                actionLabel = resources.getString(R.string.home_undo),
-                                            )
-                                            if (result == SnackbarResult.ActionPerformed) {
-                                                viewModel.setQuickAccessHidden(memo, false)
-                                            }
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    item {
-                        ResourceCategoryFilter(
-                            selected = resourceCategoryFilter,
-                            onSelect = { resourceCategoryFilter = it },
-                        )
-                    }
-                }
-            }
-            if (showAllMemos && !showReview && !showTrash && !showInbox) {
-                item {
-                    LibraryTypeFilter(
-                        selected = libraryTypeFilter,
-                        onSelect = { value ->
-                            libraryTypeFilter = value
-                            if (value.isNotEmpty()) {
-                                showAllMemos = true
-                            }
-                        },
-                    )
-                }
-            }
-            if (!showReview && !showTrash && !showInbox) item {
-                SectionHeader(
-                    title = when {
-                        normalizedSearchQuery.isNotEmpty() -> stringResource(R.string.home_section_search)
-                        showAllMemos -> stringResource(R.string.home_section_all)
-                        activeType == TYPE_RESOURCE -> stringResource(R.string.kind_resource)
-                        activeType == TYPE_WORD -> stringResource(R.string.kind_word)
-                        activeType == TYPE_IMAGE -> stringResource(R.string.kind_image)
-                        else -> stringResource(R.string.home_section_recent_ideas)
-                    },
-                    trailing = when {
-                            normalizedSearchQuery.isNotEmpty() ->
-                                pluralStringResource(R.plurals.home_count_items, visibleMemos.size, visibleMemos.size)
-                            showAllMemos && libraryTypeFilter == TYPE_IMAGE ->
-                                pluralStringResource(R.plurals.home_count_images, visibleMemos.size, visibleMemos.size)
-                            showAllMemos ->
-                                pluralStringResource(R.plurals.home_count_items, visibleMemos.size, visibleMemos.size)
-                            activeType == TYPE_IDEA ->
-                                pluralStringResource(R.plurals.home_count_ideas, visibleMemos.size, visibleMemos.size)
-                            activeType == TYPE_RESOURCE ->
-                                pluralStringResource(R.plurals.home_count_resources, visibleMemos.size, visibleMemos.size)
-                            activeType == TYPE_IMAGE ->
-                                pluralStringResource(R.plurals.home_count_images, visibleMemos.size, visibleMemos.size)
-                        else -> pluralStringResource(R.plurals.home_count_words, visibleMemos.size, visibleMemos.size)
-                    },
-                )
-            }
-            if (!showReview && !showTrash && !showInbox) {
-            if (visibleMemos.isEmpty()) {
-                item {
-                    EmptyMemos(
-                        activeType = activeType,
-                        isLibrary = showAllMemos,
-                        hasQuery = normalizedSearchQuery.isNotEmpty(),
-                    )
-                }
-            } else {
-                items(items = visibleMemos, key = Memo::clientId) { memo ->
-                    MemoRow(
-                        memo = memo,
-                        onClick = { openMemo(memo) },
-                        imageThumbnail = viewModel.imageThumbnail(memo),
-                        imageLoading = viewModel.isImageLoading(memo, thumbnail = true),
-                        onRequestThumbnail = { viewModel.requestImageThumbnail(memo) },
-                    )
-                }
-            }
-            }
-        }
+            },
+            onFillWordFromClipboard = { overwrite -> fillWordFromClipboard(overwrite) },
+            draft = draft,
+            onDraftChange = { draft = it },
+            wordLemma = wordLemma,
+            wordPhonetic = wordPhonetic,
+            wordMeaning = wordMeaning,
+            wordExample = wordExample,
+            onWordLemmaChange = { wordLemma = it },
+            onWordPhoneticChange = { wordPhonetic = it },
+            onWordMeaningChange = { wordMeaning = it },
+            onWordExampleChange = { wordExample = it },
+            onApplyWordLookup = ::applyWordLookup,
+            snackbarHostState = snackbarHostState,
+            coroutineScope = coroutineScope,
+        )
     }
 
     selectedMemo?.let { memo ->
@@ -1666,318 +1357,4 @@ fun MemoHomeScreen(
             shape = RoundedCornerShape(14.dp),
         )
     }
-}
-
-/** 顶栏右侧：收件箱（带待整理数）、同步，以及收纳回收站、检查更新、导出和退出的菜单。 */
-@Composable
-private fun TopBarActions(
-    inboxCount: Int,
-    relayUnreadCount: Int,
-    showInboxAction: Boolean,
-    showTrashAction: Boolean,
-    isRefreshing: Boolean,
-    isSaving: Boolean,
-    isExporting: Boolean,
-    isCheckingUpdate: Boolean,
-    onShowInbox: () -> Unit,
-    onShowTrash: () -> Unit,
-    onShowRelay: () -> Unit,
-    onRefresh: () -> Unit,
-    onCheckUpdate: () -> Unit,
-    onShowLanguage: () -> Unit,
-    onShowTheme: () -> Unit,
-    onExport: () -> Unit,
-    onLogout: () -> Unit,
-) {
-    if (showInboxAction) {
-        IconButton(onClick = onShowInbox) {
-            BadgedBox(
-                badge = {
-                    if (inboxCount > 0) {
-                        Badge(containerColor = WarmAmberText, contentColor = OnAccent) { Text(if (inboxCount > 99) "99+" else "$inboxCount") }
-                    }
-                },
-            ) {
-                Icon(
-                    Icons.Outlined.Inbox,
-                    contentDescription = pluralStringResource(R.plurals.home_inbox_cd, inboxCount, inboxCount),
-                )
-            }
-        }
-    }
-    RelayTopBarAction(relayUnreadCount, onShowRelay)
-    IconButton(onClick = onRefresh, enabled = !isRefreshing) {
-        if (isRefreshing) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
-        } else {
-            Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.home_sync))
-        }
-    }
-    var menuOpen by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { menuOpen = true }) {
-            if (isExporting) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = DeepTeal)
-            } else {
-                Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.home_more_actions))
-            }
-        }
-        DropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            containerColor = SurfaceWhite,
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            if (showTrashAction) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.home_title_trash)) },
-                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onShowTrash()
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.language_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    onShowLanguage()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.theme_menu)) },
-                leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    onShowTheme()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(if (isCheckingUpdate) stringResource(R.string.home_checking) else stringResource(R.string.home_check_update)) },
-                leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
-                enabled = !isCheckingUpdate,
-                onClick = {
-                    menuOpen = false
-                    onCheckUpdate()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(if (isExporting) stringResource(R.string.home_exporting) else stringResource(R.string.home_export)) },
-                leadingIcon = { Icon(Icons.Outlined.FileDownload, contentDescription = null) },
-                enabled = !isRefreshing && !isSaving && !isExporting,
-                onClick = {
-                    menuOpen = false
-                    onExport()
-                },
-            )
-            HorizontalDivider(color = Border)
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.home_logout)) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    onLogout()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun RelayTopBarAction(unreadCount: Int, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        BadgedBox(
-            badge = {
-                if (unreadCount > 0) {
-                    Badge(containerColor = WarmAmberText, contentColor = OnAccent) { Text(if (unreadCount > 99) "99+" else "$unreadCount") }
-                }
-            },
-        ) {
-            Icon(
-                Icons.Outlined.SwapHoriz,
-                contentDescription = if (unreadCount > 0) {
-                    pluralStringResource(R.plurals.relay_unread_cd, unreadCount, unreadCount)
-                } else {
-                    stringResource(R.string.home_relay_cd)
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun MemoSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onClear: () -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        placeholder = { Text(stringResource(R.string.home_search_placeholder)) },
-        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = TextMuted) },
-        trailingIcon = if (value.isNotEmpty()) {
-            {
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.home_clear_search))
-                }
-            }
-        } else {
-            null
-        },
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            unfocusedContainerColor = SurfaceWhite,
-            focusedContainerColor = SurfaceWhite,
-            unfocusedBorderColor = Border,
-            focusedBorderColor = DeepTeal,
-        ),
-    )
-}
-
-/** 空列表时的居中提示。 */
-@Composable
-internal fun EmptyState(
-    icon: ImageVector,
-    title: String,
-    message: String,
-    accent: Color = DeepTeal,
-    soft: Color = TealSoft,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 28.dp, horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .background(soft, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(
-            message,
-            color = TextMuted,
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun MemoBottomNavigation(
-    showAllMemos: Boolean,
-    showReview: Boolean,
-    showTrash: Boolean,
-    showInbox: Boolean,
-    onShowHome: () -> Unit,
-    onShowLibrary: () -> Unit,
-    onShowReview: () -> Unit,
-    vaultReminderCount: Int,
-    onShowVault: () -> Unit,
-    onShowLedger: () -> Unit,
-    onShowForget: () -> Unit,
-) {
-    val homeSelected = !showAllMemos && !showReview && !showTrash && !showInbox
-    val librarySelected = showAllMemos && !showReview && !showTrash && !showInbox
-    NavigationBar(containerColor = SurfaceWhite, tonalElevation = 0.dp) {
-        NavigationBarItem(
-            selected = homeSelected,
-            onClick = onShowHome,
-            icon = { Icon(if (homeSelected) Icons.Filled.Home else Icons.Outlined.Home, contentDescription = null) },
-            label = { Text(stringResource(R.string.home_nav_home)) },
-            colors = memoNavigationColors(),
-        )
-        NavigationBarItem(
-            selected = librarySelected,
-            onClick = onShowLibrary,
-            icon = {
-                Icon(
-                    if (librarySelected) Icons.Filled.CollectionsBookmark else Icons.Outlined.CollectionsBookmark,
-                    contentDescription = null,
-                )
-            },
-            label = { Text(stringResource(R.string.home_title_library)) },
-            colors = memoNavigationColors(),
-        )
-        NavigationBarItem(
-            selected = showReview,
-            onClick = onShowReview,
-            icon = { Icon(Icons.Outlined.Autorenew, contentDescription = null) },
-            label = { Text(stringResource(R.string.home_nav_review)) },
-            colors = memoNavigationColors(),
-        )
-        NavigationBarItem(
-            selected = false,
-            onClick = onShowLedger,
-            icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null) },
-            label = { Text(stringResource(R.string.ledger_title)) },
-            colors = memoNavigationColors(),
-        )
-        NavigationBarItem(
-            selected = false,
-            onClick = onShowForget,
-            icon = { Icon(Icons.AutoMirrored.Outlined.StickyNote2, contentDescription = null) },
-            label = { Text(stringResource(R.string.home_nav_forget)) },
-            colors = memoNavigationColors(),
-        )
-        NavigationBarItem(
-            selected = false,
-            onClick = onShowVault,
-            icon = {
-                // 角标是上次解锁时需要处理的提醒数，锁定后仍然显示。
-                BadgedBox(badge = { if (vaultReminderCount > 0) Badge { Text("$vaultReminderCount") } }) {
-                    Icon(Icons.Outlined.Lock, contentDescription = null)
-                }
-            },
-            label = { Text(stringResource(R.string.home_nav_vault)) },
-            colors = memoNavigationColors(),
-        )
-    }
-}
-
-@Composable
-private fun memoNavigationColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = DeepTealHover,
-    selectedTextColor = DeepTealHover,
-    unselectedIconColor = TextMuted,
-    unselectedTextColor = TextMuted,
-    indicatorColor = TealSoft,
-    disabledIconColor = TextMuted.copy(alpha = 0.42f),
-    disabledTextColor = TextMuted.copy(alpha = 0.42f),
-)
-
-/** 列表里的时间按当前界面语言显示，如中文「11月21日 09:30」、英文「Nov 21, 09:30」。 */
-internal fun formatTime(value: String): String {
-    return runCatching {
-        val dateTime = Instant.parse(value).atZone(ZoneId.systemDefault())
-        val locale = Locale.getDefault()
-        val pattern = DateFormat.getBestDateTimePattern(locale, "MMMdHHmm")
-        DateTimeFormatter.ofPattern(pattern, locale).format(dateTime)
-    }.getOrDefault(value)
-}
-
-private fun findSharedUrl(value: String): String? {
-    val urlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
-    val matchedUrl = urlPattern.find(value)?.value?.trimEnd('.', ',', '，', '。', ')')
-    return matchedUrl?.let(::normalizeResourceUrl)
-        ?: value.lineSequence().mapNotNull(::normalizeResourceUrl).firstOrNull()
-}
-
-private fun sharedTitle(value: String, url: String): String {
-    return value.lineSequence()
-        .map(String::trim)
-        .firstOrNull { line -> line.isNotEmpty() && !line.contains(url) }
-        ?.take(200)
-        .orEmpty()
 }

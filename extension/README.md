@@ -27,7 +27,7 @@
 - 生效优先级：`chrome.storage.sync` 里显式配置的 `webBaseUrl`/`apiBaseUrl` > 页面登记 > 内置默认（网站下载版使用部署地址；源码开发版使用 `http://localhost:5173/` 与 `http://127.0.0.1:8000/api/v1`）。
 - 只有扩展信任的 MemoIsle 来源才能登记地址，而且只能登记自己所在的源；本地开发端口只接受与页面同源的 API 地址，跨源 API 必须由用户显式配置（例如 `install.cmd <API地址>`）。登记结果保存在 `chrome.storage.local` 的 `memoisle_web_context`。
 - 连接失败时打开的 Web 地址会带上 `memoisle_capture_api`，页面提示里会显示扩展实际尝试的 API 地址，便于确认后端端口。
-- 本地开发端口范围是 5173–5178（`localhost` 与 `127.0.0.1`），同时写在 `background.js` 的 `LOCAL_WEB_PORTS` 和清单的 `content_scripts.matches` 里，两处必须一致。超出这个范围时，在 `chrome://extensions` 打开本扩展的「服务工作线程」控制台执行 `chrome.storage.sync.set({ webBaseUrl: "http://localhost:5199/", apiBaseUrl: "http://localhost:5199/api/v1" })` 显式指定，显式配置优先于页面登记。
+- 本地开发端口范围是 5173–5178（`localhost` 与 `127.0.0.1`），同时写在 `lib/config.js` 的 `LOCAL_WEB_PORTS` 和清单的 `content_scripts.matches` 里，两处必须一致。超出这个范围时，在 `chrome://extensions` 打开本扩展的「服务工作线程」控制台执行 `chrome.storage.sync.set({ webBaseUrl: "http://localhost:5199/", apiBaseUrl: "http://localhost:5199/api/v1" })` 显式指定，显式配置优先于页面登记。
 
 ### 浏览历史
 
