@@ -49,6 +49,7 @@ from app.service import (
     skip_review_item,
     update_review_settings,
 )
+from app.upload_limits import read_body_limited
 from app.word_import_service import (
     MAX_WORD_IMPORT_BYTES,
     WordImportFormatError,
@@ -210,19 +211,9 @@ async def import_words_route(
 ) -> WordImportResponse:
     """导入 JSON 或 CSV 单词，只保留当前账号的单词内容。"""
 
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared_size = int(content_length)
-        except ValueError as error:
-            raise HTTPException(
-                status_code=400,
-                detail="Content-Length 无效",
-            ) from error
-        if declared_size > MAX_WORD_IMPORT_BYTES:
-            raise HTTPException(status_code=413, detail="单词导入文件不能超过 5 MB")
-
-    content = await request.body()
+    content = await read_body_limited(
+        request, MAX_WORD_IMPORT_BYTES, "单词导入文件不能超过 5 MB"
+    )
     try:
         records = parse_word_import(content, file_format)
     except WordImportTooLargeError as error:

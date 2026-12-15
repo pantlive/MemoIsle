@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -1909,6 +1910,51 @@ def _build_image_thumbnail(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
+@dataclass(frozen=True, slots=True)
+class PreparedImage:
+    """解码校验后的图片信息，像素数据已释放，只保留入库需要的结果。"""
+
+    mime_type: str
+    width: int
+    height: int
+    sha256: str
+    thumbnail_bytes: bytes
+
+
+def prepare_image_upload(content: bytes, mime_type: str) -> PreparedImage:
+    """解码校验图片并生成缩略图，不接触数据库，可放到工作线程执行。"""
+
+    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
+    if normalized_mime_type == "image/jpg":
+        normalized_mime_type = "image/jpeg"
+    image = _decode_image(content, normalized_mime_type)
+    try:
+        thumbnail_content = _build_image_thumbnail(image)
+        return PreparedImage(
+            mime_type=normalized_mime_type,
+            width=image.width,
+            height=image.height,
+            sha256=hashlib.sha256(content).hexdigest(),
+            thumbnail_bytes=thumbnail_content,
+        )
+    finally:
+        # 解码后的像素可能有几百 MB，用完马上释放，不等垃圾回收。
+        image.close()
+
+
+def check_image_upload_target(
+    session: Session, user_id: str, memo_id: str, expected_version: int
+) -> Memo:
+    """在解码图片前确认条目存在、是图片收藏且版本一致。"""
+
+    memo = get_memo(session, user_id, memo_id)
+    if memo.type != MemoType.IMAGE:
+        raise MemoTypeError("当前仅支持为图片收藏上传图片")
+    if memo.version != expected_version:
+        raise MemoVersionConflictError(memo)
+    return memo
+
+
 def attach_image(
     session: Session,
     user_id: str,
@@ -1917,20 +1963,18 @@ def attach_image(
     content: bytes,
     mime_type: str,
     image_directory: Path,
+    prepared: PreparedImage | None = None,
 ) -> Memo:
-    """校验并保存图片，再更新条目的图片元数据。"""
+    """校验并保存图片，再更新条目的图片元数据。
 
-    memo = get_memo(session, user_id, memo_id)
-    if memo.type != MemoType.IMAGE:
-        raise MemoTypeError("当前仅支持为图片收藏上传图片")
-    if memo.version != expected_version:
-        raise MemoVersionConflictError(memo)
+    ``prepared`` 是事先在工作线程里用 ``prepare_image_upload`` 处理好的结果，
+    传入时不再重复解码；不传时在当前线程完成解码和缩略图。
+    """
 
-    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
-    if normalized_mime_type == "image/jpg":
-        normalized_mime_type = "image/jpeg"
-    image = _decode_image(content, normalized_mime_type)
-    thumbnail_content = _build_image_thumbnail(image)
+    memo = check_image_upload_target(session, user_id, memo_id, expected_version)
+    if prepared is None:
+        prepared = prepare_image_upload(content, mime_type)
+    thumbnail_content = prepared.thumbnail_bytes
 
     image_directory.mkdir(parents=True, exist_ok=True)
     # 原图和缩略图共用一个上传标识，一起创建、一起清理。每次上传都是新文件名，
@@ -1950,9 +1994,8 @@ def attach_image(
             session,
             user_id,
             memo,
-            content,
-            normalized_mime_type,
-            image,
+            len(content),
+            prepared,
             storage_name,
             thumbnail_storage_name,
         )
@@ -1976,20 +2019,19 @@ def _apply_image_upload(
     session: Session,
     user_id: str,
     memo: Memo,
-    content: bytes,
-    normalized_mime_type: str,
-    image: Image.Image,
+    size_bytes: int,
+    prepared: PreparedImage,
     storage_name: str,
     thumbnail_storage_name: str,
 ) -> None:
     """把新上传图片的元数据写到条目对象上，不提交。"""
 
     memo.image_storage_name = storage_name
-    memo.image_mime_type = normalized_mime_type
-    memo.image_size_bytes = len(content)
-    memo.image_width = image.width
-    memo.image_height = image.height
-    memo.image_hash = hashlib.sha256(content).hexdigest()
+    memo.image_mime_type = prepared.mime_type
+    memo.image_size_bytes = size_bytes
+    memo.image_width = prepared.width
+    memo.image_height = prepared.height
+    memo.image_hash = prepared.sha256
     memo.image_thumbnail_storage_name = thumbnail_storage_name
     # 替换图片后旧的识别结果不再对应新图片，先清空等待重新识别。
     memo.image_ocr_text = None
