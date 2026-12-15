@@ -64,6 +64,7 @@ import com.memoisle.app.data.TYPE_WORD
 import com.memoisle.app.data.formatFileSize
 import com.memoisle.app.data.hasUploadedImage
 import com.memoisle.app.data.imageCacheToken
+import com.memoisle.app.data.imageCount
 import com.memoisle.app.data.imageDimensionsLabel
 import com.memoisle.app.data.resourceCategoryLabel
 import com.memoisle.app.data.resourceHost
@@ -218,7 +219,9 @@ internal fun MemoRow(
 
 @Composable
 private fun imageRowSubtitle(memo: Memo): String {
+    val imageCount = memo.imageCount()
     val metadata = listOfNotNull(
+        if (imageCount > 1) pluralStringResource(R.plurals.dialog_image_count, imageCount, imageCount) else null,
         imageDimensionsLabel(memo.imageWidth, memo.imageHeight)?.asString(),
         formatFileSize(memo.imageSizeBytes),
     ).joinToString(" · ")

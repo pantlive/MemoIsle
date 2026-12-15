@@ -134,6 +134,10 @@ data class Memo(
     val updatedAt: String,
     val syncState: SyncState,
     val deletedAt: String? = null,
+    // 上传失败的原因代码（见 [SyncFailureCode]），只在 FAILED 时有值。
+    val syncError: String? = null,
+    // 一条收藏下的全部图片（按 position 排序）；旧服务端或非图片条目为空列表。
+    val images: List<MemoImageInfo> = emptyList(),
 )
 
 fun Memo.matchesQuery(query: String): Boolean {

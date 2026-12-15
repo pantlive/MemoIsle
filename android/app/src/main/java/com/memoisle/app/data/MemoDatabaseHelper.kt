@@ -72,13 +72,16 @@ class MemoDatabaseHelper(context: Context) :
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 sync_state TEXT NOT NULL,
-                deleted_at TEXT
+                deleted_at TEXT,
+                sync_error TEXT,
+                images_json TEXT NOT NULL DEFAULT '[]'
             )
             """.trimIndent(),
         )
         database.execSQL("CREATE INDEX index_memo_updated ON memo(updated_at DESC)")
         database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
         database.execSQL(CREATE_SYNC_STATE_SQL)
+        database.execSQL(CREATE_SYNC_META_SQL)
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -224,6 +227,12 @@ class MemoDatabaseHelper(context: Context) :
             database.execSQL("DROP TABLE IF EXISTS sync_state")
             database.execSQL(CREATE_SYNC_STATE_SQL)
         }
+        if (oldVersion < 18) {
+            // 失败原因与多图列表都是本机缓存，旧数据保持空值即可，下次同步会补齐图片列表。
+            database.execSQL("ALTER TABLE memo ADD COLUMN sync_error TEXT")
+            database.execSQL("ALTER TABLE memo ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'")
+            database.execSQL(CREATE_SYNC_META_SQL)
+        }
     }
 
     @Synchronized
@@ -358,12 +367,16 @@ class MemoDatabaseHelper(context: Context) :
             put(COLUMN_UPDATED_AT, memo.updatedAt)
             put(COLUMN_SYNC_STATE, memo.syncState.name)
             put(COLUMN_DELETED_AT, memo.deletedAt)
+            put(COLUMN_SYNC_ERROR, memo.syncError)
+            put(COLUMN_IMAGES, memoImagesToJson(memo.images))
         }
 
     @Synchronized
-    fun updateSyncState(clientId: String, syncState: SyncState) {
+    fun updateSyncState(clientId: String, syncState: SyncState, syncError: String? = null) {
         val values = ContentValues().apply {
             put(COLUMN_SYNC_STATE, syncState.name)
+            // 只有失败才保留原因；改回等待或已同步时一并清掉旧原因。
+            put(COLUMN_SYNC_ERROR, if (syncState == SyncState.FAILED) syncError else null)
         }
         writableDatabase.update(
             TABLE_MEMO,
@@ -471,6 +484,56 @@ class MemoDatabaseHelper(context: Context) :
     fun clearAll(): Unit {
         writableDatabase.delete(TABLE_MEMO, null, null)
         writableDatabase.delete(TABLE_SYNC_STATE, null, null)
+        writableDatabase.delete(TABLE_SYNC_META, null, null)
+    }
+
+    /** 失败的条目一次改回等待上传；返回实际改动的条数。 */
+    @Synchronized
+    fun markFailedAsPending(clientIds: Collection<String>?): Int {
+        val values = ContentValues().apply {
+            put(COLUMN_SYNC_STATE, SyncState.PENDING.name)
+            putNull(COLUMN_SYNC_ERROR)
+        }
+        val database = writableDatabase
+        if (clientIds == null) {
+            return database.update(TABLE_MEMO, values, "$COLUMN_SYNC_STATE = ?", arrayOf(SyncState.FAILED.name))
+        }
+        return sqlInChunks(clientIds.distinct()).sumOf { chunk ->
+            database.update(
+                TABLE_MEMO,
+                values,
+                "$COLUMN_SYNC_STATE = ? AND $COLUMN_CLIENT_ID IN (${chunk.placeholders})",
+                arrayOf(SyncState.FAILED.name, *chunk.arguments),
+            )
+        }
+    }
+
+    @Synchronized
+    fun loadSyncMeta(key: String): String? {
+        return readableDatabase.query(
+            TABLE_SYNC_META,
+            arrayOf(COLUMN_META_VALUE),
+            "$COLUMN_META_KEY = ?",
+            arrayOf(key),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    }
+
+    @Synchronized
+    fun saveSyncMeta(key: String, value: String?) {
+        if (value == null) {
+            writableDatabase.delete(TABLE_SYNC_META, "$COLUMN_META_KEY = ?", arrayOf(key))
+            return
+        }
+        val values = ContentValues().apply {
+            put(COLUMN_META_KEY, key)
+            put(COLUMN_META_VALUE, value)
+        }
+        writableDatabase.insertWithOnConflict(TABLE_SYNC_META, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     @Synchronized
@@ -612,6 +675,8 @@ class MemoDatabaseHelper(context: Context) :
             }
         }
         val deletedAtIndex = getColumnIndex(COLUMN_DELETED_AT)
+        val syncErrorIndex = getColumnIndex(COLUMN_SYNC_ERROR)
+        val imagesIndex = getColumnIndex(COLUMN_IMAGES)
         val syncStateName = getString(getColumnIndexOrThrow(COLUMN_SYNC_STATE))
         val collectionsArray = JSONArray(
             getString(getColumnIndexOrThrow(COLUMN_COLLECTIONS)),
@@ -747,12 +812,16 @@ class MemoDatabaseHelper(context: Context) :
             syncState = runCatching { SyncState.valueOf(syncStateName) }
                 .getOrDefault(SyncState.FAILED),
             deletedAt = deletedAtIndex.takeIf { it >= 0 && !isNull(it) }?.let(::getString),
+            syncError = syncErrorIndex.takeIf { it >= 0 && !isNull(it) }?.let(::getString),
+            images = imagesIndex.takeIf { it >= 0 && !isNull(it) }
+                ?.let { memoImagesFromJson(getString(it)) }
+                .orEmpty(),
         )
     }
 
     private companion object {
         const val DATABASE_NAME = "memoisle.db"
-        const val DATABASE_VERSION = 17
+        const val DATABASE_VERSION = 18
         const val CREATE_SYNC_STATE_SQL = """
             CREATE TABLE sync_state (
                 state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
@@ -761,6 +830,17 @@ class MemoDatabaseHelper(context: Context) :
                 change_seq INTEGER
             )
         """
+        const val CREATE_SYNC_META_SQL = """
+            CREATE TABLE IF NOT EXISTS sync_meta (
+                meta_key TEXT PRIMARY KEY,
+                meta_value TEXT
+            )
+        """
+        const val TABLE_SYNC_META = "sync_meta"
+        const val COLUMN_META_KEY = "meta_key"
+        const val COLUMN_META_VALUE = "meta_value"
+        const val COLUMN_SYNC_ERROR = "sync_error"
+        const val COLUMN_IMAGES = "images_json"
         const val CREATE_REMOTE_ID_INDEX_SQL =
             "CREATE INDEX IF NOT EXISTS index_memo_remote_id ON memo(remote_id)"
         const val TABLE_MEMO = "memo"
@@ -887,9 +967,14 @@ class MemoDatabaseHelper(context: Context) :
             COLUMN_UPDATED_AT,
             COLUMN_SYNC_STATE,
             COLUMN_DELETED_AT,
+            COLUMN_SYNC_ERROR,
+            COLUMN_IMAGES,
         )
     }
 }
+
+/** 同步元数据键：最近一次完整同步成功的时间（ISO-8601）。 */
+internal const val META_LAST_SYNC_SUCCESS_AT = "last_sync_success_at"
 
 /** SQLite 旧版本默认单条语句最多 999 个参数，这里留足余量。 */
 internal const val SQL_IN_MAX_ARGUMENTS = 400

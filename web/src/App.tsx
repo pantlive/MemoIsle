@@ -62,6 +62,7 @@ import {
   browserExtensionDownloadUrl,
   createImageMemo,
   createMemo,
+  getAdminProfile,
   downloadUserData,
   emptyTrash,
   exchangeBrowserCapture,
@@ -129,9 +130,24 @@ import {
   ImageUploadError,
   runImageUploadTask,
   type ImageUploadRecord,
-  type ImageUploadStage,
-  type ImageUploadStatus,
 } from "./imageUploadQueue";
+import SyncStatusIndicator from "./SyncStatusIndicator";
+import { deriveSyncState } from "./syncStatus";
+import UploadQueuePanel from "./UploadQueuePanel";
+import MemoImageGallery from "./MemoImageGallery";
+import {
+  AudioUploadError,
+  audioRecordFromPersisted,
+  createAudioUploadRecord,
+  createUploadStore,
+  describeUploadReason,
+  persistedFromAudio,
+  runAudioUploadTask,
+  summarizeUploads,
+  type AudioUploadRecord,
+  type UploadStore,
+  type UploadTask,
+} from "./uploadQueue";
 import {
   audioDownloadFileName,
   audioFileExtension,
@@ -203,6 +219,9 @@ const ForgetPanel = lazyComponent(() => import("./ForgetPanel"), <LazyLoadingSta
 const CategoryTemplatePanel = lazyComponent(() => import("./CategoryTemplatePanel"));
 const ImageOrganizationPanel = lazyComponent(() => import("./ImageOrganizationPanel"));
 const WeeklyDigest = lazyComponent(() => import("./WeeklyDigest"));
+const StoragePanel = lazyComponent(() => import("./StoragePanel"));
+const ImageDuplicatesDialog = lazyComponent(() => import("./ImageDuplicatesDialog"));
+const AdminBackupPanel = lazyComponent(() => import("./AdminBackupPanel"));
 // 切到对应视图才需要的组件，同样不进首屏包。
 const ReviewPanel = lazyComponent(() => import("./ReviewPanel"));
 const ResourcePreviewDialog = lazyComponent(() => import("./ResourcePreviewDialog"));
@@ -291,22 +310,6 @@ interface PendingResource {
   body: string;
 }
 
-interface ImageUploadTask {
-  id: string;
-  name: string;
-  status: ImageUploadStatus;
-  stage: ImageUploadStage;
-  memoId?: string;
-  version?: number;
-  retryable: boolean;
-  /** 失败原因，不含阶段前缀。 */
-  error?: string;
-  /** 取消时清理空条目失败的原因。 */
-  cancelError?: string;
-  /** 自动压缩提示（原大小 → 新大小、尺寸/格式变化）。 */
-  note?: string;
-}
-
 /** 创建响应丢失后按 client_id 找回图片条目；新建条目排在前面，最多翻 5 页。 */
 async function findImageMemoByClientId(clientId: string): Promise<Memo | null> {
   const limit = 200;
@@ -317,16 +320,6 @@ async function findImageMemoByClientId(clientId: string): Promise<Memo | null> {
     if (offset + limit >= page.total_count) break;
   }
   return null;
-}
-
-function imageUploadErrorText(task: ImageUploadTask): string {
-  if (task.cancelError) {
-    return t("清理空条目失败：{reason}", { reason: task.cancelError });
-  }
-  const reason = task.error ?? t("上传失败");
-  if (task.stage === "create") return t("创建收藏失败：{reason}", { reason });
-  if (task.stage === "upload") return t("图片上传失败：{reason}", { reason });
-  return reason;
 }
 
 function resourceRowElements(): HTMLElement[] {
@@ -559,7 +552,17 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   // 对象 URL 对应的条目；切换详情时避免把上一条录音误当成当前条目下载。
   const [audioUrlMemoId, setAudioUrlMemoId] = useState("");
   const [audioDownloadBusy, setAudioDownloadBusy] = useState(false);
-  const [imageUploadTasks, setImageUploadTasks] = useState<ImageUploadTask[]>([]);
+  const [imageUploadTasks, setImageUploadTasks] = useState<UploadTask[]>([]);
+  // 编辑冲突选择「稍后处理」后仍记在同步状态里，可从顶栏重新打开。
+  const [deferredConflict, setDeferredConflict] = useState<Memo | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [online, setOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine !== false);
   const [imageDragActive, setImageDragActive] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
   const [imageFullUrl, setImageFullUrl] = useState("");
@@ -568,12 +571,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const [replaceImageBusy, setReplaceImageBusy] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrError, setOcrError] = useState("");
-  const retryableImageTaskIds = imageUploadTasks
-    .filter((task) => task.status === "error" && task.retryable)
-    .map((task) => task.id);
-  const finishedImageTaskIds = imageUploadTasks
-    .filter((task) => task.status === "done" || task.status === "cancelled")
-    .map((task) => task.id);
+  const uploadSummary = summarizeUploads(imageUploadTasks);
   const reviewDueCount = reviewQueue
     ? reviewQueue.word_count + reviewQueue.resource_count + reviewQueue.idea_count
     : 0;
@@ -594,6 +592,13 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const imageUploadChainRef = useRef<Promise<void>>(Promise.resolve());
   // 保存文件与最新的 memoId、version；排队中的异步回调从这里读，避免闭包里的旧状态。
   const imageUploadRecordsRef = useRef(new Map<string, ImageUploadRecord>());
+  const audioUploadRecordsRef = useRef(new Map<string, AudioUploadRecord>());
+  // 失败的上传任务连同文件存在本机 IndexedDB，刷新或重新登录后可以继续。
+  const uploadStoreRef = useRef<UploadStore | null>(null);
+  const uploadStore = (): UploadStore => {
+    uploadStoreRef.current ??= createUploadStore();
+    return uploadStoreRef.current;
+  };
   const wordLookupRequestRef = useRef(0);
   const autoFilledWordRef = useRef({
     lemma: "",
@@ -1685,10 +1690,13 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       setCurrentResultCount(response.total_count);
       if (trashView) setTrashTotalCount(allTrash?.total_count ?? response.total_count);
       setLoadState("ready");
+      setLastSyncedAt(new Date());
+      setLastSyncError(null);
     } catch (error) {
       if (requestId !== loadRequestRef.current) {
         return;
       }
+      setLastSyncError(describeError(error));
       // 静默轮询失败时保留现有内容，避免网络波动导致页面闪烁。
       if (showLoading) {
         setMessage(describeError(error));
@@ -2143,6 +2151,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setEditorPhonetic(savedDraft?.phonetic ?? memo.word_phonetic ?? "");
     setEditorExample(savedDraft?.example ?? memo.word_example ?? "");
     setConflictMemo(null);
+    setDeferredConflict(null);
     setShowWordAnswer(false);
     setSaveState("idle");
     // 固定编辑基准，避免后台刷新 memos 导致 version 漂移。
@@ -2793,12 +2802,18 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     }
   };
 
+  const deferConflict = () => {
+    setDeferredConflict(conflictMemo);
+    setConflictMemo(null);
+  };
+
   const keepLocalConflict = () => {
     // 用户选择以本地内容覆盖：基准改成服务端当前版本，否则再次保存仍会 409。
     if (conflictMemo) {
       editorBaseVersionRef.current = conflictMemo.version;
     }
     setConflictMemo(null);
+    setDeferredConflict(null);
     setSaveState("idle");
     setMessage(t("已保留本地修改，请确认内容后再次保存。"));
   };
@@ -2831,6 +2846,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     );
     setShowWordAnswer(false);
     setConflictMemo(null);
+    setDeferredConflict(null);
     setSaveState("idle");
     setMessage(t("已采用服务端版本。"));
   };
@@ -3653,17 +3669,29 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     }
     setVoiceState("saving");
     setMessage("");
+    const spokenText = voiceText.trim();
+    // 会议模式把转写放进 transcript 字段，详情页才能按「我 / 对方」展示。
+    const draftPayload = {
+      type: "idea" as const,
+      body: spokenText || (meetingMode ? t("会议记录") : t("语音记录")),
+      transcript: meetingMode && spokenText ? spokenText : null,
+      // 标签是数据标记（isMeetingRecording 据此判断），固定用中文，不随界面语言变化。
+      tags: meetingMode ? ["语音", "会议"] : ["语音"],
+    };
+    // 先生成任务记录：client_id 固定，失败转入上传任务重试时不会重复建条目。
+    const audioRecord = createAudioUploadRecord({
+      name: meetingMode ? t("会议录音") : t("语音灵感"),
+      blob: voiceBlob,
+      durationMs: voiceSeconds * 1_000,
+      ...draftPayload,
+      draft: voiceDraftMemo,
+    });
     try {
-      const spokenText = voiceText.trim();
-      // 会议模式把转写放进 transcript 字段，详情页才能按「我 / 对方」展示。
-      const draft = voiceDraftMemo ?? await createMemo({
-        type: "idea",
-        body: spokenText || (meetingMode ? t("会议记录") : t("语音记录")),
-        transcript: meetingMode && spokenText ? spokenText : null,
-        // 标签是数据标记（isMeetingRecording 据此判断），固定用中文，不随界面语言变化。
-        tags: meetingMode ? ["语音", "会议"] : ["语音"],
-      });
+      const draft = voiceDraftMemo ?? await createMemo(draftPayload, audioRecord.clientId);
       setVoiceDraftMemo(draft);
+      audioRecord.memoId = draft.id;
+      audioRecord.version = draft.version;
+      audioRecord.stage = "upload";
       const uploaded = await uploadMemoAudio(
         draft.id,
         draft.version,
@@ -3684,8 +3712,11 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
           : t("语音灵感已保存，可在详情中播放并下载。"),
       );
     } catch (error) {
-      setVoiceState("ready");
-      setMessage(describeError(error));
+      // 录音转入上传任务，文件存在本机，可在顶栏同步状态或图片页的任务列表里重试。
+      queueFailedAudio(audioRecord, error);
+      setVoicePanelOpen(false);
+      resetVoiceCapture();
+      setMessage(t("录音保存失败：{reason}。已放入上传任务，可稍后重试。", { reason: describeError(error) }));
     }
   };
 
@@ -3735,7 +3766,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
 
   const syncImageUploadTask = (
     record: ImageUploadRecord,
-    changes: Partial<ImageUploadTask> = {},
+    changes: Partial<UploadTask> = {},
   ): void => {
     const snapshot = {
       status: record.status,
@@ -3754,8 +3785,33 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     const removed = new Set(taskIds);
     for (const taskId of removed) {
       imageUploadRecordsRef.current.delete(taskId);
+      audioUploadRecordsRef.current.delete(taskId);
+      void uploadStore().remove(taskId);
     }
     setImageUploadTasks((current) => current.filter((task) => !removed.has(task.id)));
+  };
+
+  /** 失败的图片任务连同文件存到本机，刷新后还能继续。 */
+  const persistImageFailure = (record: ImageUploadRecord, error: string): void => {
+    if (!record.retryable) {
+      void uploadStore().remove(record.taskId);
+      return;
+    }
+    void uploadStore().put({
+      id: record.taskId,
+      userId: authUser.id,
+      kind: "image",
+      name: record.title,
+      clientId: record.clientId,
+      memoId: record.memoId,
+      version: record.version,
+      stage: record.stage,
+      error,
+      createUncertain: record.createUncertain,
+      createdAt: new Date().toISOString(),
+      blob: record.file,
+      fileName: record.file.name,
+    });
   };
 
   const prepareImageUpload = async (file: File) => {
@@ -3811,6 +3867,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
         });
         record.status = "done";
         imageUploadRecordsRef.current.delete(record.taskId);
+        void uploadStore().remove(record.taskId);
         doneCount += 1;
         if (record.prepared?.note) {
           compressedCount += 1;
@@ -3830,7 +3887,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       } catch (error) {
         record.status = "error";
         errorCount += 1;
-        syncImageUploadTask(record, { error: describeImageUploadError(error) });
+        const reason = describeImageUploadError(error);
+        syncImageUploadTask(record, { error: reason });
+        persistImageFailure(record, reason);
       }
     }
     if (doneCount + errorCount === 0) {
@@ -3876,6 +3935,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setImageUploadTasks((current) => [
       ...records.map((record) => ({
         id: record.taskId,
+        kind: "image" as const,
         name: record.title,
         status: record.status,
         stage: record.stage,
@@ -3910,6 +3970,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     // 排队中的任务留在列表里标记已取消；失败任务清理完直接移除。
     const queued = record.status === "pending";
     const finishCancel = () => {
+      void uploadStore().remove(taskId);
       if (!queued) {
         removeImageUploadTasks([taskId]);
         return;
@@ -3933,6 +3994,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       if (uploaded) {
         record.status = "done";
         imageUploadRecordsRef.current.delete(taskId);
+        void uploadStore().remove(taskId);
         syncImageUploadTask(record, { note: t("图片已经上传成功，收藏已保留。") });
       } else {
         finishCancel();
@@ -3944,6 +4006,214 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       syncImageUploadTask(record, { cancelError: describeImageUploadError(error) });
     }
   };
+
+  const syncAudioUploadTask = (
+    record: AudioUploadRecord,
+    changes: Partial<UploadTask> = {},
+  ): void => {
+    setImageUploadTasks((current) =>
+      current.map((task) =>
+        task.id === record.taskId
+          ? {
+            ...task,
+            status: record.status,
+            stage: record.stage,
+            memoId: record.memoId,
+            version: record.version,
+            retryable: record.retryable,
+            ...changes,
+          }
+          : task),
+    );
+  };
+
+  const describeAudioUploadError = (error: unknown): string =>
+    describeUploadReason(error instanceof AudioUploadError ? error.reason : error, describeError);
+
+  const uploadAudioRecords = async (records: AudioUploadRecord[]) => {
+    for (const record of records) {
+      if (record.status !== "pending") continue;
+      record.status = "uploading";
+      syncAudioUploadTask(record);
+      try {
+        const uploaded = await runAudioUploadTask(record, {
+          createMemo: (payload, clientId) => createMemo(payload, clientId),
+          uploadMemoAudio,
+          getMemo,
+        });
+        record.status = "done";
+        audioUploadRecordsRef.current.delete(record.taskId);
+        void uploadStore().remove(record.taskId);
+        syncAudioUploadTask(record, { error: undefined });
+        if (activeTypeRef.current === "idea") {
+          setMemos((current) => [uploaded, ...current.filter((memo) => memo.id !== uploaded.id)]);
+        }
+        void refreshMemoCounts();
+        setMessage(t("录音已补传成功。"));
+      } catch (error) {
+        record.status = "error";
+        const reason = describeAudioUploadError(error);
+        syncAudioUploadTask(record, { error: reason });
+        void uploadStore().put(persistedFromAudio(record, authUser.id, reason));
+      }
+    }
+  };
+
+  /** 录音保存失败：放进上传任务，文件留在本机，关掉录音面板也不会丢。 */
+  const queueFailedAudio = (record: AudioUploadRecord, error: unknown) => {
+    record.status = "error";
+    const reason = describeAudioUploadError(error);
+    audioUploadRecordsRef.current.set(record.taskId, record);
+    setImageUploadTasks((current) => [
+      {
+        id: record.taskId,
+        kind: "audio",
+        name: record.name,
+        status: record.status,
+        stage: record.stage,
+        memoId: record.memoId,
+        version: record.version,
+        retryable: record.retryable,
+        error: reason,
+      },
+      ...current.filter((task) => task.id !== record.taskId),
+    ]);
+    void uploadStore().put(persistedFromAudio(record, authUser.id, reason));
+  };
+
+  const retryUploadTasks = (taskIds: string[]) => {
+    const imageIds = taskIds.filter((id) => imageUploadRecordsRef.current.has(id));
+    retryImageUploadTasks(imageIds);
+    const audioRecords = taskIds
+      .map((id) => audioUploadRecordsRef.current.get(id))
+      .filter((record): record is AudioUploadRecord =>
+        record?.status === "error" && record.retryable);
+    if (audioRecords.length === 0) return;
+    for (const record of audioRecords) {
+      record.status = "pending";
+      syncAudioUploadTask(record, { error: undefined, cancelError: undefined });
+    }
+    imageUploadChainRef.current = imageUploadChainRef.current
+      .then(() => uploadAudioRecords(audioRecords))
+      .catch(() => undefined);
+  };
+
+  const cancelUploadTasks = (taskIds: string[]) => {
+    for (const taskId of taskIds) {
+      if (imageUploadRecordsRef.current.has(taskId)) {
+        void handleCancelImageUpload(taskId);
+        continue;
+      }
+      const record = audioUploadRecordsRef.current.get(taskId);
+      if (!record || (record.status !== "pending" && record.status !== "error")) continue;
+      // 录音任务取消只丢弃本机文件；已经建好的文字条目保留，避免丢掉转写内容。
+      if (record.status === "pending") {
+        record.status = "cancelled";
+        syncAudioUploadTask(record);
+        audioUploadRecordsRef.current.delete(taskId);
+        void uploadStore().remove(taskId);
+      } else {
+        removeImageUploadTasks([taskId]);
+      }
+    }
+  };
+
+  const retryAllFailedUploads = () => {
+    retryUploadTasks(
+      imageUploadTasks
+        .filter((task) => task.status === "error" && task.retryable)
+        .map((task) => task.id),
+    );
+  };
+
+  const syncNow = () => {
+    void refreshMemoCounts();
+    void loadCurrentMemosRef.current(false);
+  };
+
+  // 管理员白名单由服务端决定；读取失败时按非管理员处理。
+  useEffect(() => {
+    let cancelled = false;
+    void getAdminProfile()
+      .then((profile) => { if (!cancelled) setIsAdmin(profile.is_admin); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [authUser.id]);
+
+  // 恢复上次会话留下的失败上传任务（只在本机保存，按账号区分）。
+  useEffect(() => {
+    let cancelled = false;
+    void uploadStore().list(authUser.id).then((items) => {
+      if (cancelled || items.length === 0) return;
+      const restored: UploadTask[] = [];
+      for (const item of items) {
+        if (imageUploadRecordsRef.current.has(item.id) || audioUploadRecordsRef.current.has(item.id)) {
+          continue;
+        }
+        if (item.kind === "audio") {
+          const record = audioRecordFromPersisted(item);
+          audioUploadRecordsRef.current.set(record.taskId, record);
+        } else {
+          const file = item.blob instanceof File
+            ? item.blob
+            : new File([item.blob], item.fileName || item.name, { type: item.blob.type });
+          imageUploadRecordsRef.current.set(item.id, {
+            taskId: item.id,
+            file,
+            title: item.name,
+            clientId: item.clientId,
+            status: "error",
+            stage: item.stage,
+            memoId: item.memoId,
+            version: item.version,
+            createUncertain: item.createUncertain ?? false,
+            retryable: true,
+          });
+        }
+        restored.push({
+          id: item.id,
+          kind: item.kind,
+          name: item.name,
+          status: "error",
+          stage: item.stage,
+          memoId: item.memoId,
+          version: item.version,
+          retryable: true,
+          error: item.error,
+          restored: true,
+        });
+      }
+      if (restored.length > 0) {
+        setImageUploadTasks((current) => [...current, ...restored]);
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser.id]);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    const reconnect = () => {
+      update();
+      void loadCurrentMemosRef.current(false);
+    };
+    window.addEventListener("online", reconnect);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+
+  const syncState = deriveSyncState({
+    busy: loadState === "loading" || saveState === "saving",
+    lastError: lastSyncError,
+    uploads: uploadSummary,
+    conflicts: conflictMemo || deferredConflict ? 1 : 0,
+    online,
+  });
 
   const handleViewOriginal = async (memo: Memo) => {
     if (!memo.image_mime_type) {
@@ -4293,7 +4563,27 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
               ><Icon name="close" size={16} /></button>
             )}
           </div>
-          <span className="sync-status"><span className="sync-dot" />{t(" 已同步")}</span>
+          <SyncStatusIndicator
+            state={syncState}
+            lastSyncedAt={lastSyncedAt}
+            lastError={lastSyncError}
+            uploads={uploadSummary}
+            conflicts={conflictMemo || deferredConflict ? 1 : 0}
+            online={online}
+            onSyncNow={syncNow}
+            onRetryFailed={retryAllFailedUploads}
+            onResolveConflict={deferredConflict ? () => {
+              setConflictMemo(deferredConflict);
+              setDeferredConflict(null);
+            } : undefined}
+          >
+            <UploadQueuePanel
+              tasks={imageUploadTasks}
+              onRetry={retryUploadTasks}
+              onCancel={cancelUploadTasks}
+              onRemove={removeImageUploadTasks}
+            />
+          </SyncStatusIndicator>
           <button
             type="button"
             className="top-bar-button theme-toggle"
@@ -4348,6 +4638,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
               onImportLibrary={() => libraryImportInputRef.current?.click()}
               onImportWords={() => wordImportInputRef.current?.click()}
               onExport={(format) => void handleExport(format)}
+              onOpenStorage={() => setStorageOpen(true)}
+              onOpenDuplicates={() => setDuplicatesOpen(true)}
+              onOpenBackup={isAdmin ? () => setBackupOpen(true) : undefined}
             />
           </div>
           <button
@@ -4587,83 +4880,12 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                   {t("支持 PNG、JPEG、WebP、GIF，单张不超过 20 MB，可一次选择多张。")}
                 </span>
               </div>
-              {imageUploadTasks.length > 0 && (
-                <>
-                  {(retryableImageTaskIds.length > 0 || finishedImageTaskIds.length > 0) && (
-                    <div className="image-upload-toolbar">
-                      {retryableImageTaskIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="image-upload-action"
-                          onClick={() => retryImageUploadTasks(retryableImageTaskIds)}
-                        >
-                          {t("全部重试（{count}）", { count: retryableImageTaskIds.length })}
-                        </button>
-                      )}
-                      {finishedImageTaskIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="image-upload-action"
-                          onClick={() => removeImageUploadTasks(finishedImageTaskIds)}
-                        >
-                          {t("清除已完成")}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <ul className="image-upload-list">
-                    {imageUploadTasks.map((task) => (
-                      <li className={`image-upload-item ${task.status}`} key={task.id}>
-                        <span className="image-upload-name">{task.name}</span>
-                        <span className="image-upload-state" role={task.status === "error" ? "alert" : undefined}>
-                          {task.status === "pending" && t("等待上传")}
-                          {task.status === "uploading" && t("正在上传…")}
-                          {task.status === "done" && t("已收藏")}
-                          {task.status === "cancelling" && t("正在取消…")}
-                          {task.status === "cancelled" && t("已取消")}
-                          {task.status === "error" && imageUploadErrorText(task)}
-                        </span>
-                        {task.note && (
-                          <span className="image-upload-note">{task.note}</span>
-                        )}
-                        {(task.status === "pending" || task.status === "error") && (
-                          <span className="image-upload-actions">
-                            {task.status === "error" && task.retryable && (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("重试上传 {name}", { name: task.name })}
-                                onClick={() => retryImageUploadTasks([task.id])}
-                              >
-                                {t("重试")}
-                              </button>
-                            )}
-                            {task.status === "error" && !task.retryable ? (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("移除上传任务 {name}", { name: task.name })}
-                                onClick={() => removeImageUploadTasks([task.id])}
-                              >
-                                {t("移除")}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="image-upload-action"
-                                aria-label={t("取消上传 {name}", { name: task.name })}
-                                onClick={() => void handleCancelImageUpload(task.id)}
-                              >
-                                {t("取消")}
-                              </button>
-                            )}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              <UploadQueuePanel
+                tasks={imageUploadTasks}
+                onRetry={retryUploadTasks}
+                onCancel={cancelUploadTasks}
+                onRemove={removeImageUploadTasks}
+              />
             </section>
           )}
 
@@ -5421,6 +5643,15 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
               </div>
             )}
           </div>
+          {selectedMemo.image_mime_type && (
+            <MemoImageGallery
+              memo={selectedMemo}
+              prepareImage={prepareImageUpload}
+              onUpdated={(updated) => setMemos((current) =>
+                current.map((memo) => (memo.id === updated.id ? updated : memo)))}
+              onMessage={setMessage}
+            />
+          )}
           <ResourceClassificationInsight memo={selectedMemo} />
           <div className="image-detail-toolbar">
             <label>{t("图片分类")}<select aria-label={t("图片分类")} value={selectedMemo.resource_category || ""}
@@ -5809,6 +6040,16 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       )}
 
       {shortcutHelpOpen && <ShortcutHelpDialog onClose={closeShortcutHelp} />}
+      {storageOpen && <StoragePanel
+        onClose={() => setStorageOpen(false)}
+        onChanged={() => { void refreshMemoCounts(); void loadCurrentMemosRef.current(false); }}
+      />}
+      {duplicatesOpen && <ImageDuplicatesDialog
+        initialKind="all"
+        onClose={() => setDuplicatesOpen(false)}
+        onChanged={() => { void refreshMemoCounts(); void loadCurrentMemosRef.current(false); }}
+      />}
+      {backupOpen && isAdmin && <AdminBackupPanel onClose={() => setBackupOpen(false)} />}
 
       {conflictMemo && (
         <div className="dialog-backdrop conflict-backdrop" role="presentation">
@@ -5817,7 +6058,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setConflictMemo(null);
+                deferConflict();
               }
             }}
             role="dialog"
@@ -5833,7 +6074,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                 autoFocus
                 className="icon-button"
                 aria-label={t("稍后处理编辑冲突")}
-                onClick={() => setConflictMemo(null)}
+                onClick={deferConflict}
               ><Icon name="close" size={16} /></button>
             </div>
             <div className="dialog-body">
@@ -5842,7 +6083,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
               </p>
             </div>
             <div className="dialog-actions conflict-actions">
-              <button type="button" className="conflict-later" onClick={() => setConflictMemo(null)}>{t("稍后处理")}</button>
+              <button type="button" className="conflict-later" onClick={deferConflict}>{t("稍后处理")}</button>
               <button type="button" onClick={useServerConflict}>
                 {t("采用服务端版本")}
               </button>

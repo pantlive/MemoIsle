@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +43,11 @@ class MemoRepository(
 ) {
     private val mutableMemos = MutableStateFlow(database.loadMemos())
     val memos: StateFlow<List<Memo>> = mutableMemos.asStateFlow()
+    // 同步中、最近成功时间与最近一次整体失败原因；最近成功时间跨重启保留。
+    private val mutableSyncActivity = MutableStateFlow(
+        SyncActivity(lastSuccessAt = database.loadSyncMeta(META_LAST_SYNC_SUCCESS_AT)),
+    )
+    val syncActivity: StateFlow<SyncActivity> = mutableSyncActivity.asStateFlow()
     @Volatile
     private var activeUserId: String? = initialActiveUserId
     private val syncMutex = Mutex()
@@ -63,6 +69,7 @@ class MemoRepository(
         pendingImages.clearUser(previousUserId)
         database.clearAll()
         mutableMemos.value = emptyList()
+        mutableSyncActivity.value = SyncActivity()
     }
 
     fun activeUserId(): String? = activeUserId
@@ -82,6 +89,7 @@ class MemoRepository(
         pendingImages.clearUser(previousUserId)
         database.clearAll()
         mutableMemos.value = emptyList()
+        mutableSyncActivity.value = SyncActivity()
     }
 
     fun unsyncedCount(): Int {
@@ -110,24 +118,113 @@ class MemoRepository(
                 if (!isActiveFor(expectedUserId)) {
                     return@withLock SyncResult(wasCancelledForUserSwitch = true)
                 }
-                // 先上传本地失败或等待中的内容，再拉取服务端最新版本。
-                val pendingResult = syncPendingInternal(expectedUserId)
-                if (!isActiveFor(expectedUserId)) {
-                    return@withLock SyncResult(
-                        hasRetryableFailure = pendingResult.hasRetryableFailure,
-                        wasCancelledForUserSwitch = true,
-                    )
+                mutableSyncActivity.value = mutableSyncActivity.value.copy(isSyncing = true)
+                try {
+                    val result = refreshLocked(expectedUserId)
+                    if (!result.wasCancelledForUserSwitch) {
+                        recordSyncFinished(errorCode = null)
+                    }
+                    result
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    recordSyncFinished(errorCode = failureCodeFor(error))
+                    throw error
+                } finally {
+                    mutableSyncActivity.value = mutableSyncActivity.value.copy(isSyncing = false)
                 }
-                if (!pullRemoteChanges(expectedUserId)) {
-                    return@withLock SyncResult(
-                        hasRetryableFailure = pendingResult.hasRetryableFailure,
-                        wasCancelledForUserSwitch = true,
-                    )
-                }
-                publishLocalSnapshot()
-                pendingResult
             }
         }
+    }
+
+    /**
+     * 一次刷新跑完（拉取成功）就记为最近成功同步；个别条目上传失败单独记在条目上，
+     * 不影响“最近成功时间”，这样用户能区分“连不上服务器”和“某几条没传上去”。
+     */
+    private fun recordSyncFinished(errorCode: String?) {
+        if (errorCode != null) {
+            mutableSyncActivity.value = mutableSyncActivity.value.copy(lastErrorCode = errorCode)
+            return
+        }
+        val now = Instant.now().toString()
+        writeIfActive(null) { database.saveSyncMeta(META_LAST_SYNC_SUCCESS_AT, now) }
+        mutableSyncActivity.value = mutableSyncActivity.value.copy(lastSuccessAt = now, lastErrorCode = null)
+    }
+
+    /** 把失败条目改回等待上传并立即同步；[clientIds] 为 null 时重试全部失败项。 */
+    suspend fun retryFailed(clientIds: Collection<String>?, expectedUserId: String? = null): SyncResult {
+        withContext(Dispatchers.IO) {
+            writeIfActive(expectedUserId) { database.markFailedAsPending(clientIds) }
+            publishLocalSnapshot()
+        }
+        return refresh(expectedUserId)
+    }
+
+    /**
+     * 取消失败的上传任务：
+     * - 从未上传成功（没有远端 id）的条目连同待上传原图、录音一起删除；
+     * - 已有远端 id 的条目恢复成服务端版本，丢弃本机未上传的修改和文件。
+     *
+     * 返回实际取消的条数；联网恢复失败的条目保持原状，由调用方提示。
+     */
+    suspend fun cancelFailed(clientIds: Collection<String>): Int {
+        return withContext(Dispatchers.IO) {
+            syncMutex.withLock {
+                val targets = database.findByClientIds(clientIds)
+                    .filter { it.syncState == SyncState.FAILED }
+                var cancelled = 0
+                var firstError: Exception? = null
+                targets.forEach { memo ->
+                    val remoteId = memo.id
+                    if (remoteId == null) {
+                        removeLocalMemo(memo)
+                        cancelled += 1
+                        return@forEach
+                    }
+                    try {
+                        val server = api.getMemo(remoteId)
+                        pendingImageFile(memo)?.let(pendingImages::delete)
+                        val keepAudio = memo.localAudioPath?.takeIf { server.audioMimeType != null }
+                        if (keepAudio == null) {
+                            memo.localAudioPath?.let { removeFileQuietly(Paths.get(it)) }
+                        }
+                        database.upsert(server.copy(localAudioPath = keepAudio))
+                        cancelled += 1
+                    } catch (error: ApiException) {
+                        if (error.statusCode == 404 || error.statusCode == 410) {
+                            removeLocalMemo(memo)
+                            cancelled += 1
+                        } else if (firstError == null) {
+                            firstError = error
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (firstError == null) {
+                            firstError = error
+                        }
+                    }
+                }
+                publishLocalSnapshot()
+                if (cancelled == 0) {
+                    firstError?.let { throw it }
+                }
+                cancelled
+            }
+        }
+    }
+
+    private fun refreshLocked(expectedUserId: String?): SyncResult {
+        // 先上传本地失败或等待中的内容，再拉取服务端最新版本。
+        val pendingResult = syncPendingInternal(expectedUserId)
+        if (!isActiveFor(expectedUserId) || !pullRemoteChanges(expectedUserId)) {
+            return SyncResult(
+                hasRetryableFailure = pendingResult.hasRetryableFailure,
+                wasCancelledForUserSwitch = true,
+            )
+        }
+        publishLocalSnapshot()
+        return pendingResult
     }
 
     private fun pullRemoteChanges(expectedUserId: String?): Boolean {
@@ -244,7 +341,7 @@ class MemoRepository(
                 publishLocalSnapshot()
                 created
             } catch (error: Exception) {
-                database.updateSyncState(localMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(localMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -284,7 +381,7 @@ class MemoRepository(
                     publishLocalSnapshot()
                     throw DuplicateResourceException(error.current)
                 }
-                database.updateSyncState(localMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(localMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -321,12 +418,12 @@ class MemoRepository(
                     publishLocalSnapshot()
                     throw DuplicateLemmaException(error.current)
                 }
-                database.updateSyncState(localMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(localMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
             } catch (error: Exception) {
-                database.updateSyncState(localMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(localMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -339,6 +436,8 @@ class MemoRepository(
             api.lookupWord(word)
         }
     }
+
+    suspend fun getWeeklySummary(): WeeklySummary = withContext(Dispatchers.IO) { api.getWeeklySummary() }
 
     suspend fun getReviewSettings(): ReviewSettings {
         return withContext(Dispatchers.IO) {
@@ -446,7 +545,7 @@ class MemoRepository(
                 publishLocalSnapshot()
                 uploaded
             } catch (error: Exception) {
-                database.upsert(latestMemo.copy(syncState = SyncState.FAILED))
+                database.upsert(latestMemo.copy(syncState = SyncState.FAILED, syncError = failureCodeFor(error)))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -472,7 +571,7 @@ class MemoRepository(
                     // 冲突草稿使用服务端版本号作为新基线，但保留本地正文等待用户选择。
                     database.upsert(buildConflictMemo(pendingMemo, error.current))
                 } else {
-                    database.updateSyncState(pendingMemo.clientId, SyncState.FAILED)
+                    database.updateSyncState(pendingMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                     requestBackgroundSync()
                 }
                 publishLocalSnapshot()
@@ -518,7 +617,7 @@ class MemoRepository(
                 database.upsert(api.updateMemo(pendingMemo))
                 publishLocalSnapshot()
             } catch (error: Exception) {
-                database.updateSyncState(pendingMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(pendingMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -555,7 +654,7 @@ class MemoRepository(
                 database.upsert(api.updateMemo(pendingMemo))
                 publishLocalSnapshot()
             } catch (error: Exception) {
-                database.updateSyncState(pendingMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(pendingMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -654,7 +753,7 @@ class MemoRepository(
                 publishLocalSnapshot()
                 uploaded
             } catch (error: Exception) {
-                database.updateSyncState(localMemo.clientId, SyncState.FAILED)
+                database.updateSyncState(localMemo.clientId, SyncState.FAILED, failureCodeFor(error))
                 publishLocalSnapshot()
                 requestBackgroundSync()
                 throw error
@@ -867,7 +966,7 @@ class MemoRepository(
                         database.upsert(buildConflictMemo(memo, error.current))
                     }
                 } else if (writeIfActive(expectedUserId) {
-                    database.updateSyncState(memo.clientId, SyncState.FAILED)
+                    database.updateSyncState(memo.clientId, SyncState.FAILED, failureCodeFor(error))
                 }) {
                     // 原图丢失无法靠重试恢复，不让后台任务无限重试。
                     hasRetryableFailure = hasRetryableFailure ||
@@ -906,6 +1005,14 @@ class MemoRepository(
 
     private fun isActiveFor(expectedUserId: String?): Boolean {
         return expectedUserId == null || activeUserId == expectedUserId
+    }
+
+    private fun failureCodeFor(error: Throwable): String = when (error) {
+        is PendingImageMissingException -> syncFailureCode(null, imageMissing = true)
+        is java.nio.file.NoSuchFileException -> syncFailureCode(null, audioMissing = true)
+        is ApiException -> syncFailureCode(error.statusCode)
+        is UiTextStateException -> SyncFailureCode.SERVER
+        else -> syncFailureCode(null)
     }
 
     private fun isRetryable(error: Throwable): Boolean {

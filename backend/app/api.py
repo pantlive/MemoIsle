@@ -10,16 +10,31 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.routes import (
+    admin,
     auth,
     browser,
     data_transfer,
+    duplicates,
     ebooks,
     memos,
     resources,
     review,
+    storage,
     system,
 )
 
 router = APIRouter()
-for module in (system, auth, data_transfer, browser, memos, resources, review, ebooks):
+for module in (
+    system,
+    admin,
+    auth,
+    data_transfer,
+    browser,
+    memos,
+    resources,
+    review,
+    ebooks,
+    storage,
+    duplicates,
+):
     router.include_router(module.router)

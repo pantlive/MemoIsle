@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import logging
@@ -39,7 +38,20 @@ from app.database import (
     is_sqlite_lock_error,
 )
 from app.memo_deletion_service import record_memo_deletion
-from app.models import Memo, User
+from app.memo_image_service import (
+    MAX_IMAGES_PER_MEMO,
+    apply_order,
+    cover_of,
+    ensure_image_rows,
+    fill_image_row,
+    find_image,
+    image_file_names,
+    mirror_cover,
+    new_image_row,
+    ordered_images,
+    reuse_known_ocr,
+)
+from app.models import Memo, MemoImage, User
 from app.schemas import (
     MemoCreate,
     MemoSort,
@@ -1129,6 +1141,7 @@ def _delete_memo_files(
     memo: Memo,
     audio_directory: Path,
     image_directory: Path,
+    extra_image_names: tuple[str, ...] = (),
 ) -> None:
     """永久删除时同时移除服务端保存的录音和图片文件。"""
 
@@ -1139,6 +1152,7 @@ def _delete_memo_files(
     image_names = {
         memo.image_storage_name,
         memo.image_thumbnail_storage_name,
+        *extra_image_names,
     }
     image_paths = [image_directory / name for name in image_names if name]
 
@@ -1269,6 +1283,7 @@ def _delete_trash_snapshots(
     """按快照版本删除一批回收站条目，统一提交后再清理附件。"""
 
     deleted: list[Memo] = []
+    image_names: dict[str, tuple[str, ...]] = {}
     for memo in memos:
         result = session.execute(
             delete(Memo)
@@ -1282,6 +1297,25 @@ def _delete_trash_snapshots(
         )
         # 已被并发还原或修改的条目直接跳过；不能回滚，否则同批删除会一起撤销。
         if result.rowcount == 1:
+            # SQLite 未开启外键约束，图片行要显式删除，文件在提交后一起清理。
+            image_names[memo.id] = tuple(
+                session.scalars(
+                    select(MemoImage.storage_name).where(MemoImage.memo_id == memo.id)
+                ).all()
+            ) + tuple(
+                name
+                for name in session.scalars(
+                    select(MemoImage.thumbnail_storage_name).where(
+                        MemoImage.memo_id == memo.id,
+                    )
+                ).all()
+                if name
+            )
+            session.execute(
+                delete(MemoImage)
+                .where(MemoImage.memo_id == memo.id)
+                .execution_options(synchronize_session=False)
+            )
             record_memo_deletion(session, memo)
             deleted.append(memo)
     if not deleted:
@@ -1290,7 +1324,9 @@ def _delete_trash_snapshots(
         session.expunge(memo)
     session.commit()
     for memo in deleted:
-        _delete_memo_files(memo, audio_directory, image_directory)
+        _delete_memo_files(
+            memo, audio_directory, image_directory, image_names.get(memo.id, ()),
+        )
     return len(deleted)
 
 
@@ -1484,6 +1520,11 @@ def purge_orphan_attachment_files(
         )
     )
     for row in rows:
+        referenced.update(name for name in row if name)
+    # 多图条目里非封面的图片只记录在图片表里。
+    for row in session.execute(
+        select(MemoImage.storage_name, MemoImage.thumbnail_storage_name)
+    ):
         referenced.update(name for name in row if name)
     cutoff = time.time() - min_age.total_seconds()
 
@@ -1938,7 +1979,13 @@ def attach_image(
     token = _new_attachment_token()
     storage_name = f"{memo.id}.{token}.image"
     thumbnail_storage_name = f"{memo.id}.{token}.thumbnail.webp"
-    previous_names = [memo.image_storage_name, memo.image_thumbnail_storage_name]
+    # 旧接口的语义是「替换图片」：多图条目里只替换封面，其余图片不动。
+    cover = cover_of(ensure_image_rows(session, memo))
+    previous_names = (
+        [cover.storage_name, cover.thumbnail_storage_name]
+        if cover is not None
+        else [memo.image_storage_name, memo.image_thumbnail_storage_name]
+    )
     new_files = [
         image_directory / storage_name,
         image_directory / thumbnail_storage_name,
@@ -1982,30 +2029,25 @@ def _apply_image_upload(
     storage_name: str,
     thumbnail_storage_name: str,
 ) -> None:
-    """把新上传图片的元数据写到条目对象上，不提交。"""
+    """把新上传图片写成封面图（没有图片时新建一行），并镜像到条目字段，不提交。"""
 
-    memo.image_storage_name = storage_name
-    memo.image_mime_type = normalized_mime_type
-    memo.image_size_bytes = len(content)
-    memo.image_width = image.width
-    memo.image_height = image.height
-    memo.image_hash = hashlib.sha256(content).hexdigest()
-    memo.image_thumbnail_storage_name = thumbnail_storage_name
-    # 替换图片后旧的识别结果不再对应新图片，先清空等待重新识别。
-    memo.image_ocr_text = None
-    memo.image_ocr_status = "none"
-    memo.image_ocr_error = None
-    memo.image_ocr_source = None
-    memo.image_auto_tags = []
-    memo.image_ocr_updated_at = None
+    images = ensure_image_rows(session, memo)
+    cover = cover_of(images)
+    if cover is None:
+        cover = new_image_row(memo, 0)
+        cover.is_cover = True
+        memo.images.append(cover)
+    fill_image_row(
+        cover,
+        content,
+        normalized_mime_type,
+        image,
+        storage_name,
+        thumbnail_storage_name,
+    )
     # 同一张图已经识别过时直接沿用结果，不再重复调用 OCR / 视觉模型。
-    duplicate = find_image_duplicate(session, user_id, memo)
-    if duplicate is not None and duplicate.image_ocr_status == "ready":
-        memo.image_ocr_text = duplicate.image_ocr_text
-        memo.image_ocr_status = "ready"
-        memo.image_ocr_source = duplicate.image_ocr_source
-        memo.image_auto_tags = list(duplicate.image_auto_tags or [])
-        memo.image_ocr_updated_at = duplicate.image_ocr_updated_at
+    reuse_known_ocr(session, user_id, cover)
+    mirror_cover(memo)
     # 新图不能沿用旧图的模型判断，手动分类仍然保留。
     memo.resource_ai_classified_at = None
     memo.resource_ai_assessment = None
@@ -2018,6 +2060,143 @@ def _apply_image_upload(
         memo.resource_category_confidence = None
     memo.resource_ai_confirmation = None
     memo.resource_ai_confirmation_pending = False
+
+
+def _clear_image_classification(memo: Memo) -> None:
+    """图片变了，模型判断不再可靠；手动分类仍然保留。"""
+
+    memo.resource_ai_classified_at = None
+    memo.resource_ai_assessment = None
+    if memo.resource_category_source not in {"manual", "user_rule"}:
+        memo.resource_category = None
+        memo.resource_category_label = None
+        memo.resource_categories = []
+        memo.resource_category_source = None
+        memo.resource_category_status = "none"
+        memo.resource_category_confidence = None
+    memo.resource_ai_confirmation = None
+    memo.resource_ai_confirmation_pending = False
+
+
+def append_memo_image(
+    session: Session,
+    user_id: str,
+    memo_id: str,
+    expected_version: int,
+    content: bytes,
+    mime_type: str,
+    image_directory: Path,
+) -> tuple[Memo, MemoImage]:
+    """给图片收藏追加一张图片；没有图片时这张成为封面。"""
+
+    memo = get_memo(session, user_id, memo_id)
+    if memo.type != MemoType.IMAGE:
+        raise MemoTypeError("当前仅支持为图片收藏上传图片")
+    if memo.version != expected_version:
+        raise MemoVersionConflictError(memo)
+    images = ensure_image_rows(session, memo)
+    if len(images) >= MAX_IMAGES_PER_MEMO:
+        raise ImageValidationError(f"一条收藏最多 {MAX_IMAGES_PER_MEMO} 张图片")
+    normalized_mime_type = mime_type.split(";", maxsplit=1)[0].strip().lower()
+    if normalized_mime_type == "image/jpg":
+        normalized_mime_type = "image/jpeg"
+    image = _decode_image(content, normalized_mime_type)
+    thumbnail_content = _build_image_thumbnail(image)
+    image_directory.mkdir(parents=True, exist_ok=True)
+    token = _new_attachment_token()
+    storage_name = f"{memo.id}.{token}.image"
+    thumbnail_storage_name = f"{memo.id}.{token}.thumbnail.webp"
+    new_files = [
+        image_directory / storage_name,
+        image_directory / thumbnail_storage_name,
+    ]
+    try:
+        _write_attachment_file(new_files[0], content)
+        _write_attachment_file(new_files[1], thumbnail_content)
+        row = new_image_row(memo, len(images))
+        row.is_cover = not images
+        fill_image_row(
+            row, content, normalized_mime_type, image, storage_name,
+            thumbnail_storage_name,
+        )
+        memo.images.append(row)
+        reuse_known_ocr(session, user_id, row)
+        mirror_cover(memo)
+        if row.is_cover:
+            _clear_image_classification(memo)
+        _bump_memo_version_or_conflict(
+            session, user_id, memo.id, expected_version, datetime.now(UTC)
+        )
+        session.commit()
+    except BaseException as error:
+        _discard_attachment_files(new_files)
+        if not isinstance(error, MemoVersionConflictError):
+            session.rollback()
+        raise
+    session.refresh(memo)
+    return memo, row
+
+
+def delete_memo_image(
+    session: Session,
+    user_id: str,
+    memo_id: str,
+    image_id: str,
+    expected_version: int,
+    image_directory: Path,
+) -> Memo:
+    """删除一张图片；删掉封面时下一张顶上，全部删完时条目的图片字段清空。"""
+
+    memo = get_memo(session, user_id, memo_id)
+    if memo.version != expected_version:
+        raise MemoVersionConflictError(memo)
+    ensure_image_rows(session, memo)
+    row = find_image(memo, image_id)
+    was_cover = row.is_cover
+    names = image_file_names([row])
+    memo.images.remove(row)
+    mirror_cover(memo)
+    if was_cover:
+        _clear_image_classification(memo)
+    try:
+        _bump_memo_version_or_conflict(
+            session, user_id, memo.id, expected_version, datetime.now(UTC)
+        )
+        session.commit()
+    except MemoVersionConflictError:
+        raise
+    except BaseException:
+        session.rollback()
+        raise
+    _remove_replaced_attachment_files(image_directory, names, set())
+    session.refresh(memo)
+    return memo
+
+
+def reorder_memo_images(
+    session: Session,
+    user_id: str,
+    memo_id: str,
+    expected_version: int,
+    order: list[str] | None,
+    cover_id: str | None,
+) -> Memo:
+    """调整图片顺序或封面。"""
+
+    memo = get_memo(session, user_id, memo_id)
+    if memo.version != expected_version:
+        raise MemoVersionConflictError(memo)
+    images = ensure_image_rows(session, memo)
+    previous_cover = cover_of(images)
+    apply_order(memo, order, cover_id)
+    if cover_of(ordered_images(memo)) is not previous_cover:
+        _clear_image_classification(memo)
+    _bump_memo_version_or_conflict(
+        session, user_id, memo.id, expected_version, datetime.now(UTC)
+    )
+    session.commit()
+    session.refresh(memo)
+    return memo
 
 
 # 上传图片的响应头：同账号已有相同内容的图片时，值为那条图片收藏的 ID。

@@ -14,7 +14,9 @@ import com.memoisle.app.data.ImageCompressionResult
 import com.memoisle.app.data.ImageCompressor
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.MemoRepository
+import com.memoisle.app.data.SyncState
 import com.memoisle.app.data.TYPE_IMAGE
+import com.memoisle.app.data.WeeklySummary
 import com.memoisle.app.data.TYPE_RESOURCE
 import com.memoisle.app.data.imageCacheToken
 import com.memoisle.app.data.imageMemoTitleFromFileName
@@ -58,6 +60,17 @@ class MemoViewModel(
     private val repository: MemoRepository,
 ) : ViewModel() {
     val memos = repository.memos
+    val syncActivity = repository.syncActivity
+
+    // 每周回顾：打开时在线读取，不进本地缓存。
+    var weeklySummary by mutableStateOf<WeeklySummary?>(null)
+        private set
+    var isLoadingWeeklySummary by mutableStateOf(false)
+        private set
+    var weeklySummaryError by mutableStateOf<UiText?>(null)
+        private set
+    var isCancellingUploads by mutableStateOf(false)
+        private set
 
     var uiState by mutableStateOf(MemoUiState(isRefreshing = true))
         private set
@@ -140,6 +153,74 @@ class MemoViewModel(
     }
 
     fun unsyncedCount(): Int = repository.unsyncedCount()
+
+    /** 状态面板里的“立即同步”，与顶栏刷新共用一个任务，避免重复同步。 */
+    fun syncNow() = refresh()
+
+    /** 重试失败的上传；[clientIds] 为 null 时重试全部失败项。 */
+    fun retryFailed(clientIds: Collection<String>? = null) {
+        if (refreshJob?.isActive == true) {
+            return
+        }
+        val expectedUserId = repository.activeUserId() ?: return
+        refreshJob = viewModelScope.launch {
+            uiState = uiState.copy(isRefreshing = true, message = null)
+            val result = runCatching { repository.retryFailed(clientIds, expectedUserId) }
+            uiState = result.fold(
+                onSuccess = { syncResult ->
+                    uiState.copy(
+                        isRefreshing = false,
+                        message = when {
+                            syncResult.wasCancelledForUserSwitch -> null
+                            repository.memos.value.any { it.syncState == SyncState.FAILED } ->
+                                UiText.res(R.string.memo_msg_retry_partial)
+                            else -> UiText.res(R.string.memo_msg_retry_done)
+                        },
+                    )
+                },
+                onFailure = { error ->
+                    uiState.copy(
+                        isRefreshing = false,
+                        message = UiText.res(R.string.memo_msg_offline, error.toUiText()),
+                    )
+                },
+            )
+            refreshJob = null
+        }
+    }
+
+    /** 取消失败的上传：本机新建的直接删除，已上传过的恢复成服务端版本。 */
+    fun cancelFailed(clientIds: Collection<String>, onDone: () -> Unit = {}) {
+        if (clientIds.isEmpty() || isCancellingUploads) {
+            return
+        }
+        isCancellingUploads = true
+        viewModelScope.launch {
+            runCatching { repository.cancelFailed(clientIds) }
+                .onSuccess { count ->
+                    uiState = uiState.copy(message = UiText.plural(R.plurals.memo_msg_uploads_cancelled, count, count))
+                    onDone()
+                }
+                .onFailure { error ->
+                    uiState = uiState.copy(message = UiText.res(R.string.memo_msg_cancel_upload_failed, error.toUiText()))
+                }
+            isCancellingUploads = false
+        }
+    }
+
+    fun loadWeeklySummary() {
+        if (isLoadingWeeklySummary) {
+            return
+        }
+        isLoadingWeeklySummary = true
+        weeklySummaryError = null
+        viewModelScope.launch {
+            runCatching { repository.getWeeklySummary() }
+                .onSuccess { weeklySummary = it }
+                .onFailure { error -> weeklySummaryError = error.toUiText() }
+            isLoadingWeeklySummary = false
+        }
+    }
 
     fun exportUserData(uri: Uri, contentResolver: ContentResolver): Unit {
         if (uiState.isSaving || uiState.isExporting) {

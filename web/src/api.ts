@@ -37,8 +37,15 @@ import type {
   RelayItem,
   LinkHealthCenter,
   LinkHealthStatus,
+  BackupStatus,
+  DuplicateAction,
+  DuplicateGroupList,
+  DuplicateKind,
+  DuplicateResolveResult,
   Memo,
   MemoBatchAction,
+  StorageFileKind,
+  StorageUsage,
   MemoBatchResult,
   ImageDuplicateList,
   ImageOrganizationState,
@@ -1761,10 +1768,82 @@ export async function uploadMemoImage(
   file: File | Blob,
   expectedVersion: number,
 ): Promise<UploadedImage> {
+  return postImageBytes(`/memos/${memoId}/image`, file, expectedVersion);
+}
+
+/** 多图：给图片收藏追加一张；没有图片时这张成为封面。 */
+export async function appendMemoImage(
+  memoId: string,
+  file: File | Blob,
+  expectedVersion: number,
+): Promise<UploadedImage> {
+  return postImageBytes(`/memos/${memoId}/images`, file, expectedVersion);
+}
+
+export async function deleteMemoImage(
+  memoId: string,
+  imageId: string,
+  expectedVersion: number,
+): Promise<Memo> {
+  return request<Memo>(
+    `/memos/${memoId}/images/${imageId}?expected_version=${expectedVersion}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 调整图片顺序或封面，两项都可以只传一项。 */
+export async function reorderMemoImages(
+  memoId: string,
+  expectedVersion: number,
+  changes: { order?: string[]; coverId?: string },
+): Promise<Memo> {
+  return request<Memo>(`/memos/${memoId}/images/order`, {
+    method: "PUT",
+    body: JSON.stringify({
+      expected_version: expectedVersion,
+      ...(changes.order ? { order: changes.order } : {}),
+      ...(changes.coverId ? { cover_id: changes.coverId } : {}),
+    }),
+  });
+}
+
+/** 读取多图里某一张的缩略图或原图，返回对象 URL。 */
+export async function loadMemoImageItemUrl(
+  memoId: string,
+  imageId: string,
+  variant: "thumbnail" | "original" = "thumbnail",
+): Promise<string> {
+  const accessToken = getAccessToken();
+  const suffix = variant === "original" ? "" : "/thumbnail";
+  const response = await fetch(`${API_BASE_URL}/memos/${memoId}/images/${imageId}${suffix}`, {
+    headers: {
+      "X-MemoIsle-Client": "web",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearAccessToken();
+    }
+    throw new ApiError(
+      variant === "original"
+        ? t("原图读取失败（{status}）", { status: response.status })
+        : t("缩略图读取失败（{status}）", { status: response.status }),
+      response.status,
+    );
+  }
+  return URL.createObjectURL(await response.blob());
+}
+
+async function postImageBytes(
+  path: string,
+  file: File | Blob,
+  expectedVersion: number,
+): Promise<UploadedImage> {
   // 图片接口接收原始二进制，不使用 multipart。
   const accessToken = getAccessToken();
   const response = await fetch(
-    `${API_BASE_URL}/memos/${memoId}/image?expected_version=${expectedVersion}`,
+    `${API_BASE_URL}${path}?expected_version=${expectedVersion}`,
     {
       method: "POST",
       headers: {
@@ -1907,4 +1986,90 @@ export async function retryEbookJob(jobId: string): Promise<EbookJob> {
   return request<EbookJob>(`/ebooks/jobs/${jobId}/retry`, {
     method: "POST",
   });
+}
+
+// ---------------------------------------------------------------------------
+// 存储空间、重复整理、管理员备份状态
+// ---------------------------------------------------------------------------
+
+export async function getStorageUsage(options: {
+  largeMinMb?: number;
+  largeKind?: StorageFileKind;
+  largeLimit?: number;
+} = {}): Promise<StorageUsage> {
+  const params = new URLSearchParams();
+  if (options.largeMinMb !== undefined) params.set("large_min_mb", String(options.largeMinMb));
+  if (options.largeKind) params.set("large_kind", options.largeKind);
+  if (options.largeLimit !== undefined) params.set("large_limit", String(options.largeLimit));
+  const query = params.toString();
+  return request<StorageUsage>(`/storage/usage${query ? `?${query}` : ""}`);
+}
+
+export async function cleanupStorage(
+  items: { memo_id: string; expected_version: number }[],
+): Promise<{ trashed: string[]; skipped: string[] }> {
+  return request<{ trashed: string[]; skipped: string[] }>("/storage/cleanup", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
+export async function listDuplicateGroups(
+  kind?: DuplicateKind,
+  offset = 0,
+  limit = 10,
+): Promise<DuplicateGroupList> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (kind) params.set("kind", kind);
+  return request<DuplicateGroupList>(`/duplicates?${params.toString()}`);
+}
+
+export async function resolveDuplicateGroup(payload: {
+  kind: DuplicateKind;
+  key: string;
+  action: DuplicateAction;
+  keepId?: string;
+  deleteIds?: string[];
+  versions?: Record<string, number>;
+  confirm?: boolean;
+}): Promise<DuplicateResolveResult> {
+  return request<DuplicateResolveResult>("/duplicates/resolve", {
+    method: "POST",
+    body: JSON.stringify({
+      kind: payload.kind,
+      key: payload.key,
+      action: payload.action,
+      keep_id: payload.keepId ?? null,
+      delete_ids: payload.deleteIds ?? [],
+      versions: payload.versions ?? {},
+      confirm: payload.confirm ?? false,
+    }),
+  });
+}
+
+export async function clearIgnoredDuplicates(kind?: DuplicateKind): Promise<{ cleared_count: number }> {
+  return request<{ cleared_count: number }>(
+    `/duplicates/ignored${kind ? `?kind=${kind}` : ""}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function getAdminProfile(): Promise<{ is_admin: boolean }> {
+  return request<{ is_admin: boolean }>("/admin/me");
+}
+
+export async function getBackupStatus(): Promise<BackupStatus> {
+  return request<BackupStatus>("/admin/backup/status");
+}
+
+export async function runBackupNow(): Promise<BackupStatus> {
+  return request<BackupStatus>("/admin/backup/run", { method: "POST" });
+}
+
+export async function verifyLatestBackup(): Promise<BackupStatus> {
+  return request<BackupStatus>("/admin/backup/verify", { method: "POST" });
+}
+
+export async function runRestoreDrill(): Promise<BackupStatus> {
+  return request<BackupStatus>("/admin/backup/drill", { method: "POST" });
 }
