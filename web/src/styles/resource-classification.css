@@ -1,0 +1,133 @@
+/* ===== 智能分类 ===== */
+
+.resource-classification-panel {
+  margin: 12px 0 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.resource-classification-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.resource-classification-heading p,
+.resource-classification-counts {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.resource-classification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.classification-review-header-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.classification-review-dialog {
+  width: min(860px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 24px;
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.classification-review-dialog p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.classification-review-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  padding: 12px;
+}
+.classification-review-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.classification-review-dialog select,
+.classification-review-dialog input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: inherit;
+}
+.classification-review-toolbar,
+.classification-review-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+.classification-review-toolbar label:not(.classification-review-check) {
+  flex: 1 1 180px;
+}
+.classification-review-dialog .classification-review-check {
+  flex-direction: row;
+  align-items: center;
+}
+.classification-review-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.classification-review-item > input {
+  align-self: start;
+  margin-top: 4px;
+}
+.classification-review-item details {
+  margin-top: 10px;
+}
+.classification-review-dialog summary {
+  cursor: pointer;
+}
+.classification-review-skipped ul {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.resource-classification-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.resource-classification-progress progress {
+  width: 100%;
+  accent-color: var(--primary);
+}
+
+@media (max-width: 640px) {
+  .classification-review-dialog {
+      padding: 16px;
+    }
+  .classification-review-filters {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  .resource-classification-heading {
+      align-items: stretch;
+      flex-direction: column;
+    }
+}

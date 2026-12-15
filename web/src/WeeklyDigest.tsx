@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import "./styles/weekly-digest.css";
+
 import { getRandomMemo, getWeeklySummary } from "./api";
 import Icon from "./Icon";
 import type { Memo, WeeklySummary } from "./types";
