@@ -1426,6 +1426,15 @@ textarea:focus-visible {
   cursor: pointer;
   font-weight: 600;
 }
+.relay-status {
+  position: fixed;
+  right: 16px;
+  bottom: 20px;
+  z-index: 10;
+  max-width: calc(100% - 32px);
+  background: var(--surface);
+  box-shadow: 0 4px 18px var(--overlay);
+}
 .capture-footer {
   display: flex;
   align-items: center;
@@ -4908,6 +4917,9 @@ button.resource-user-tag:hover {
   /* 手机上基本用不到键盘快捷键。 */
 }
 /* 密码库 */
+.shortcut-help-button {
+  font-size: 13px;
+}
 .resource-preview-quick-access button {
   border: 0;
   background: none;
@@ -6844,6 +6856,11 @@ summary:focus-visible {
   color: var(--primary);
   text-decoration: underline;
 }
+.vault-loading {
+  padding: 32px 16px;
+  color: var(--muted);
+  text-align: center;
+}
 .ledger-panel .page-heading { margin-bottom: 0; gap: 12px; flex-wrap: wrap; }
 .ledger-panel button, .ledger-dialog button {
   min-height: var(--control-height); border: 1px solid var(--border-strong);
@@ -6902,22 +6919,4 @@ summary:focus-visible {
     .workspace {
       transition: none;
     }
-}
-
-.relay-status {
-  position: fixed;
-  right: 16px;
-  bottom: 20px;
-  z-index: 10;
-  max-width: calc(100% - 32px);
-  background: var(--surface);
-  box-shadow: 0 4px 18px var(--overlay);
-}
-.shortcut-help-button {
-  font-size: 13px;
-}
-.vault-loading {
-  padding: 32px 16px;
-  color: var(--muted);
-  text-align: center;
 }

@@ -56,13 +56,44 @@ describe("useClassificationReviewCount", () => {
     expect(container.textContent).toBe("7");
   });
 
-  it("关闭时不请求接口", async () => {
-    await act(async () => {
-      root.render(<Probe enabled={false} />);
-    });
+  it("关闭时不请求接口，也不继续轮询", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(<Probe enabled={false} />);
+      });
 
-    expect(mockedGetState).not.toHaveBeenCalled();
-    expect(container.textContent).toBe("0");
+      expect(mockedGetState).not.toHaveBeenCalled();
+
+      // 就算时间过去很久，也不该发出任何请求（其他页面用不到这个数字）。
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+
+      expect(mockedGetState).not.toHaveBeenCalled();
+      expect(container.textContent).toBe("0");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("启用时按间隔继续轮询待确认数", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(<Probe enabled />);
+      });
+      expect(mockedGetState).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(3_000);
+        await Promise.resolve();
+      });
+
+      expect(mockedGetState).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("读取失败时保持原值，不抛错", async () => {

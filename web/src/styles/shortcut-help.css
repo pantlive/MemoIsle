@@ -50,10 +50,6 @@
   align-items: center;
   gap: 2px;
 }
-.shortcut-help-section dd {
-  margin: 0;
-  font-size: 13px;
-}
 .shortcut-help-section small {
   display: block;
   margin-top: 8px;
@@ -86,6 +82,10 @@
   .shortcut-help-section dd {
       margin-bottom: 8px;
     }
+}
+.shortcut-help-section dd {
+  margin: 0;
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {

@@ -522,12 +522,14 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   // 整理工具默认不挂载（代码块按需下载）；展开过一次后就一直留着，状态不丢。
   const [classificationToolsMounted, setClassificationToolsMounted] = useState(false);
   const [classificationReviewCount, setClassificationReviewCount] = useState(0);
-  // 整理工具没挂载时（还没展开过，或已离开资料页）由这个轻量轮询供数；
+  // 整理工具没挂载时（还没展开过）由这个轻量轮询供数；
   // 工具挂载着时交给面板自己回填，避免同一个接口被两个轮询同时打。
   const classificationPanelMounted =
     classificationToolsMounted && activeType === "resource";
+  // 只在资料页轮询：这个数字只显示在资料页的「智能分类」入口上，
+  // 其他页面轮询纯属白白打后端。
   const collapsedClassificationCount = useClassificationReviewCount(
-    !classificationPanelMounted,
+    activeType === "resource" && !classificationToolsMounted,
   );
   const effectiveClassificationCount = classificationPanelMounted
     ? classificationReviewCount
