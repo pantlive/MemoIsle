@@ -19,6 +19,8 @@ import com.memoisle.app.data.ledgerTotalsQuery
 import com.memoisle.app.data.Memo
 import com.memoisle.app.data.MemoDeletion
 import com.memoisle.app.data.MemoSyncCursor
+import com.memoisle.app.data.syncChangesQuery
+import com.memoisle.app.data.syncCursorFromResponse
 import com.memoisle.app.data.RELAY_DEVICE_ANDROID
 import com.memoisle.app.data.RELAY_DEVICE_WEB
 import com.memoisle.app.data.RELAY_WAIT_SECONDS
@@ -350,28 +352,13 @@ class MemoApiClient(baseUrl: String) {
         cursor: MemoSyncCursor? = null,
         limit: Int = 100,
     ): SyncChangesResponse {
-        val query = buildString {
-            append("sync/changes?limit=$limit")
-            cursor?.let { savedCursor ->
-                append("&cursor=")
-                append(URLEncoder.encode(savedCursor.timestamp, Charsets.UTF_8.name()))
-                savedCursor.memoId?.let { memoId ->
-                    append("&cursor_id=")
-                    append(URLEncoder.encode(memoId, Charsets.UTF_8.name()))
-                }
-            }
-        }
+        val query = syncChangesQuery(cursor, limit)
         val response = execute("GET", query)
         val page = response.getJSONArray("items")
         val items = buildList {
             for (index in 0 until page.length()) {
                 add(page.getJSONObject(index).toMemo())
             }
-        }
-        val responseCursorId = if (response.isNull("cursor_id")) {
-            null
-        } else {
-            response.optString("cursor_id").ifBlank { null }
         }
         return SyncChangesResponse(
             items = items,
@@ -383,11 +370,7 @@ class MemoApiClient(baseUrl: String) {
                 }
             },
             hasMore = if (response.has("has_more")) response.getBoolean("has_more") else null,
-            cursor = MemoSyncCursor(
-                timestamp = response.getString("cursor"),
-                // 兼容尚未返回 cursor_id 的旧服务端；新服务端会返回权威值。
-                memoId = responseCursorId ?: items.lastOrNull()?.id,
-            ),
+            cursor = syncCursorFromResponse(response, items.lastOrNull()?.id),
         )
     }
 
