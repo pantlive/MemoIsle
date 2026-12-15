@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import "./styles/folder-mapping.css";
+
 import {
   getBookmarkFolderMappings,
   mapPendingBookmarkFolders,

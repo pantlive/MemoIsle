@@ -1,9 +1,19 @@
 import { t } from "./i18n";
+import {
+  MeetingAudioUnavailableError,
+  supportsMeetingAudio,
+} from "./meetingAudioSupport";
+
 // 会议录音：把麦克风和自己电脑播放的声音（对方说话）混成一路再交给 MediaRecorder。
 //
 // 网页本身拿不到会议客户端（腾讯会议、Zoom、飞书等）的内部音频，
 // 只能用浏览器的「共享屏幕并包含系统音频」把系统输出抓进来。
 // 这条路在 Windows + Chrome 下可用；Linux / macOS 的 Chrome 只能抓浏览器标签页的音频。
+
+export {
+  MeetingAudioUnavailableError,
+  supportsMeetingAudio,
+} from "./meetingAudioSupport";
 
 export interface MeetingCapture {
   /** 麦克风与系统音频混音后的单路音轨，直接交给 MediaRecorder。 */
@@ -16,16 +26,6 @@ export interface MeetingCapture {
   stop(): void;
   /** 用户在浏览器工具栏点了「停止共享」时触发。 */
   onSystemAudioEnded?: () => void;
-}
-
-export class MeetingAudioUnavailableError extends Error {}
-
-/** 浏览器是否具备抓取系统音频的基础能力。 */
-export function supportsMeetingAudio(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    typeof navigator.mediaDevices?.getDisplayMedia === "function"
-  );
 }
 
 type AudioContextConstructor = typeof AudioContext;

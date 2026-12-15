@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import "./styles/resource-preview.css";
+
 import Icon from "./Icon";
 import ResourceClassificationInsight from "./ResourceClassificationInsight";
 import type { Memo, MemoType } from "./types";

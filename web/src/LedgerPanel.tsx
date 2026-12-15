@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import "./styles/ledger.css";
+
 import {
   ApiError, createLedgerEntry, deleteLedgerEntry, getLedgerDaily, getLedgerSummary, getLedgerTotals,
   listLedgerCategories, listLedgerEntries, listLedgerTags, quickCreateLedgerEntry, recognizeLedgerImage,

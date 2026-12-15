@@ -6,9 +6,9 @@ import {
   type ReactNode,
 } from "react";
 
-import App from "./App";
 import BrandLogo from "./BrandLogo";
 import Icon from "./Icon";
+import { lazyComponent } from "./lazyComponent";
 import {
   ApiError,
   androidDownloadUrl,
@@ -29,8 +29,35 @@ import {
   verifyEmailToken,
 } from "./api";
 import type { AuthProvidersResponse, AuthUser } from "./types";
-import { t } from "./i18n";
+import { t, type MessageKey } from "./i18n";
 import { useI18n } from "./I18nProvider";
+
+/** 登录页与工作台加载中共用的品牌卡片。 */
+function AuthLoadingCard({ text }: { text: MessageKey }): ReactNode {
+  // 卡片可能在模块加载时就创建，翻译放在渲染时取，切换语言才跟得上。
+  const { t } = useI18n();
+  return (
+    <main className="auth-screen">
+      <section className="auth-card auth-loading">
+        <div className="auth-brand" aria-label="MemoIsle">
+          <BrandLogo className="auth-brand-mark" />
+          <span className="auth-brand-name">MemoIsle</span>
+        </div>
+        <div className="auth-heading">
+          <h1>MemoIsle</h1>
+          <p>{t(text)}</p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+// 工作台代码块很大，登录页先不下载它，登录成功后再边取用户信息边预取。
+// 占位用登录页同一张卡片：加载期间界面不空着。
+const App = lazyComponent(
+  () => import("./App"),
+  <AuthLoadingCard text="正在打开资料库…" />,
+);
 
 type AuthStatus = "loading" | "anonymous" | "authenticated";
 type EmailAuthMode = "login" | "register" | "forgot" | "reset";
@@ -150,6 +177,9 @@ export default function AuthGate(): ReactNode {
         return;
       }
       setAccessToken(token);
+      // 拿到令牌就说明会进工作台：一边取用户信息一边把工作台代码块下载好，
+      // 免得等用户信息回来后才开始下载，白白多等一个来回。
+      void App.preload().catch(() => undefined);
       try {
         const currentUser = await getAuthUser();
         if (!active) {
@@ -190,6 +220,7 @@ export default function AuthGate(): ReactNode {
       setAccessToken(session.access_token);
       setUser(session.user);
       setStatus("authenticated");
+      void App.preload().catch(() => undefined);
     } catch (loginError) {
       setError(describeAuthError(loginError));
     } finally {
@@ -240,6 +271,7 @@ export default function AuthGate(): ReactNode {
           setAccessToken(session.access_token);
           setUser(session.user);
           setStatus("authenticated");
+          void App.preload().catch(() => undefined);
         } else if (emailAuthMode === "register") {
           await registerWithEmail(
             email.trim(),
@@ -344,20 +376,7 @@ export default function AuthGate(): ReactNode {
   }, [loadProviders]);
 
   if (status === "loading") {
-    return (
-      <main className="auth-screen">
-        <section className="auth-card auth-loading">
-          <div className="auth-brand" aria-label="MemoIsle">
-            <BrandLogo className="auth-brand-mark" />
-            <span className="auth-brand-name">MemoIsle</span>
-          </div>
-          <div className="auth-heading">
-            <h1>MemoIsle</h1>
-            <p>{t("正在检查登录状态…")}</p>
-          </div>
-        </section>
-      </main>
-    );
+    return <AuthLoadingCard text="正在检查登录状态…" />;
   }
 
   if (status === "authenticated" && user) {

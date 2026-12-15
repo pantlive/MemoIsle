@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 
+import "./styles/template.css";
+
 import {
   createResourceCategory,
   createResourceCategoryRule,

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 
+import "./styles/vault.css";
+
 import {
   ApiError,
   confirmVaultTotp,
