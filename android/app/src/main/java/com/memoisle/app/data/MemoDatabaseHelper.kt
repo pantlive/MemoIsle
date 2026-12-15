@@ -78,15 +78,7 @@ class MemoDatabaseHelper(context: Context) :
         )
         database.execSQL("CREATE INDEX index_memo_updated ON memo(updated_at DESC)")
         database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
-        database.execSQL(
-            """
-            CREATE TABLE sync_state (
-                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
-                cursor TEXT NOT NULL,
-                cursor_id TEXT
-            )
-            """.trimIndent(),
-        )
+        database.execSQL(CREATE_SYNC_STATE_SQL)
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -224,6 +216,13 @@ class MemoDatabaseHelper(context: Context) :
         if (oldVersion < 16) {
             // 删除通知按 remote_id 批量匹配；只加索引，不清游标、不动已有数据。
             database.execSQL(CREATE_REMOTE_ID_INDEX_SQL)
+        }
+        if (oldVersion < 17) {
+            // 增量同步改用服务端变更序号；时间游标可能已越过未提交的写入而漏数据。
+            // 重建游标表即清空旧游标，下次同步走一次全量校准；本地 PENDING/FAILED/
+            // CONFLICT 草稿由 upsertRemote 和全量清理规则保留。
+            database.execSQL("DROP TABLE IF EXISTS sync_state")
+            database.execSQL(CREATE_SYNC_STATE_SQL)
         }
     }
 
@@ -478,7 +477,7 @@ class MemoDatabaseHelper(context: Context) :
     fun loadSyncCursor(): MemoSyncCursor? {
         return readableDatabase.query(
             TABLE_SYNC_STATE,
-            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID),
+            arrayOf(COLUMN_CURSOR, COLUMN_CURSOR_ID, COLUMN_CHANGE_SEQ),
             "$COLUMN_STATE_ID = ?",
             arrayOf(SYNC_STATE_ID.toString()),
             null,
@@ -488,17 +487,16 @@ class MemoDatabaseHelper(context: Context) :
             if (!cursor.moveToFirst()) {
                 return null
             }
+            val timestampIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR)
             val cursorIdIndex = cursor.getColumnIndexOrThrow(COLUMN_CURSOR_ID)
-            MemoSyncCursor(
-                timestamp = cursor.getString(
-                    cursor.getColumnIndexOrThrow(COLUMN_CURSOR),
-                ),
-                memoId = if (cursor.isNull(cursorIdIndex)) {
-                    null
-                } else {
-                    cursor.getString(cursorIdIndex)
-                },
+            val changeSeqIndex = cursor.getColumnIndexOrThrow(COLUMN_CHANGE_SEQ)
+            val syncCursor = MemoSyncCursor(
+                timestamp = cursor.getString(timestampIndex).takeUnless { cursor.isNull(timestampIndex) },
+                memoId = cursor.getString(cursorIdIndex).takeUnless { cursor.isNull(cursorIdIndex) },
+                changeSeq = cursor.getLong(changeSeqIndex).takeUnless { cursor.isNull(changeSeqIndex) },
             )
+            // 既没有序号也没有时间的行不可用，当作没有游标重新全量同步。
+            syncCursor.takeIf { it.changeSeq != null || it.timestamp != null }
         }
     }
 
@@ -506,12 +504,9 @@ class MemoDatabaseHelper(context: Context) :
     fun saveSyncCursor(syncCursor: MemoSyncCursor): Unit {
         val values = ContentValues().apply {
             put(COLUMN_STATE_ID, SYNC_STATE_ID)
-            put(COLUMN_CURSOR, syncCursor.timestamp)
-            if (syncCursor.memoId == null) {
-                putNull(COLUMN_CURSOR_ID)
-            } else {
-                put(COLUMN_CURSOR_ID, syncCursor.memoId)
-            }
+            syncCursor.timestamp?.let { put(COLUMN_CURSOR, it) } ?: putNull(COLUMN_CURSOR)
+            syncCursor.memoId?.let { put(COLUMN_CURSOR_ID, it) } ?: putNull(COLUMN_CURSOR_ID)
+            syncCursor.changeSeq?.let { put(COLUMN_CHANGE_SEQ, it) } ?: putNull(COLUMN_CHANGE_SEQ)
         }
         writableDatabase.insertWithOnConflict(
             TABLE_SYNC_STATE,
@@ -757,7 +752,15 @@ class MemoDatabaseHelper(context: Context) :
 
     private companion object {
         const val DATABASE_NAME = "memoisle.db"
-        const val DATABASE_VERSION = 16
+        const val DATABASE_VERSION = 17
+        const val CREATE_SYNC_STATE_SQL = """
+            CREATE TABLE sync_state (
+                state_id INTEGER PRIMARY KEY CHECK (state_id = 1),
+                cursor TEXT,
+                cursor_id TEXT,
+                change_seq INTEGER
+            )
+        """
         const val CREATE_REMOTE_ID_INDEX_SQL =
             "CREATE INDEX IF NOT EXISTS index_memo_remote_id ON memo(remote_id)"
         const val TABLE_MEMO = "memo"
@@ -765,6 +768,7 @@ class MemoDatabaseHelper(context: Context) :
         const val COLUMN_STATE_ID = "state_id"
         const val COLUMN_CURSOR = "cursor"
         const val COLUMN_CURSOR_ID = "cursor_id"
+        const val COLUMN_CHANGE_SEQ = "change_seq"
         const val SYNC_STATE_ID = 1
         const val COLUMN_CLIENT_ID = "client_id"
         const val COLUMN_REMOTE_ID = "remote_id"

@@ -1009,4 +1009,7 @@ class SyncResponse(BaseModel):
     cursor_id: UUID | None = None
     deleted_items: list[MemoDeletionRead] = Field(default_factory=list)
     has_more: bool = False
+    # 序号模式（请求带 change_seq）才返回；客户端下次原样带回。
+    change_seq: int | None = None
+    change_seq_id: UUID | None = None
 

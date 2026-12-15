@@ -1097,12 +1097,6 @@ def _create_indexes() -> None:
         unique=False,
     )
     _create_index(
-        "ix_memo_user_status_deleted",
-        "memo",
-        ["user_id", "status", "deleted_at"],
-        unique=False,
-    )
-    _create_index(
         "ix_memo_user_type_updated",
         "memo",
         ["user_id", "type", "updated_at", "id"],
