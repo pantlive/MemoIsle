@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from app import service
+from app import service, trash_service
 from app.models import Memo, MemoDeletion
 from app.service import (
     _delete_trash_snapshots,
@@ -162,7 +162,7 @@ def test_batches_delete_all_files_and_notifications(
 ) -> None:
     """批大小小于过期条数时也能全部删除，附件和删除通知一一对应。"""
 
-    monkeypatch.setattr(service, "TRASH_PURGE_BATCH_SIZE", 2)
+    monkeypatch.setattr(trash_service, "TRASH_PURGE_BATCH_SIZE", 2)
     audio_directory, image_directory = directories
     expired = _seed(
         client, [CUTOFF - timedelta(days=1)] * 5, image_directory=image_directory
@@ -258,7 +258,7 @@ def test_empty_trash_beyond_batch_size(
 ) -> None:
     """清空回收站超过批大小也能全部删除，不影响其他状态和其他用户。"""
 
-    monkeypatch.setattr(service, "TRASH_PURGE_BATCH_SIZE", 2)
+    monkeypatch.setattr(trash_service, "TRASH_PURGE_BATCH_SIZE", 2)
     trashed = _seed(client, [NOW] * 5)
     active = _seed(client, [None], status="active")
     other = _seed(

@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { randomUUID, webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { storeBackground } from "../scripts/build-store-package.mjs";
 
+const extensionDirectory = fileURLToPath(new URL("..", import.meta.url));
 const backgroundSource = await readFile(
   new URL("../background.js", import.meta.url),
+  "utf8",
+);
+const configSource = await readFile(
+  new URL("../lib/config.js", import.meta.url),
   "utf8",
 );
 const contentSource = await readFile(
@@ -39,6 +47,7 @@ function createHarness({
   historySearch,
   fetchImpl,
   backgroundScript = backgroundSource,
+  scriptOverrides = {},
   storedConfig = {},
   storedWebContext = null,
   storedAccessToken = "test-access-token",
@@ -408,32 +417,39 @@ function createHarness({
     },
   };
 
-  vm.runInContext(
-    backgroundScript,
-    vm.createContext({
-      URL,
-      AbortController,
-      chrome,
-      console,
-      crypto: { randomUUID, subtle: webcrypto.subtle },
-      // vm 上下文没有全局 TextEncoder，指纹计算依赖它。
-      TextEncoder,
-      fetch: resolvedFetch,
-      clearTimeout,
-      // 后台的重试计时器不能拖住测试进程：服务端一直失败时扩展会持续重试，
-      // 真实浏览器里后台会被回收，测试进程里没有这个机制。unref 不影响按时触发。
-      setTimeout: (callback, delay, ...rest) => {
-        const timer = setTimeout(callback, delay, ...rest);
-        timer.unref?.();
-        return timer;
-      },
-      Blob,
-      // 默认不提供压缩 API，便于覆盖「无法压缩」的降级路径。
-      createImageBitmap,
-      OffscreenCanvas,
-    }),
-    { filename: "background.js" },
-  );
+  let context;
+  const sandbox = {
+    URL,
+    AbortController,
+    chrome,
+    console,
+    crypto: { randomUUID, subtle: webcrypto.subtle },
+    // vm 上下文没有全局 TextEncoder，指纹计算依赖它。
+    TextEncoder,
+    fetch: resolvedFetch,
+    clearTimeout,
+    // 后台的重试计时器不能拖住测试进程：服务端一直失败时扩展会持续重试，
+    // 真实浏览器里后台会被回收，测试进程里没有这个机制。unref 不影响按时触发。
+    setTimeout: (callback, delay, ...rest) => {
+      const timer = setTimeout(callback, delay, ...rest);
+      timer.unref?.();
+      return timer;
+    },
+    Blob,
+    // 默认不提供压缩 API，便于覆盖「无法压缩」的降级路径。
+    createImageBitmap,
+    OffscreenCanvas,
+    importScripts(...paths) {
+      for (const scriptPath of paths) {
+        const source = Object.hasOwn(scriptOverrides, scriptPath)
+          ? scriptOverrides[scriptPath]
+          : readFileSync(resolve(extensionDirectory, scriptPath), "utf8");
+        vm.runInContext(source, context, { filename: scriptPath });
+      }
+    },
+  };
+  context = vm.createContext(sandbox);
+  vm.runInContext(backgroundScript, context, { filename: "background.js" });
 
   return { calls, listeners, localStore, alarms, idle };
 }
@@ -508,7 +524,7 @@ test("扩展清单申请通知权限并声明图标资源", () => {
 });
 
 test("扩展清单只在本地 MemoIsle 页面接收登录凭证", () => {
-  // 端口范围要与 background.js 的 LOCAL_WEB_PORTS 保持一致。
+  // 端口范围要与 lib/config.js 的 LOCAL_WEB_PORTS 保持一致。
   const expectedMatches = [];
   for (const host of ["localhost", "127.0.0.1"]) {
     for (const port of [5173, 5174, 5175, 5176, 5177, 5178]) {
@@ -527,9 +543,11 @@ test("扩展清单只在本地 MemoIsle 页面接收登录凭证", () => {
 test("正式包从网站接收登录凭证并把同步请求发送到 VPS", async () => {
   const origin = "https://memo.17115859.xyz:9443";
   const harness = createHarness({
-    backgroundScript: storeBackground(
-      backgroundSource, new URL(origin), new URL(`${origin}/api/v1`),
-    ),
+    scriptOverrides: {
+      "lib/config.js": storeBackground(
+        configSource, new URL(origin), new URL(`${origin}/api/v1`),
+      ),
+    },
     storedAccessToken: null,
     storedWebContext: {
       webBaseUrl: "http://localhost:5174",
@@ -561,9 +579,11 @@ test("正式包不接受其他网站或其他端口发来的登录凭证", async
     "http://localhost:5173",
   ]) {
     const harness = createHarness({
-      backgroundScript: storeBackground(
-        backgroundSource, new URL(origin), new URL(`${origin}/api/v1`),
-      ),
+      scriptOverrides: {
+        "lib/config.js": storeBackground(
+          configSource, new URL(origin), new URL(`${origin}/api/v1`),
+        ),
+      },
       storedAccessToken: null,
     });
     const response = await new Promise((resolve) => {

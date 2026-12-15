@@ -14,6 +14,11 @@ const RUNTIME_FILES = [
   "manifest.json",
   "background.js",
   "content.js",
+  "lib/config.js",
+  "lib/api.js",
+  "lib/history-sync.js",
+  "lib/bookmark-sync.js",
+  "lib/image-capture.js",
   "icons/icon16.png",
   "icons/icon32.png",
   "icons/icon48.png",
@@ -60,7 +65,7 @@ export function storeBackground(source, webUrl, apiUrl) {
   let result = source;
   for (const [pattern, replacement] of replacements) {
     if (!pattern.test(result)) {
-      throw new Error(`background.js 里找不到默认地址 ${pattern}，请同步更新打包脚本。`);
+      throw new Error(`lib/config.js 里找不到默认地址 ${pattern}，请同步更新打包脚本。`);
     }
     result = result.replace(pattern, replacement);
   }
@@ -141,7 +146,7 @@ export async function buildStorePackage({ web, api, out }) {
     let data = await readFile(new URL(name, EXTENSION_DIRECTORY));
     if (name === "manifest.json") {
       data = Buffer.from(`${JSON.stringify(storeManifest(manifest, webUrl, apiUrl), null, 2)}\n`);
-    } else if (name === "background.js") {
+    } else if (name === "lib/config.js") {
       data = Buffer.from(storeBackground(data.toString("utf8"), webUrl, apiUrl));
     }
     entries.push({ name, data });

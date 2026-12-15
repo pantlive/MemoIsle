@@ -13,7 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from app import service
+from app import attachment_service, service
 from app.models import Memo
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -167,7 +167,7 @@ def test_thumbnail_failure_does_not_touch_original(
     def broken_thumbnail(_image: Image.Image) -> bytes:
         raise RuntimeError("模拟缩略图生成失败")
 
-    monkeypatch.setattr(service, "_build_image_thumbnail", broken_thumbnail)
+    monkeypatch.setattr(attachment_service, "_build_image_thumbnail", broken_thumbnail)
     with _session(client) as session, pytest.raises(RuntimeError):
         service.attach_image(
             session,
@@ -447,7 +447,7 @@ def test_orphan_cleanup_runner_is_throttled(
     settings = client.app.state.settings
     settings.audio_directory.mkdir(parents=True, exist_ok=True)
     old = time.time() - 2 * 60 * 60
-    monkeypatch.setattr(service, "_last_attachment_orphan_cleanup", None)
+    monkeypatch.setattr(attachment_service, "_last_attachment_orphan_cleanup", None)
 
     def orphan(name: str) -> Path:
         path = settings.audio_directory / name
