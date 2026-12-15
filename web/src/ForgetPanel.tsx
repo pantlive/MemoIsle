@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import "./styles/forget.css";
+
 import {
   ApiError,
   createForgetItem,

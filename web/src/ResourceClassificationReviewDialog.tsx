@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import "./styles/resource-classification.css";
+
 import {
   confirmResourceClassificationReviews,
   getResourceCategories,

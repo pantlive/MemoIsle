@@ -439,6 +439,7 @@ export const en = {
   "验证码已发送，请查收邮箱（10 分钟内有效）。": "Code sent. Check your email (valid for 10 minutes).",
   "如果邮箱尚未验证，验证链接已发送。": "If the email isn't verified yet, a verification link has been sent.",
   "正在检查登录状态…": "Checking sign-in status…",
+  "正在打开资料库…": "Opening your library…",
   "密码已修改，请使用新密码重新登录。": "Password changed. Sign in again with your new password.",
   "欢迎回到 MemoIsle": "Welcome back to MemoIsle",
   "凭邀请码注册": "Sign up with an invite code",

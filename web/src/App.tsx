@@ -10,20 +10,13 @@ import {
 
 import BrandLogo from "./BrandLogo";
 import Icon, { type IconName } from "./Icon";
-import CategoryGenerator from "./CategoryGenerator";
-import ResourceClassificationPanel from "./ResourceClassificationPanel";
 import ResourceClassificationInsight from "./ResourceClassificationInsight";
 import DataMenu from "./DataMenu";
 import MemoBatchToolbar from "./MemoBatchToolbar";
 import { ResourceLinkGlyph } from "./ResourceIcon";
 import { normalizeWebUrl, sourceHost } from "./webUrl";
-import {
-  MeetingAudioUnavailableError,
-  startMeetingCapture,
-  supportsMeetingAudio,
-  type MeetingCapture,
-} from "./meetingAudio";
-import ResourcePreviewDialog, { type ResourceEditChanges } from "./ResourcePreviewDialog";
+import type { MeetingCapture } from "./meetingAudio";
+import { MeetingAudioUnavailableError, supportsMeetingAudio } from "./meetingAudioSupport";
 import { categoryDepth } from "./categoryTree";
 import {
   applyTheme,
@@ -35,13 +28,14 @@ import {
 import { readSidebarCollapsed, saveSidebarCollapsed } from "./sidebarPreference";
 import { parseClipboardWord } from "./clipboardWord";
 import { pendingHealthIssueCount } from "./linkHealth";
-import ReviewPanel, { type ReviewQueueFilter } from "./ReviewPanel";
+import type { ReviewQueueFilter } from "./ReviewPanel";
 import QuickAccess from "./QuickAccess";
 import { lockVaultSession } from "./vaultSession";
 import { saveVaultReminderCount, useVaultReminderCount } from "./vaultReminderBadge";
+import { useClassificationReviewCount } from "./classificationBadge";
+import { onIdle } from "./idlePreload";
 import { useRelayWatcher } from "./relayWatcher";
 import SpeechPronunciation from "./SpeechPronunciation";
-import WordDictionaryPreview from "./WordDictionaryPreview";
 import WordPronunciation from "./WordPronunciation";
 import {
   extractCaptureUrl,
@@ -153,13 +147,13 @@ import {
   headingDateFormatter,
   isCaptureType,
   navigation,
+  type NavigationItem,
   type ResourceViewMode,
   timeFormatter,
   viewCopy,
 } from "./workspaceViews";
 import { visibleInterval } from "./visibleInterval";
 import { createLevelStore } from "./levelStore";
-import VoiceLevelMeter from "./VoiceLevelMeter";
 import {
   type AppRoute,
   isStandaloneView,
@@ -167,10 +161,7 @@ import {
   readAppRoute,
   writeAppRoute,
 } from "./appRoute";
-import {
-  compressImageIfNeeded,
-  describeImageCompression,
-} from "./imageCompression";
+import type { ResourceEditChanges } from "./ResourcePreviewDialog";
 import type {
   AuthUser,
   BrowserCaptureContext,
@@ -212,6 +203,55 @@ const ForgetPanel = lazyComponent(() => import("./ForgetPanel"), <LazyLoadingSta
 const CategoryTemplatePanel = lazyComponent(() => import("./CategoryTemplatePanel"));
 const ImageOrganizationPanel = lazyComponent(() => import("./ImageOrganizationPanel"));
 const WeeklyDigest = lazyComponent(() => import("./WeeklyDigest"));
+// 切到对应视图才需要的组件，同样不进首屏包。
+const ReviewPanel = lazyComponent(() => import("./ReviewPanel"));
+const ResourcePreviewDialog = lazyComponent(() => import("./ResourcePreviewDialog"));
+const WordDictionaryPreview = lazyComponent(() => import("./WordDictionaryPreview"));
+const VoiceLevelMeter = lazyComponent(() => import("./VoiceLevelMeter"));
+// 分类生成器默认折叠着显示，等这块代码块下载好再渲染出来。
+const CategoryGenerator = lazyComponent(() => import("./CategoryGenerator"));
+// 「智能分类」整理工具：第一次展开才挂载，展开过就一直留着。
+const ResourceClassificationPanel = lazyComponent(() => import("./ResourceClassificationPanel"));
+
+/** 悬停或聚焦「智能分类」入口时，先把整理工具的代码块下载好。 */
+function preloadClassificationTools(): void {
+  void ResourceClassificationPanel.preload().catch(() => undefined);
+}
+
+/**
+ * 导航项对应的代码块预取。
+ *
+ * 鼠标悬停或键盘聚焦到某个入口时就把那块代码下载好，点击时就不用等。
+ */
+function preloadNavigationTarget(
+  action: NavigationItem["action"],
+  view: NavigationItem["view"],
+): void {
+  // 预取失败不影响正常使用，忽略即可。
+  const ignore = (): void => undefined;
+  if (action === "vault") {
+    void VaultPanel.preload().catch(ignore);
+  } else if (action === "ledger") {
+    void LedgerPanel.preload().catch(ignore);
+  } else if (action === "relay") {
+    void RelayPanel.preload().catch(ignore);
+  } else if (action === "forget") {
+    void ForgetPanel.preload().catch(ignore);
+  } else if (action === "history") {
+    void BrowserHistoryDialog.preload().catch(ignore);
+  } else if (action === "health") {
+    void LinkHealthDialog.preload().catch(ignore);
+  } else if (action === "settings") {
+    void ModelSettingsDialog.preload().catch(ignore);
+  } else if (view === "review") {
+    void ReviewPanel.preload().catch(ignore);
+    void WeeklyDigest.preload().catch(ignore);
+  } else if (view === "resource") {
+    void CategoryTemplatePanel.preload().catch(ignore);
+  } else if (view === "image") {
+    void ImageOrganizationPanel.preload().catch(ignore);
+  }
+}
 
 type LoadState = "loading" | "ready" | "error";
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -479,7 +519,21 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const previewReturnIdRef = useRef<string[] | null>(null);
   const resourceListKeyRef = useRef<(event: KeyboardEvent) => boolean>(() => false);
   const [classificationToolsOpen, setClassificationToolsOpen] = useState(false);
+  // 整理工具默认不挂载（代码块按需下载）；展开过一次后就一直留着，状态不丢。
+  const [classificationToolsMounted, setClassificationToolsMounted] = useState(false);
   const [classificationReviewCount, setClassificationReviewCount] = useState(0);
+  // 整理工具没挂载时（还没展开过）由这个轻量轮询供数；
+  // 工具挂载着时交给面板自己回填，避免同一个接口被两个轮询同时打。
+  const classificationPanelMounted =
+    classificationToolsMounted && activeType === "resource";
+  // 只在资料页轮询：这个数字只显示在资料页的「智能分类」入口上，
+  // 其他页面轮询纯属白白打后端。
+  const collapsedClassificationCount = useClassificationReviewCount(
+    activeType === "resource" && !classificationToolsMounted,
+  );
+  const effectiveClassificationCount = classificationPanelMounted
+    ? classificationReviewCount
+    : collapsedClassificationCount;
   const [editorTitle, setEditorTitle] = useState("");
   const [editorBody, setEditorBody] = useState("");
   const [editorPhonetic, setEditorPhonetic] = useState("");
@@ -1486,6 +1540,13 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   useEffect(() => {
     void refreshMemoCounts();
   }, [refreshMemoCounts]);
+
+  // 首屏渲染完后有空时，先把常用的回顾面板和资料预览对话框下载好，
+  // 用户点开时就不用等。预取失败不影响正常使用。
+  useEffect(() => onIdle(() => {
+    void ReviewPanel.preload().catch(() => undefined);
+    void ResourcePreviewDialog.preload().catch(() => undefined);
+  }), []);
 
   useEffect(() => {
     if (activeType === "resource") {
@@ -3359,6 +3420,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       let stream = microphoneStream;
       let meetingCapture: MeetingCapture | null = null;
       if (meetingMode) {
+        // 会议混音的实现只有真要录会议声音时才下载。
+        const { startMeetingCapture } = await import("./meetingAudio");
         try {
           meetingCapture = await startMeetingCapture(microphoneStream);
         } catch (error) {
@@ -3701,6 +3764,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       throw new Error(t("仅支持 PNG、JPEG、WebP 或 GIF 图片"));
     }
     // 超过服务端限制（20 MB / 12000 像素 / 5000 万像素）时先压缩再上传。
+    // 压缩实现按需下载：只有真的要传图时才拉这块代码。
+    const { compressImageIfNeeded, describeImageCompression } =
+      await import("./imageCompression");
     const prepared = await compressImageIfNeeded(file, declaredMime);
     const uploadMime = prepared.compressed ? prepared.newType : declaredMime;
     const uploadFile =
@@ -3946,6 +4012,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setReplaceImageBusy(true);
     setMessage("");
     try {
+      const { compressImageIfNeeded, describeImageCompression } =
+        await import("./imageCompression");
       const prepared = await compressImageIfNeeded(file, declaredMime);
       const uploadMime = prepared.compressed ? prepared.newType : declaredMime;
       const uploadFile =
@@ -4148,6 +4216,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                     setBrowserHistoryOpen(true);
                   }
                 }}
+                onMouseEnter={() => preloadNavigationTarget(item.action, item.view)}
+                onFocus={() => preloadNavigationTarget(item.action, item.view)}
                 title={enabled ? item.label : t("将在后续里程碑开放")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -4967,9 +5037,15 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
                   type="button"
                   aria-expanded={classificationToolsOpen}
                   aria-controls="classification-tools"
-                  onClick={() => setClassificationToolsOpen((open) => !open)}
+                  onClick={() => {
+                    // 第一次展开才挂载整理工具，顺带把它的代码块下载好。
+                    setClassificationToolsMounted(true);
+                    setClassificationToolsOpen((open) => !open);
+                  }}
+                  onMouseEnter={preloadClassificationTools}
+                  onFocus={preloadClassificationTools}
                 >
-                  <Icon name="idea" size={16} />{t(" 智能分类")}{classificationReviewCount > 0 ? t(" · 待确认 {classificationReviewCount}", { classificationReviewCount }) : ""}
+                  <Icon name="idea" size={16} />{t(" 智能分类")}{effectiveClassificationCount > 0 ? t(" · 待确认 {classificationReviewCount}", { classificationReviewCount: effectiveClassificationCount }) : ""}
                 </button>
               </span>
             </div>
@@ -4991,8 +5067,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
             </section>
           )}
 
-          {/* 折叠时保持挂载，后台分类进度与待确认数仍会刷新。 */}
-          {activeType === "resource" && (
+          {/* 第一次展开才挂载；之后折叠时保持挂载，后台分类进度与待确认数仍会刷新。 */}
+          {classificationPanelMounted && (
             <div id="classification-tools" hidden={!classificationToolsOpen}>
               <ResourceClassificationPanel
                 onChanged={() => {

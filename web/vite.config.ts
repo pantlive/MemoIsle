@@ -13,6 +13,23 @@ export default defineConfig({
     // 测试固定中文界面，见 src/__tests__/setup.ts。
     setupFiles: ["src/__tests__/setup.ts"],
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // 把 React 运行时单独拆成 vendor 块：它几乎不变，单独缓存后
+        // 业务代码更新时用户不必重新下载这一大块。
+        manualChunks(id: string) {
+          if (id.includes("node_modules/react-dom/")) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules/react/") || id.includes("node_modules/scheduler/")) {
+            return "vendor-react";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

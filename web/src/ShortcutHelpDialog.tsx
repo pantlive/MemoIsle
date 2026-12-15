@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+
+import "./styles/shortcut-help.css";
 import Icon from "./Icon";
 import { t } from "./i18n";
 import { useI18n } from "./I18nProvider";

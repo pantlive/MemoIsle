@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from "react";
 
+import "./styles/relay.css";
+
 import {
   ApiError, discardRelayItem, downloadRelayItem, previewRelayItem, sendRelayFile, sendRelayText,
 } from "./api";
