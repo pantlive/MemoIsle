@@ -553,30 +553,21 @@ async function captureImage(info, tab) {
 
 async function showImageCaptureResult(title, compression, version, memoId) {
   // 复用页面收藏的通知与撤销状态，撤销按钮可继续删除刚上传的图片资料。
+  const notificationId = nextCaptureNotificationId();
   lastCapturedMemo = {
     id: memoId,
     version,
     deduplicated: false,
+    notificationId,
   };
   const reminder = describeImageCompression(compression);
   const message = reminder ? `${title}。${reminder}` : title;
-  try {
-    await new Promise((resolve) => {
-      chrome.notifications.create(
-        CAPTURE_NOTIFICATION_ID,
-        {
-          type: "basic",
-          iconUrl: chrome.runtime.getURL("icons/icon128.png"),
-          title: "已收藏图片到 MemoIsle",
-          message: message.slice(0, MAX_IMAGE_NOTICE_LENGTH),
-          buttons: [{ title: "撤销" }, { title: "查看资料" }],
-        },
-        resolve,
-      );
-    });
-  } catch {
-    // 忽略通知异常，不影响收藏结果。
-  }
-  await setCaptureBadge("✓");
-  setTimeout(() => void setCaptureBadge(""), 3_000);
+  await setCaptureBadge("✓", 3_000);
+  await createCaptureNotification(notificationId, {
+    type: "basic",
+    iconUrl: chrome.runtime.getURL("icons/icon128.png"),
+    title: "已收藏图片到 MemoIsle",
+    message: message.slice(0, MAX_IMAGE_NOTICE_LENGTH),
+    buttons: [{ title: "撤销" }, { title: "查看资料" }],
+  });
 }
