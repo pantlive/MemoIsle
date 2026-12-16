@@ -50,16 +50,11 @@ class InstallResultReceiver : BroadcastReceiver() {
             if (confirm != null) {
                 // 后台不能直接拉起确认界面：把系统确认 Intent 放进通知，由用户点开。
                 // 不能 abandon：会话还要等用户确认，完成后才会把本应用登记为安装来源。
-                AppUpdateScheduler.notifyInstallReady(
-                    context = appContext,
-                    versionCode = versionCode,
-                    versionName = versionName,
-                    confirmIntent = confirm,
-                )
+                notifyOrPrompt(preferences, appContext, versionCode, versionName, confirm)
                 return
             }
             abandonSession(appContext, sessionId)
-            AppUpdateScheduler.notifyInstallReady(appContext, versionCode, versionName)
+            notifyOrPrompt(preferences, appContext, versionCode, versionName)
             return
         }
 
@@ -67,7 +62,25 @@ class InstallResultReceiver : BroadcastReceiver() {
         if (versionCode > 0) {
             preferences.recordSilentInstallFailure(versionCode, reason)
         }
-        AppUpdateScheduler.notifyInstallReady(appContext, versionCode, versionName)
+        notifyOrPrompt(preferences, appContext, versionCode, versionName)
+    }
+
+    private fun notifyOrPrompt(
+        preferences: UpdatePreferences,
+        context: Context,
+        versionCode: Int,
+        versionName: String,
+        confirmIntent: Intent? = null,
+    ) {
+        val posted = AppUpdateScheduler.notifyInstallReady(
+            context = context,
+            versionCode = versionCode,
+            versionName = versionName,
+            confirmIntent = confirmIntent,
+        )
+        if (!posted && versionCode > 0) {
+            preferences.markForegroundPromptNeeded(versionCode)
+        }
     }
 
     private fun confirmIntent(intent: Intent): Intent? {

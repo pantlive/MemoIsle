@@ -1,17 +1,23 @@
 package com.memoisle.app
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +115,23 @@ class MainActivity : ComponentActivity() {
             val updateState by updateViewModel.uiState.collectAsState()
             val context = LocalContext.current
             val uriHandler = LocalUriHandler.current
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { }
+            val requestUpdateNotifications: (Boolean) -> Unit = { force ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val prefs = UpdatePreferences(this@MainActivity)
+                    if (force || !prefs.updateNotificationPermissionAsked) {
+                        prefs.updateNotificationPermissionAsked = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
             if (authState.status == AuthStatus.AUTHENTICATED) {
                 DisposableEffect(authState.user?.id) {
                     // 传输轮询跟随 Activity，离开传输页也能收消息。
@@ -155,6 +178,11 @@ class MainActivity : ComponentActivity() {
                     updateState.downloadedFile?.let(::installUpdate)
                 }
             }
+            LaunchedEffect(updateState.showDialog) {
+                if (updateState.showDialog) {
+                    requestUpdateNotifications(false)
+                }
+            }
             MemoIsleTheme(mode = themePreference.mode, accent = themePreference.accent) {
                 when (authState.status) {
                     AuthStatus.AUTHENTICATED -> MemoHomeScreen(
@@ -175,6 +203,9 @@ class MainActivity : ComponentActivity() {
                         onAutoUpdateChange = { enabled ->
                             autoUpdateEnabled = enabled
                             AppUpdateScheduler.setEnabled(this@MainActivity, enabled)
+                            if (enabled) {
+                                requestUpdateNotifications(true)
+                            }
                         },
                         onUpdateMessageShown = updateViewModel::messageShown,
                         languagePreference = languagePreference,

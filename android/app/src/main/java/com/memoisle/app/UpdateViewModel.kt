@@ -6,8 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.memoisle.app.data.AndroidRelease
-import com.memoisle.app.data.shouldAutoCheck
 import com.memoisle.app.data.shouldPromptRelease
+import com.memoisle.app.data.shouldRunForegroundAutoCheck
 import com.memoisle.app.ui.UiText
 import com.memoisle.app.update.AppUpdater
 import com.memoisle.app.update.UpdateVerificationException
@@ -78,7 +78,14 @@ class UpdateViewModel(
     /** 登录后调用；距上次检查不足 24 小时、或正在处理更新时什么都不做。 */
     fun autoCheck(nowMs: Long = System.currentTimeMillis()) {
         if (_uiState.value.phase != UpdatePhase.IDLE) return
-        if (!shouldAutoCheck(preferences.lastCheckedAtMs, nowMs)) return
+        if (!shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = preferences.lastCheckedAtMs,
+                nowMs = nowMs,
+                needsForegroundPrompt = preferences.needsForegroundPrompt,
+            )
+        ) {
+            return
+        }
         check(manual = false, checkedAtMs = nowMs)
     }
 
@@ -115,6 +122,7 @@ class UpdateViewModel(
                     manual = manual,
                 )
             ) {
+                preferences.markForegroundPromptShown(release.versionCode)
                 val existing = updater.downloadedApk(release)
                 _uiState.value = if (existing != null) {
                     UpdateUiState(
@@ -128,6 +136,7 @@ class UpdateViewModel(
                     UpdateUiState(phase = UpdatePhase.AVAILABLE, release = release)
                 }
             } else {
+                preferences.clearForegroundPrompt()
                 _uiState.value = if (manual) {
                     UpdateUiState(
                         phase = UpdatePhase.UP_TO_DATE,
@@ -202,6 +211,7 @@ class UpdateViewModel(
 
     /** 「稍后」：关闭对话框，正在下载就取消（临时文件随之删除）。 */
     fun dismiss() {
+        _uiState.value.release?.versionCode?.let { preferences.markForegroundPromptShown(it) }
         downloadJob?.cancel()
         _uiState.value = UpdateUiState()
     }
@@ -210,6 +220,7 @@ class UpdateViewModel(
     fun ignoreRelease() {
         _uiState.value.release?.let { release ->
             preferences.ignoredVersionCode = release.versionCode
+            preferences.markForegroundPromptShown(release.versionCode)
             if (preferences.pendingSilentVersionCode == release.versionCode) {
                 preferences.clearPendingSilent()
             }
@@ -277,6 +288,48 @@ class UpdatePreferences(context: Context) {
             if (value.isNullOrBlank()) remove(KEY_FAILED_SILENT_REASON) else putString(KEY_FAILED_SILENT_REASON, value)
         }
 
+    var needsForegroundPrompt: Boolean
+        get() = preferences.getBoolean(KEY_NEEDS_FOREGROUND_PROMPT, false)
+        set(value) = preferences.edit { putBoolean(KEY_NEEDS_FOREGROUND_PROMPT, value) }
+
+    var foregroundPromptedVersionCode: Int?
+        get() = preferences.getInt(KEY_FOREGROUND_PROMPTED_VERSION, 0).takeIf { it > 0 }
+        set(value) = preferences.edit {
+            if (value == null) remove(KEY_FOREGROUND_PROMPTED_VERSION) else putInt(KEY_FOREGROUND_PROMPTED_VERSION, value)
+        }
+
+    var updateNotificationPermissionAsked: Boolean
+        get() = preferences.getBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, false)
+        set(value) = preferences.edit { putBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, value) }
+
+    /** 通知没发出去时记下，让下次前台 autoCheck 绕过 24 小时间隔。同一版本已弹过窗则不再记。 */
+    fun markForegroundPromptNeeded(versionCode: Int) {
+        if (versionCode <= 0 || foregroundPromptedVersionCode == versionCode) return
+        preferences.edit {
+            putBoolean(KEY_NEEDS_FOREGROUND_PROMPT, true)
+            putInt(KEY_FOREGROUND_PROMPT_VERSION, versionCode)
+        }
+    }
+
+    fun markForegroundPromptShown(versionCode: Int) {
+        if (versionCode <= 0) {
+            clearForegroundPrompt()
+            return
+        }
+        preferences.edit {
+            putBoolean(KEY_NEEDS_FOREGROUND_PROMPT, false)
+            putInt(KEY_FOREGROUND_PROMPTED_VERSION, versionCode)
+            remove(KEY_FOREGROUND_PROMPT_VERSION)
+        }
+    }
+
+    fun clearForegroundPrompt() {
+        preferences.edit {
+            putBoolean(KEY_NEEDS_FOREGROUND_PROMPT, false)
+            remove(KEY_FOREGROUND_PROMPT_VERSION)
+        }
+    }
+
     fun recordSilentInstallFailure(versionCode: Int, reason: String) {
         preferences.edit {
             putInt(KEY_FAILED_SILENT_VERSION, versionCode)
@@ -299,6 +352,9 @@ class UpdatePreferences(context: Context) {
             remove(KEY_PENDING_SILENT_NAME)
             remove(KEY_FAILED_SILENT_VERSION)
             remove(KEY_FAILED_SILENT_REASON)
+            putBoolean(KEY_NEEDS_FOREGROUND_PROMPT, false)
+            remove(KEY_FOREGROUND_PROMPT_VERSION)
+            remove(KEY_FOREGROUND_PROMPTED_VERSION)
         }
     }
 
@@ -311,5 +367,9 @@ class UpdatePreferences(context: Context) {
         const val KEY_PENDING_SILENT_NAME = "pending_silent_name"
         const val KEY_FAILED_SILENT_VERSION = "failed_silent_version"
         const val KEY_FAILED_SILENT_REASON = "failed_silent_reason"
+        const val KEY_NEEDS_FOREGROUND_PROMPT = "needs_foreground_prompt"
+        const val KEY_FOREGROUND_PROMPT_VERSION = "foreground_prompt_version"
+        const val KEY_FOREGROUND_PROMPTED_VERSION = "foreground_prompted_version"
+        const val KEY_NOTIFICATION_PERMISSION_ASKED = "notification_permission_asked"
     }
 }

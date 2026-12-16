@@ -13,6 +13,8 @@ import com.memoisle.app.data.AndroidRelease
 import com.memoisle.app.data.InstallMode
 import com.memoisle.app.data.decideInstallMode
 import com.memoisle.app.data.shouldBackgroundDownload
+import com.memoisle.app.data.shouldRequestForegroundPrompt
+import com.memoisle.app.data.shouldSuppressForegroundAutoCheck
 import com.memoisle.app.data.updateApkFileName
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -48,7 +50,6 @@ class AppUpdateWorker(
         } catch (_: Exception) {
             return Result.retry()
         }
-        preferences.lastCheckedAtMs = System.currentTimeMillis()
         if (release == null) return Result.success()
         if (!shouldBackgroundDownload(
                 release = release,
@@ -125,29 +126,47 @@ class AppUpdateWorker(
                     )
                     // 会话已提交，避免退到后台时再入队一次把等待确认的会话 abandon 掉。
                     preferences.clearPendingSilent()
+                    if (shouldSuppressForegroundAutoCheck(mode)) {
+                        preferences.lastCheckedAtMs = System.currentTimeMillis()
+                    }
                 } catch (_: Exception) {
                     preferences.recordSilentInstallFailure(release.versionCode, "commit_failed")
-                    AppUpdateScheduler.notifyInstallReady(
-                        applicationContext,
-                        release.versionCode,
-                        release.versionName,
-                    )
+                    rememberNotifyOutcome(preferences, release, InstallMode.NOTIFY)
                 }
             }
             InstallMode.DEFER_UNTIL_BACKGROUND -> {
                 preferences.pendingSilentVersionCode = release.versionCode
                 preferences.pendingSilentVersionName = release.versionName
+                rememberNotifyOutcome(preferences, release, mode, notificationPosted = false)
             }
             InstallMode.NOTIFY -> {
                 preferences.clearPendingSilent()
-                AppUpdateScheduler.notifyInstallReady(
-                    applicationContext,
-                    release.versionCode,
-                    release.versionName,
-                )
+                rememberNotifyOutcome(preferences, release, mode)
             }
         }
         return Result.success()
+    }
+
+    private fun rememberNotifyOutcome(
+        preferences: UpdatePreferences,
+        release: AndroidRelease,
+        mode: InstallMode,
+        notificationPosted: Boolean? = null,
+    ) {
+        val posted = notificationPosted ?: AppUpdateScheduler.notifyInstallReady(
+            applicationContext,
+            release.versionCode,
+            release.versionName,
+        )
+        if (shouldRequestForegroundPrompt(
+                mode = mode,
+                notificationPosted = posted,
+                alreadyPromptedVersionCode = preferences.foregroundPromptedVersionCode,
+                releaseVersionCode = release.versionCode,
+            )
+        ) {
+            preferences.markForegroundPromptNeeded(release.versionCode)
+        }
     }
 
     private fun resolveInstallMode(

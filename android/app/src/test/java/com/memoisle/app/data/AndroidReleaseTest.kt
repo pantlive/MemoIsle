@@ -158,4 +158,81 @@ class AndroidReleaseTest {
             decideInstallMode(31, own, own, canRequestInstalls = true, autoUpdateEnabled = false, appInForeground = true),
         )
     }
+
+    @Test
+    fun notifyModeDoesNotSuppressForegroundAutoCheck() {
+        assertFalse(shouldSuppressForegroundAutoCheck(InstallMode.NOTIFY))
+        assertFalse(shouldSuppressForegroundAutoCheck(InstallMode.DEFER_UNTIL_BACKGROUND))
+        assertTrue(shouldSuppressForegroundAutoCheck(InstallMode.SILENT))
+    }
+
+    @Test
+    fun notifyWithoutPostedNotificationKeepsForegroundPrompt() {
+        assertTrue(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = true,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = 6,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertTrue(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.DEFER_UNTIL_BACKGROUND,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.SILENT,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+    }
+
+    @Test
+    fun foregroundAutoCheckBypassesIntervalWhenNotifyFailed() {
+        val now = 10L * UPDATE_AUTO_CHECK_INTERVAL_MS
+        assertFalse(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = now - 1_000,
+                nowMs = now,
+                needsForegroundPrompt = false,
+            ),
+        )
+        assertTrue(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = now - 1_000,
+                nowMs = now,
+                needsForegroundPrompt = true,
+            ),
+        )
+        assertTrue(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = 0,
+                nowMs = now,
+                needsForegroundPrompt = false,
+            ),
+        )
+    }
 }

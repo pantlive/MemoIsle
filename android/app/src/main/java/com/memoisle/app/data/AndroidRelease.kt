@@ -134,3 +134,37 @@ fun decideInstallMode(
     if (!canSilent) return InstallMode.NOTIFY
     return if (appInForeground) InstallMode.DEFER_UNTIL_BACKGROUND else InstallMode.SILENT
 }
+
+/**
+ * 后台检查是否可以推迟前台 autoCheck。
+ * NOTIFY / 等退到后台再装时不能推迟：没通知权限时用户必须还能看到原来的更新弹窗。
+ * 只有已经提交静默安装时才占用 24 小时额度。
+ */
+fun shouldSuppressForegroundAutoCheck(mode: InstallMode): Boolean =
+    mode == InstallMode.SILENT
+
+/**
+ * 通知没发出去、或应用还在前台等退后台再装时，下次前台 autoCheck 应绕过 24 小时间隔。
+ * 同一版本已经弹过窗则不再强制，避免冷启动 Worker 反复打断「稍后」。
+ */
+fun shouldRequestForegroundPrompt(
+    mode: InstallMode,
+    notificationPosted: Boolean,
+    alreadyPromptedVersionCode: Int?,
+    releaseVersionCode: Int,
+): Boolean {
+    if (alreadyPromptedVersionCode == releaseVersionCode) return false
+    return when (mode) {
+        InstallMode.SILENT -> false
+        InstallMode.DEFER_UNTIL_BACKGROUND -> true
+        InstallMode.NOTIFY -> !notificationPosted
+    }
+}
+
+/** 有待前台提示的版本时，即使距上次检查不足 24 小时也要再跑 autoCheck。 */
+fun shouldRunForegroundAutoCheck(
+    lastCheckedAtMs: Long,
+    nowMs: Long,
+    needsForegroundPrompt: Boolean,
+    intervalMs: Long = UPDATE_AUTO_CHECK_INTERVAL_MS,
+): Boolean = needsForegroundPrompt || shouldAutoCheck(lastCheckedAtMs, nowMs, intervalMs)

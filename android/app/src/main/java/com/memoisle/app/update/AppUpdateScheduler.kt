@@ -126,13 +126,14 @@ object AppUpdateScheduler {
         )
     }
 
+    /** @return 通知是否真正发出。没有 POST_NOTIFICATIONS 或系统拒绝时返回 false。 */
     fun notifyInstallReady(
         context: Context,
         versionCode: Int,
         versionName: String,
         confirmIntent: Intent? = null,
-    ) {
-        if (!canPostNotifications(context)) return
+    ): Boolean {
+        if (!canPostNotifications(context)) return false
         ensureChannel(context)
         val label = versionName.ifBlank { versionCode.takeIf { it > 0 }?.let { "v$it" }.orEmpty() }
         val contentIntent = confirmIntent?.apply {
@@ -162,10 +163,11 @@ object AppUpdateScheduler {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_READY, notification)
+            true
         } catch (_: SecurityException) {
-            // 检查之后权限被撤：静默跳过。
+            false
         }
     }
 
