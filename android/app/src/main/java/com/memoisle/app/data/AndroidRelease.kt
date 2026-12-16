@@ -87,3 +87,50 @@ fun isStaleUpdateFile(fileName: String, currentVersionCode: Int): Boolean {
     val versionCode = updateApkVersionCode(fileName) ?: return true
     return versionCode <= currentVersionCode
 }
+
+/**
+ * 是否在后台自动下载。开关关闭、计费网络、不是新版本、或用户已忽略该版本时都不下载。
+ */
+fun shouldBackgroundDownload(
+    release: AndroidRelease,
+    currentVersionCode: Int,
+    ignoredVersionCode: Int?,
+    autoUpdateEnabled: Boolean,
+    unmeteredNetwork: Boolean,
+): Boolean {
+    if (!autoUpdateEnabled || !unmeteredNetwork) return false
+    return shouldPromptRelease(release, currentVersionCode, ignoredVersionCode, manual = false)
+}
+
+/** PackageInstaller 免确认安装要求 Android 12（API 31）。 */
+const val MIN_SDK_SILENT_INSTALL = 31
+
+/** 后台安装方式：免确认、等到退到后台、或发通知让用户确认。 */
+enum class InstallMode {
+    SILENT,
+    DEFER_UNTIL_BACKGROUND,
+    NOTIFY,
+}
+
+/**
+ * 是否走免确认静默安装。
+ *
+ * 同时满足 sdk≥31、安装来源等于本包名、已允许安装未知应用、开关开启时才可以静默；
+ * 这些条件满足但应用还在前台时，返回 [InstallMode.DEFER_UNTIL_BACKGROUND]，避免安装过程杀掉前台进程。
+ */
+fun decideInstallMode(
+    sdkInt: Int,
+    installerPackage: String?,
+    ownPackage: String,
+    canRequestInstalls: Boolean,
+    autoUpdateEnabled: Boolean,
+    appInForeground: Boolean,
+): InstallMode {
+    val canSilent = sdkInt >= MIN_SDK_SILENT_INSTALL &&
+        !installerPackage.isNullOrEmpty() &&
+        installerPackage == ownPackage &&
+        canRequestInstalls &&
+        autoUpdateEnabled
+    if (!canSilent) return InstallMode.NOTIFY
+    return if (appInForeground) InstallMode.DEFER_UNTIL_BACKGROUND else InstallMode.SILENT
+}

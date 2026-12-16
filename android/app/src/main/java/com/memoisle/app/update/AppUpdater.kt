@@ -20,14 +20,17 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 下载的安装包与服务端公布的大小或 SHA-256 对不上。 */
 class UpdateVerificationException(override val text: UiText) : IOException(text.toString()), HasUiText
 
 /**
- * 下载、校验并交给系统安装器安装新版 APK。
- * 普通应用不能静默安装，最后一步总是由用户在系统安装界面确认。
+ * 下载、校验并安装新版 APK。
+ * 前台仍通过系统 ACTION_VIEW 安装界面；后台在满足条件时用 PackageInstaller 免确认安装。
+ * 界面下载和 WorkManager 共用同一把锁，避免两个入口同时写同一个文件。
  */
 class AppUpdater(
     context: Context,
@@ -45,11 +48,29 @@ class AppUpdater(
 
     /** 删掉下载到一半的临时文件和不比本机新的旧更新包。 */
     suspend fun cleanup() = withContext(Dispatchers.IO) {
-        updateDirectory.listFiles()?.forEach { file ->
-            if (isStaleUpdateFile(file.name, currentVersionCode)) {
-                file.delete()
+        ioMutex.withLock {
+            updateDirectory.listFiles()?.forEach { file ->
+                if (isStaleUpdateFile(file.name, currentVersionCode)) {
+                    file.delete()
+                }
             }
         }
+    }
+
+    /**
+     * 已校验过的同版本安装包。文件不存在，或大小 / SHA-256 对不上时返回 null。
+     */
+    suspend fun downloadedApk(release: AndroidRelease): File? = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            verifiedTarget(release)
+        }
+    }
+
+    /** 按 versionCode 取已落盘的安装包；不校验哈希，给通知点击等路径用。 */
+    fun downloadedApk(versionCode: Int): File? {
+        if (versionCode <= 0) return null
+        val target = File(updateDirectory, updateApkFileName(versionCode))
+        return target.takeIf { it.isFile }
     }
 
     /**
@@ -60,32 +81,43 @@ class AppUpdater(
         release: AndroidRelease,
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        updateDirectory.mkdirs()
+        ioMutex.withLock {
+            updateDirectory.mkdirs()
+            val target = File(updateDirectory, updateApkFileName(release.versionCode))
+            val existing = verifiedTarget(release)
+            if (existing != null) {
+                onProgress(release.size, release.size)
+                return@withLock existing
+            }
+            target.delete()
+            val partial = File(updateDirectory, "${target.name}.part")
+            val downloadContext = coroutineContext
+            try {
+                api.downloadApk(partial.toPath()) { downloaded, total ->
+                    downloadContext.ensureActive()
+                    onProgress(downloaded, if (total > 0) total else release.size)
+                }
+                downloadContext.ensureActive()
+                if (partial.length() != release.size) {
+                    throw UpdateVerificationException(UiText.res(R.string.update_error_size_mismatch))
+                }
+                if (sha256(partial) != release.sha256) {
+                    throw UpdateVerificationException(UiText.res(R.string.update_error_checksum))
+                }
+                Files.move(partial.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                target
+            } finally {
+                partial.delete()
+            }
+        }
+    }
+
+    private fun verifiedTarget(release: AndroidRelease): File? {
         val target = File(updateDirectory, updateApkFileName(release.versionCode))
         if (target.isFile && target.length() == release.size && sha256(target) == release.sha256) {
-            onProgress(release.size, release.size)
-            return@withContext target
+            return target
         }
-        target.delete()
-        val partial = File(updateDirectory, "${target.name}.part")
-        val downloadContext = coroutineContext
-        try {
-            api.downloadApk(partial.toPath()) { downloaded, total ->
-                downloadContext.ensureActive()
-                onProgress(downloaded, if (total > 0) total else release.size)
-            }
-            downloadContext.ensureActive()
-            if (partial.length() != release.size) {
-                throw UpdateVerificationException(UiText.res(R.string.update_error_size_mismatch))
-            }
-            if (sha256(partial) != release.sha256) {
-                throw UpdateVerificationException(UiText.res(R.string.update_error_checksum))
-            }
-            Files.move(partial.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            target
-        } finally {
-            partial.delete()
-        }
+        return null
     }
 
     /** Android 8 起要用户单独允许本应用安装未知来源应用。 */
@@ -123,6 +155,8 @@ class AppUpdater(
     }
 
     companion object {
+        private val ioMutex = Mutex()
+
         /** 与 res/xml/update_file_paths.xml 中开放的目录一致。 */
         const val UPDATE_DIRECTORY = "updates"
 

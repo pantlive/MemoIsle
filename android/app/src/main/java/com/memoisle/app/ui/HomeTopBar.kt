@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Badge
@@ -27,6 +28,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.memoisle.app.R
 import com.memoisle.app.data.SyncStatusSummary
 
-/** 顶栏右侧：收件箱（带待整理数）、同步，以及收纳回收站、检查更新、导出和退出的菜单。 */
+/** 顶栏右侧：收件箱（带待整理数）、同步，以及收纳回收站、检查更新、自动更新、导出和退出的菜单。 */
 @Composable
 internal fun TopBarActions(
     inboxCount: Int,
@@ -58,6 +61,8 @@ internal fun TopBarActions(
     onShowTrash: () -> Unit,
     onShowRelay: () -> Unit,
     onCheckUpdate: () -> Unit,
+    autoUpdateEnabled: Boolean,
+    onAutoUpdateChange: (Boolean) -> Unit,
     onShowLanguage: () -> Unit,
     onShowTheme: () -> Unit,
     onExport: () -> Unit,
@@ -138,6 +143,18 @@ internal fun TopBarActions(
                     menuOpen = false
                     onCheckUpdate()
                 },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.home_auto_update)) },
+                leadingIcon = { Icon(Icons.Outlined.CloudDownload, contentDescription = null) },
+                trailingIcon = {
+                    Switch(
+                        checked = autoUpdateEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(checkedTrackColor = DeepTeal),
+                    )
+                },
+                onClick = { onAutoUpdateChange(!autoUpdateEnabled) },
             )
             DropdownMenuItem(
                 text = { Text(if (isExporting) stringResource(R.string.home_exporting) else stringResource(R.string.home_export)) },

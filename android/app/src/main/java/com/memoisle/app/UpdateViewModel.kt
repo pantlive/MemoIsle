@@ -57,7 +57,8 @@ data class UpdateUiState(
 
 /**
  * 检查与下载安卓端新版本。自动检查每 24 小时最多一次，静默失败；
- * 手动检查总会给出结果。下载完成后由界面调用 [AppUpdater.installIntent] 打开系统安装器。
+ * 手动检查总会给出结果。已后台下载的包会直接进入已下载状态。
+ * 前台安装仍由界面调用 [AppUpdater.installIntent] 打开系统安装器。
  */
 class UpdateViewModel(
     private val updater: AppUpdater,
@@ -107,19 +108,34 @@ class UpdateViewModel(
             }
             // 请求成功（包括服务端还没发布）才算检查过，手动检查也会推迟下一次自动检查。
             preferences.lastCheckedAtMs = checkedAtMs
-            val prompt = release != null && shouldPromptRelease(
-                release = release,
-                currentVersionCode = updater.currentVersionCode,
-                ignoredVersionCode = preferences.ignoredVersionCode,
-                manual = manual,
-            )
-            _uiState.value = when {
-                prompt -> UpdateUiState(phase = UpdatePhase.AVAILABLE, release = release)
-                manual -> UpdateUiState(
-                    phase = UpdatePhase.UP_TO_DATE,
-                    message = UiText.res(R.string.update_msg_up_to_date, updater.currentVersionName),
+            if (release != null && shouldPromptRelease(
+                    release = release,
+                    currentVersionCode = updater.currentVersionCode,
+                    ignoredVersionCode = preferences.ignoredVersionCode,
+                    manual = manual,
                 )
-                else -> UpdateUiState()
+            ) {
+                val existing = updater.downloadedApk(release)
+                _uiState.value = if (existing != null) {
+                    UpdateUiState(
+                        phase = UpdatePhase.DOWNLOADED,
+                        release = release,
+                        progress = 1f,
+                        downloadedFile = existing,
+                        installRequested = false,
+                    )
+                } else {
+                    UpdateUiState(phase = UpdatePhase.AVAILABLE, release = release)
+                }
+            } else {
+                _uiState.value = if (manual) {
+                    UpdateUiState(
+                        phase = UpdatePhase.UP_TO_DATE,
+                        message = UiText.res(R.string.update_msg_up_to_date, updater.currentVersionName),
+                    )
+                } else {
+                    UpdateUiState()
+                }
             }
         }
     }
@@ -192,7 +208,12 @@ class UpdateViewModel(
 
     /** 「忽略此版本」：之后自动检查不再提示这个 versionCode，手动检查仍会提示。 */
     fun ignoreRelease() {
-        _uiState.value.release?.let { preferences.ignoredVersionCode = it.versionCode }
+        _uiState.value.release?.let { release ->
+            preferences.ignoredVersionCode = release.versionCode
+            if (preferences.pendingSilentVersionCode == release.versionCode) {
+                preferences.clearPendingSilent()
+            }
+        }
         dismiss()
     }
 
@@ -213,9 +234,9 @@ class UpdateViewModel(
     }
 }
 
-/** 自动检查时间和忽略的版本只存本机，退出登录也保留。 */
+/** 自动检查时间、忽略版本和自动更新开关只存本机，退出登录也保留。 */
 class UpdatePreferences(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     var lastCheckedAtMs: Long
         get() = preferences.getLong(KEY_LAST_CHECKED_AT, 0L)
@@ -227,9 +248,68 @@ class UpdatePreferences(context: Context) {
             if (value == null) remove(KEY_IGNORED_VERSION_CODE) else putInt(KEY_IGNORED_VERSION_CODE, value)
         }
 
+    /** 「自动更新」：同时控制后台下载和静默安装，默认开启。 */
+    var autoUpdateEnabled: Boolean
+        get() = preferences.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = preferences.edit { putBoolean(KEY_AUTO_UPDATE, value) }
+
+    var pendingSilentVersionCode: Int?
+        get() = preferences.getInt(KEY_PENDING_SILENT_VERSION, 0).takeIf { it > 0 }
+        set(value) = preferences.edit {
+            if (value == null) remove(KEY_PENDING_SILENT_VERSION) else putInt(KEY_PENDING_SILENT_VERSION, value)
+        }
+
+    var pendingSilentVersionName: String?
+        get() = preferences.getString(KEY_PENDING_SILENT_NAME, null)
+        set(value) = preferences.edit {
+            if (value.isNullOrBlank()) remove(KEY_PENDING_SILENT_NAME) else putString(KEY_PENDING_SILENT_NAME, value)
+        }
+
+    var failedSilentVersionCode: Int?
+        get() = preferences.getInt(KEY_FAILED_SILENT_VERSION, 0).takeIf { it > 0 }
+        set(value) = preferences.edit {
+            if (value == null) remove(KEY_FAILED_SILENT_VERSION) else putInt(KEY_FAILED_SILENT_VERSION, value)
+        }
+
+    var failedSilentReason: String?
+        get() = preferences.getString(KEY_FAILED_SILENT_REASON, null)
+        set(value) = preferences.edit {
+            if (value.isNullOrBlank()) remove(KEY_FAILED_SILENT_REASON) else putString(KEY_FAILED_SILENT_REASON, value)
+        }
+
+    fun recordSilentInstallFailure(versionCode: Int, reason: String) {
+        preferences.edit {
+            putInt(KEY_FAILED_SILENT_VERSION, versionCode)
+            putString(KEY_FAILED_SILENT_REASON, reason)
+            remove(KEY_PENDING_SILENT_VERSION)
+            remove(KEY_PENDING_SILENT_NAME)
+        }
+    }
+
+    fun clearPendingSilent() {
+        preferences.edit {
+            remove(KEY_PENDING_SILENT_VERSION)
+            remove(KEY_PENDING_SILENT_NAME)
+        }
+    }
+
+    fun onPackageReplaced() {
+        preferences.edit {
+            remove(KEY_PENDING_SILENT_VERSION)
+            remove(KEY_PENDING_SILENT_NAME)
+            remove(KEY_FAILED_SILENT_VERSION)
+            remove(KEY_FAILED_SILENT_REASON)
+        }
+    }
+
     private companion object {
         const val PREFERENCES_NAME = "memoisle_updates"
         const val KEY_LAST_CHECKED_AT = "last_checked_at"
         const val KEY_IGNORED_VERSION_CODE = "ignored_version_code"
+        const val KEY_AUTO_UPDATE = "auto_update_enabled"
+        const val KEY_PENDING_SILENT_VERSION = "pending_silent_version"
+        const val KEY_PENDING_SILENT_NAME = "pending_silent_name"
+        const val KEY_FAILED_SILENT_VERSION = "failed_silent_version"
+        const val KEY_FAILED_SILENT_REASON = "failed_silent_reason"
     }
 }

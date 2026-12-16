@@ -399,6 +399,13 @@
     <string name="update_update">Update</string>
     <string name="update_ignore_version">Skip this version</string>
     <string name="update_later">Later</string>
+    <string name="update_channel_name">App updates</string>
+    <string name="update_channel_description">Download and install new versions of MemoIsle</string>
+    <string name="update_ready_notification_title">Update ready</string>
+    <string name="update_ready_notification_text">Tap to install %1$s</string>
+    <string name="update_ready_notification_text_generic">Tap to install</string>
+    <string name="update_installed_notification_title">Updated</string>
+    <string name="update_installed_notification_text">Updated to %1$s</string>
 
     <!-- 31_components -->
     <string name="kind_word">Word</string>
@@ -664,6 +671,7 @@
     <string name="home_more_actions">More actions</string>
     <string name="home_checking">Checking…</string>
     <string name="home_check_update">Check for updates</string>
+    <string name="home_auto_update">Auto-update</string>
     <string name="home_exporting">Exporting…</string>
     <string name="home_export">Export data</string>
     <string name="home_logout">Sign out</string>

@@ -2,12 +2,16 @@ package com.memoisle.app
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.memoisle.app.data.AuthTokenStore
 import com.memoisle.app.data.MemoDatabaseHelper
 import com.memoisle.app.data.MemoRepository
 import com.memoisle.app.data.PendingImageStore
 import com.memoisle.app.network.MemoApiClient
 import com.memoisle.app.sync.MemoSyncScheduler
+import com.memoisle.app.update.AppUpdateScheduler
 
 class MemoIsleApplication : Application() {
     lateinit var repository: MemoRepository
@@ -50,5 +54,15 @@ class MemoIsleApplication : Application() {
         if (!tokenStore.loadToken().isNullOrBlank() && !tokenStore.loadUserId().isNullOrBlank()) {
             MemoSyncScheduler.schedule(applicationContext)
         }
+        if (!BuildConfig.DEBUG) {
+            AppUpdateScheduler.schedule(applicationContext)
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) {
+                    AppUpdateScheduler.enqueueSilentInstallIfPending(this)
+                }
+            },
+        )
     }
 }
