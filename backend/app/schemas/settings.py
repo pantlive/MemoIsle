@@ -100,4 +100,3 @@ class ModelConnectionResult(BaseModel):
     provider: ModelProvider
     model: str
     message: str
-

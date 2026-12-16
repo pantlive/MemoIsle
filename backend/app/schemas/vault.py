@@ -228,5 +228,3 @@ class VaultUnlockFailureReport(BaseModel):
     """上报主密码错误后是否发出了报警邮件。"""
 
     sent: bool
-
-

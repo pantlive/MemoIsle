@@ -160,4 +160,3 @@ class LinkHealthAction(StrEnum):
     UPDATE_URL = "update_url"
     UPDATE_METADATA = "update_metadata"
     DELETE = "delete"
-

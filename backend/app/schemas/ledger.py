@@ -308,5 +308,3 @@ class LedgerQuickCreate(BaseModel):
         """与流水日期同样的年份范围。"""
 
         return _ledger_date_in_range(value)
-
-

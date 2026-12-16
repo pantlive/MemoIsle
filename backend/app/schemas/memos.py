@@ -1064,4 +1064,3 @@ class SyncResponse(BaseModel):
     # 序号模式（请求带 change_seq）才返回；客户端下次原样带回。
     change_seq: int | None = None
     change_seq_id: UUID | None = None
-

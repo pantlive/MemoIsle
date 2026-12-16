@@ -637,4 +637,3 @@ class BrowserHistorySettingsUpdate(BaseModel):
     """更新是否允许搜索更久的历史。"""
 
     extended_search_enabled: bool
-

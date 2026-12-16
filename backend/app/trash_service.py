@@ -298,4 +298,3 @@ def run_trash_purge(database_url: str, settings: Settings) -> int:
             )
     finally:
         database.dispose()
-

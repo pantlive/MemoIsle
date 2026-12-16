@@ -284,4 +284,3 @@ class AuthActionResponse(BaseModel):
     """认证辅助操作的通用结果。"""
 
     status: str = "ok"
-
