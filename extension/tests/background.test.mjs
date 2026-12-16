@@ -55,7 +55,10 @@ function createHarness({
   idleState = "active",
   // 传入上一个后台实例的本地存储，模拟后台被回收后重新唤醒。
   sharedLocalStore = null,
-  notificationResult = "memoisle-capture-result",
+  notificationResult,
+  notificationError = null,
+  toastInjectionError = false,
+  storageSyncError = null,
   selectedText = "",
   createImageBitmap,
   OffscreenCanvas,
@@ -191,7 +194,15 @@ function createHarness({
     },
     scripting: {
       async executeScript(details) {
-        calls.scriptExecutions.push(jsonValue({ target: details.target }));
+        const kind = details.args?.[0] || "selection";
+        calls.scriptExecutions.push({
+          target: jsonValue(details.target),
+          kind,
+          args: jsonValue(details.args ?? []),
+        });
+        if (kind !== "selection" && toastInjectionError) {
+          throw new Error("page script injection failed");
+        }
         return [{ result: selectedText }];
       },
     },
@@ -271,6 +282,9 @@ function createHarness({
     storage: {
       sync: {
         async get(keys) {
+          if (storageSyncError) {
+            throw storageSyncError;
+          }
           if (Array.isArray(keys)) {
             const result = {};
             for (const key of keys) {
@@ -363,7 +377,11 @@ function createHarness({
     notifications: {
       create(id, options, callback) {
         calls.notificationsCreated.push({ id, options: jsonValue(options) });
-        callback(notificationResult);
+        chrome.runtime.lastError = notificationError
+          ? { message: String(notificationError) }
+          : null;
+        callback(notificationError ? "" : (notificationResult ?? id));
+        chrome.runtime.lastError = null;
       },
       clear(id) {
         calls.notificationsCleared.push(id);
@@ -492,7 +510,7 @@ test("安装时注册最小化的网页与图片右键菜单", () => {
 });
 
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.1");
+  assert.equal(manifest.version, "0.5.2");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -956,7 +974,7 @@ test("点击扩展图标会把用户选中的文本保存为网页正文", async
   assert.equal(body.body, "这是用户明确选中的重点内容。");
   assert.equal(body.source_url, "https://example.com/article");
   assert.equal(
-    harness.calls.scriptExecutions[0].target.tabId,
+    harness.calls.scriptExecutions.find((item) => item.kind === "selection").target.tabId,
     7,
   );
   assert.equal(
@@ -987,7 +1005,107 @@ test("右键菜单携带选中文本时不再额外读取页面内容", async ()
   );
   assert.ok(request);
   assert.equal(JSON.parse(request.options.body).body, "右键选中的段落");
-  assert.equal(harness.calls.scriptExecutions.length, 0);
+  assert.equal(
+    harness.calls.scriptExecutions.some((item) => item.kind === "selection"),
+    false,
+  );
+});
+
+test("右键收藏会先显示处理中提示，再显示收藏结果", async () => {
+  const harness = createHarness();
+
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-capture-page" },
+    { id: 8, url: "https://example.com/guide", title: "指南" },
+  );
+  await waitFor(() =>
+    harness.calls.scriptExecutions.some((item) => item.kind === "pending"),
+  );
+  assert.equal(harness.calls.badges[0].text, "…");
+
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  assert.ok(
+    harness.calls.scriptExecutions.some((item) => item.kind === "success"),
+  );
+  assert.equal(harness.calls.tabsCreated.length, 0);
+});
+
+test("系统通知失败时页内结果提示和角标仍可见", async () => {
+  const harness = createHarness({
+    notificationError: "notifications disabled",
+  });
+
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-capture-page" },
+    { id: 8, url: "https://example.com/guide", title: "指南" },
+  );
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  await waitFor(() => harness.calls.badges.some((badge) => badge.text === "✓"));
+
+  assert.ok(
+    harness.calls.scriptExecutions.some((item) => item.kind === "success"),
+  );
+  assert.equal(harness.calls.tabsCreated.length, 0);
+});
+
+test("连续收藏使用不同通知 ID，旧通知不能撤销最新收藏", async () => {
+  const harness = createHarness();
+  const tab = { id: 8, url: "https://example.com/guide", title: "指南" };
+  const info = { menuItemId: "memoisle-capture-page" };
+
+  harness.listeners.contextMenu(info, tab);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  harness.listeners.contextMenu(info, tab);
+  await waitFor(() => harness.calls.notificationsCreated.length === 2);
+
+  const [firstNotification, latestNotification] =
+    harness.calls.notificationsCreated;
+  assert.notEqual(firstNotification.id, latestNotification.id);
+
+  harness.listeners.notificationButton(firstNotification.id, 0);
+  assert.equal(
+    harness.calls.fetches.some((item) => item.options.method === "PATCH"),
+    false,
+  );
+  assert.deepEqual(harness.calls.notificationsCleared, []);
+
+  harness.listeners.notificationButton(latestNotification.id, 0);
+  await waitFor(() =>
+    harness.calls.fetches.some((item) => item.options.method === "PATCH"),
+  );
+  assert.deepEqual(harness.calls.notificationsCleared, [latestNotification.id]);
+});
+
+test("读取配置失败时仍显示收藏失败反馈", async () => {
+  const harness = createHarness({
+    storageSyncError: new Error("configuration storage unavailable"),
+  });
+
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-capture-page" },
+    { id: 8, url: "https://example.com/guide", title: "指南" },
+  );
+  await waitFor(() => harness.calls.tabsCreated.length === 1);
+
+  assert.ok(
+    harness.calls.scriptExecutions.some((item) => item.kind === "error"),
+  );
+  assert.ok(harness.calls.badges.some((badge) => badge.text === "!"));
+  assert.equal(harness.calls.notificationsCreated.length, 0);
+});
+
+test("页内提示注入失败不会阻断右键收藏", async () => {
+  const harness = createHarness({ toastInjectionError: true });
+
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-capture-page" },
+    { id: 8, url: "https://example.com/guide", title: "指南" },
+  );
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+
+  assert.ok(harness.calls.fetches.some((item) => item.url.endsWith("/memos")));
+  assert.ok(harness.calls.badges.some((badge) => badge.text === "✓"));
+  assert.equal(harness.calls.tabsCreated.length, 0);
 });
 
 test("标签页同步迟迟不返回时右键收藏仍能完成", async () => {
@@ -1070,7 +1188,7 @@ test("重复右键收藏 Paseo 网页会处理后端 409 并保留原资料", as
   assert.deepEqual(notice.buttons, [{ title: "查看资料" }]);
   assert.ok(harness.calls.badges.some((badge) => badge.text === "="));
   // 去重结果的第一个按钮只能查看，不能把原资料移入回收站。
-  harness.listeners.notificationButton("memoisle-capture-result", 0);
+  harness.listeners.notificationButton(harness.calls.notificationsCreated[1].id, 0);
   await waitFor(() => harness.calls.tabsCreated.length === 1);
   assert.equal(createAttempts, 2);
 });
@@ -1918,7 +2036,7 @@ test("点击通知的撤销会删除刚收藏的网页", async () => {
   });
   await waitFor(() => harness.calls.notificationsCreated.length === 1);
 
-  harness.listeners.notificationButton("memoisle-capture-result", 0);
+  harness.listeners.notificationButton(harness.calls.notificationsCreated[0].id, 0);
   await waitFor(() =>
     harness.calls.fetches.some((item) =>
       item.url.endsWith("/memos/memo-created"),
@@ -1938,7 +2056,7 @@ test("点击通知的撤销会删除刚收藏的网页", async () => {
     status: "trashed",
   });
   assert.deepEqual(harness.calls.notificationsCleared, [
-    "memoisle-capture-result",
+    harness.calls.notificationsCreated[0].id,
   ]);
   await waitFor(() => harness.calls.badges.some((badge) => badge.text === "↩"));
 });
@@ -1956,7 +2074,7 @@ test("通知的查看资料会用配置的 Web 地址打开资料库", async () 
   });
   await waitFor(() => harness.calls.notificationsCreated.length === 1);
 
-  harness.listeners.notificationButton("memoisle-capture-result", 1);
+  harness.listeners.notificationButton(harness.calls.notificationsCreated[0].id, 1);
   await waitFor(() => harness.calls.tabsCreated.length === 1);
   const openedUrl = new URL(harness.calls.tabsCreated[0].url);
   assert.equal(openedUrl.searchParams.get("from"), "extension");
@@ -2018,7 +2136,7 @@ test("右键收藏网页图片会创建图片资料并上传原始字节", async
   ]);
 
   const notice = harness.calls.notificationsCreated[0];
-  assert.equal(notice.id, "memoisle-capture-result");
+  assert.match(notice.id, /^memoisle-capture-result-/);
   assert.equal(notice.options.title, "已收藏图片到 MemoIsle");
   assert.equal(notice.options.message, "猫咪");
   assert.deepEqual(notice.options.buttons, [
@@ -2026,6 +2144,12 @@ test("右键收藏网页图片会创建图片资料并上传原始字节", async
     { title: "查看资料" },
   ]);
   assert.ok(harness.calls.badges.some((badge) => badge.text === "✓"));
+
+  harness.listeners.notificationButton(notice.id, 0);
+  await waitFor(() =>
+    harness.calls.fetches.some((item) => item.options.method === "PATCH"),
+  );
+  assert.ok(harness.calls.notificationsCleared.includes(notice.id));
 });
 
 test("超大图片会先压缩再上传并在通知里提示压缩结果", async () => {

@@ -8,8 +8,12 @@ importScripts(
 
 const MAX_SELECTED_TEXT_LENGTH = 10000;
 const CAPTURE_NOTIFICATION_ID = "memoisle-capture-result";
+const CAPTURE_NOTIFICATION_PREFIX = `${CAPTURE_NOTIFICATION_ID}-`;
 const PAGE_MENU_ID = "memoisle-capture-page";
 let tabSyncTimer = null;
+let badgeClearTimer = null;
+let captureNotificationSequence = 0;
+let pageToastSequence = 0;
 const TAB_SYNC_DEBOUNCE_MS = 400;
 const TAB_SYNC_FETCH_TIMEOUT_MS = 2_500;
 const CAPTURE_FETCH_TIMEOUT_MS = 12_000;
@@ -184,6 +188,171 @@ async function openWebCapture(config, token, errorCode, attemptedApiBaseUrl = nu
   await chrome.tabs.create({ url: target.toString() });
 }
 
+async function safeOpenWebCapture(config, token, errorCode, attemptedApiBaseUrl = null) {
+  try {
+    const resolvedConfig = config?.webBaseUrl ? config : DEFAULT_CONFIG;
+    await openWebCapture(resolvedConfig, token, errorCode, attemptedApiBaseUrl);
+    return true;
+  } catch (error) {
+    console.warn("MemoIsle openWebCapture failed:", error);
+    return false;
+  }
+}
+
+function nextCaptureNotificationId() {
+  captureNotificationSequence += 1;
+  return `${CAPTURE_NOTIFICATION_PREFIX}${Date.now()}-${captureNotificationSequence}`;
+}
+
+function isCaptureNotificationId(notificationId) {
+  return (
+    typeof notificationId === "string" &&
+    (notificationId === CAPTURE_NOTIFICATION_ID ||
+      notificationId.startsWith(CAPTURE_NOTIFICATION_PREFIX))
+  );
+}
+
+async function createCaptureNotification(notificationId, options) {
+  if (!chrome.notifications?.create) {
+    return null;
+  }
+  try {
+    return await new Promise((resolve) => {
+      chrome.notifications.create(notificationId, options, (createdId) => {
+        const lastError = chrome.runtime?.lastError;
+        if (lastError) {
+          console.warn(
+            "MemoIsle notification failed:",
+            lastError.message || lastError,
+          );
+          resolve(null);
+          return;
+        }
+        if (!createdId) {
+          console.warn("MemoIsle notification returned empty id");
+          resolve(null);
+          return;
+        }
+        resolve(createdId);
+      });
+    });
+  } catch (error) {
+    console.warn("MemoIsle notification threw:", error);
+    return null;
+  }
+}
+
+async function showPageToast(tabId, kind, title, message) {
+  if (!Number.isInteger(tabId) || tabId < 0 || !chrome.scripting?.executeScript) {
+    return false;
+  }
+  const seq = (pageToastSequence += 1);
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      // 注入函数必须完全自包含：Chrome 会序列化其源码并在页面隔离环境执行。
+      func: (toastKind, toastTitle, toastMessage, toastSeq) => {
+        if (typeof document === "undefined") {
+          return;
+        }
+        const HOST_ID = "memoisle-capture-toast-host";
+        const existing = document.getElementById(HOST_ID);
+        if (existing) {
+          const currentSeq = Number(existing.dataset?.memoisleSeq || 0);
+          if (Number.isFinite(toastSeq) && currentSeq > toastSeq) {
+            return;
+          }
+          if (existing._memoisleTimer) {
+            clearTimeout(existing._memoisleTimer);
+          }
+          existing.remove();
+        }
+        const container = document.body || document.documentElement;
+        if (!container) {
+          return;
+        }
+        const palette = {
+          pending: { accent: "#4A90D9", badgeBg: "#EBF3FC", badgeFg: "#1D4ED8", glyph: "…" },
+          success: { accent: "#177A72", badgeBg: "#E2F2EE", badgeFg: "#177A72", glyph: "✓" },
+          info: { accent: "#2563EB", badgeBg: "#EFF6FF", badgeFg: "#1D4ED8", glyph: "=" },
+          error: { accent: "#DC2626", badgeBg: "#FEF2F2", badgeFg: "#DC2626", glyph: "!" },
+        }[toastKind] || { accent: "#177A72", badgeBg: "#E2F2EE", badgeFg: "#177A72", glyph: "✓" };
+
+        const host = document.createElement("div");
+        host.id = HOST_ID;
+        if (host.dataset) {
+          host.dataset.memoisleSeq = String(toastSeq || 0);
+        }
+        host.style.cssText =
+          "all:initial;position:fixed;top:16px;right:16px;z-index:2147483647;pointer-events:none;display:block;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;";
+        const shadow =
+          typeof host.attachShadow === "function"
+            ? host.attachShadow({ mode: "closed" })
+            : host;
+
+        const card = document.createElement("div");
+        card.setAttribute("role", "status");
+        card.setAttribute("aria-live", "polite");
+        card.style.cssText =
+          `pointer-events:auto;display:flex;align-items:flex-start;gap:10px;min-width:240px;max-width:360px;padding:12px 14px;border-radius:12px;background:#FFFFFF;color:#111827;border:1px solid #E5E7EB;border-left:4px solid ${palette.accent};box-shadow:0 10px 25px rgba(15,23,42,0.16);box-sizing:border-box;font-size:13px;line-height:1.45;`;
+
+        const badge = document.createElement("span");
+        badge.textContent = palette.glyph;
+        badge.style.cssText =
+          `flex:0 0 auto;width:22px;height:22px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:${palette.badgeBg};color:${palette.badgeFg};font-weight:700;font-size:12px;margin-top:1px;`;
+
+        const content = document.createElement("div");
+        content.style.cssText = "flex:1 1 auto;min-width:0;";
+
+        const titleEl = document.createElement("div");
+        titleEl.textContent = String(toastTitle || "MemoIsle");
+        titleEl.style.cssText =
+          "font-weight:600;color:#111827;font-size:13px;line-height:1.35;word-break:break-word;";
+        content.appendChild(titleEl);
+
+        const bodyText = String(toastMessage || "").trim();
+        if (bodyText) {
+          const messageEl = document.createElement("div");
+          messageEl.textContent = bodyText;
+          messageEl.style.cssText =
+            "margin-top:2px;color:#4B5563;font-size:12px;line-height:1.4;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;";
+          content.appendChild(messageEl);
+        }
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "×";
+        closeBtn.setAttribute("aria-label", "关闭提示");
+        closeBtn.style.cssText =
+          "flex:0 0 auto;border:none;background:transparent;color:#9CA3AF;cursor:pointer;padding:0 2px;font-size:16px;line-height:1;margin-top:-1px;";
+
+        card.appendChild(badge);
+        card.appendChild(content);
+        card.appendChild(closeBtn);
+        shadow.appendChild(card);
+
+        const dismiss = () => {
+          if (host._memoisleTimer) {
+            clearTimeout(host._memoisleTimer);
+            host._memoisleTimer = null;
+          }
+          host.remove();
+        };
+        closeBtn.addEventListener("click", dismiss);
+
+        container.appendChild(host);
+        const durationMs = toastKind === "pending" ? 15000 : 4000;
+        host._memoisleTimer = setTimeout(dismiss, durationMs);
+      },
+      args: [kind, String(title || ""), String(message || ""), seq],
+    });
+    return true;
+  } catch {
+    // 页面拒绝脚本注入（如 chrome://、扩展商店页）时静默忽略，不影响主流程。
+    return false;
+  }
+}
+
 function queryAllTabs() {
   return new Promise((resolve) => {
     chrome.tabs.query({}, resolve);
@@ -221,86 +390,163 @@ async function syncOpenTabs(config = null) {
   }
 }
 
+async function failCapture(
+  tab,
+  config,
+  errorCode,
+  toastTitle,
+  toastMessage,
+  attemptedApiBaseUrl = null,
+) {
+  await setCaptureBadge("!", 4_000);
+  await showPageToast(tab?.id, "error", toastTitle, toastMessage);
+  await safeOpenWebCapture(config, null, errorCode, attemptedApiBaseUrl);
+}
+
 async function captureTab(tab, selectedTextOverride = null) {
-  const config = await readConfig();
-  if (!tab?.url || !isSupportedPage(tab.url)) {
-    await openWebCapture(config, null, "unsupported_page");
-    return;
-  }
-
-  // 标签页快照独立刷新，慢请求不应阻塞用户明确触发的收藏。
-  void syncOpenTabs(config);
-
-  const headers = await requestHeaders();
-  if (!headers.Authorization) {
-    // 还没有同步过登录凭证时，直接打开 Web 引导登录。
-    await openWebCapture(config, null, "not_authenticated");
-    return;
-  }
-
+  let config = null;
+  await setCaptureBadge("…");
+  await showPageToast(
+    tab?.id,
+    "pending",
+    "正在收藏到 MemoIsle",
+    (tab?.title || tab?.url || "").trim(),
+  );
   try {
-    const selectedText =
-      selectedTextOverride === null
-        ? await readSelectedText(tab.id)
-        : sanitizeSelectedText(selectedTextOverride);
-    const clientId = crypto.randomUUID();
-    const response = await fetchWithTimeout(
-      `${config.apiBaseUrl}/memos`,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          client_id: clientId,
-          type: "resource",
-          body: selectedText || tab.url,
-          source_url: tab.url,
-          source_title: (tab.title || "").trim() || undefined,
-          tags: [],
-        }),
-      },
-      CAPTURE_FETCH_TIMEOUT_MS,
-    );
-    if (response.status === 401 || response.status === 403) {
-      // 登录已失效，打开 Web 让用户重新登录。
-      await openWebCapture(config, null, "not_authenticated");
+    config = await readConfig();
+    if (!tab?.url || !isSupportedPage(tab.url)) {
+      await failCapture(
+        tab,
+        config,
+        "unsupported_page",
+        "当前页面不支持收藏",
+        "请在普通公网 HTTP(S) 网页使用 MemoIsle 收藏。",
+      );
       return;
     }
-    if (response.status === 409) {
-      // 后端以冲突响应返回已有资料，重复收藏应展示原条目而不是报错。
-      const payload = await response.json().catch(() => null);
-      const current = payload?.detail?.current;
-      if (
-        payload?.detail?.code === "duplicate_resource" &&
-        typeof current?.id === "string" &&
-        current.id.trim() &&
-        Number.isInteger(current.version) &&
-        current.version > 0
-      ) {
-        await showCaptureResult(config, tab, current, true, selectedText);
+
+    // 标签页快照独立刷新，慢请求不应阻塞用户明确触发的收藏。
+    void syncOpenTabs(config);
+
+    const headers = await requestHeaders();
+    if (!headers.Authorization) {
+      // 还没有同步过登录凭证时，直接打开 Web 引导登录。
+      await failCapture(
+        tab,
+        config,
+        "not_authenticated",
+        "请先登录 MemoIsle",
+        "还没有登录 MemoIsle，请先在网页端登录后再收藏。",
+      );
+      return;
+    }
+
+    try {
+      const selectedText =
+        selectedTextOverride === null
+          ? await readSelectedText(tab.id)
+          : sanitizeSelectedText(selectedTextOverride);
+      const clientId = crypto.randomUUID();
+      const response = await fetchWithTimeout(
+        `${config.apiBaseUrl}/memos`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            client_id: clientId,
+            type: "resource",
+            body: selectedText || tab.url,
+            source_url: tab.url,
+            source_title: (tab.title || "").trim() || undefined,
+            tags: [],
+          }),
+        },
+        CAPTURE_FETCH_TIMEOUT_MS,
+      );
+      if (response.status === 401 || response.status === 403) {
+        // 登录已失效，打开 Web 让用户重新登录。
+        await failCapture(
+          tab,
+          config,
+          "not_authenticated",
+          "登录状态已失效",
+          "请先在 MemoIsle 网页端重新登录后再试。",
+        );
         return;
       }
+      if (response.status === 409) {
+        // 后端以冲突响应返回已有资料，重复收藏应展示原条目而不是报错。
+        const payload = await response.json().catch(() => null);
+        const current = payload?.detail?.current;
+        if (
+          payload?.detail?.code === "duplicate_resource" &&
+          typeof current?.id === "string" &&
+          current.id.trim() &&
+          Number.isInteger(current.version) &&
+          current.version > 0
+        ) {
+          await showCaptureResult(config, tab, current, true, selectedText);
+          return;
+        }
+      }
+      if (!response.ok) {
+        const errorCode =
+          response.status === 422 ? "unsupported_page" : "capture_failed";
+        const toastTitle =
+          errorCode === "unsupported_page" ? "当前页面不支持收藏" : "收藏失败";
+        const toastMessage =
+          errorCode === "unsupported_page"
+            ? "该页面无法被 MemoIsle 收藏。"
+            : `服务返回异常（${response.status}），请稍后重试。`;
+        await failCapture(tab, config, errorCode, toastTitle, toastMessage);
+        return;
+      }
+      const memo = await response.json();
+      const duplicated =
+        normalizeClientId(memo.client_id) !== normalizeClientId(clientId);
+      await showCaptureResult(config, tab, memo, duplicated, selectedText);
+    } catch {
+      await failCapture(
+        tab,
+        config,
+        "connection_failed",
+        "无法连接 MemoIsle",
+        `无法连接 ${config.apiBaseUrl}，请确认服务已启动。`,
+        config.apiBaseUrl,
+      );
     }
-    if (!response.ok) {
-      const errorCode =
-        response.status === 422 ? "unsupported_page" : "capture_failed";
-      await openWebCapture(config, null, errorCode);
-      return;
-    }
-    const memo = await response.json();
-    const duplicated =
-      normalizeClientId(memo.client_id) !== normalizeClientId(clientId);
-    await showCaptureResult(config, tab, memo, duplicated, selectedText);
-  } catch {
-    await openWebCapture(config, null, "connection_failed", config.apiBaseUrl);
+  } catch (error) {
+    console.warn("MemoIsle capture failed:", error);
+    await failCapture(
+      tab,
+      config,
+      "capture_failed",
+      "收藏失败",
+      "扩展配置或状态读取失败，请重试或打开 MemoIsle 网页端。",
+    );
   }
 }
 
-async function setCaptureBadge(text) {
+async function setCaptureBadge(text, clearAfterMs = 0) {
+  if (badgeClearTimer !== null) {
+    clearTimeout(badgeClearTimer);
+    badgeClearTimer = null;
+  }
   try {
     await chrome.action.setBadgeText({ text });
-    await chrome.action.setBadgeBackgroundColor({ color: "#4A90D9" });
+    if (text) {
+      await chrome.action.setBadgeBackgroundColor({
+        color: text === "!" ? "#DC2626" : "#4A90D9",
+      });
+    }
   } catch {
     // 角标更新失败不影响收藏结果本身。
+  }
+  if (text && clearAfterMs > 0) {
+    badgeClearTimer = setTimeout(() => {
+      badgeClearTimer = null;
+      void setCaptureBadge("");
+    }, clearAfterMs);
   }
 }
 
@@ -311,45 +557,51 @@ async function showCaptureResult(
   deduplicated,
   selectedText = "",
 ) {
+  const notificationId = nextCaptureNotificationId();
   lastCapturedMemo = {
     id: memo.id,
     version: memo.version,
     deduplicated,
+    notificationId,
   };
-  const pageTitle = (tab.title || tab.url).trim();
+  const pageTitle = (tab?.title || tab?.url || "").trim();
+  const noticeTitle = deduplicated
+    ? "网页已在资料库中"
+    : selectedText
+      ? "已摘录到 MemoIsle"
+      : "已收藏到 MemoIsle";
   const noticeMessage = selectedText
     ? `选中文本：${selectedText.slice(0, 70)}`
     : pageTitle;
   const notice = {
     type: "basic",
     iconUrl: chrome.runtime.getURL("icons/icon128.png"),
-    title: deduplicated
-      ? "网页已在资料库中"
-      : selectedText
-        ? "已摘录到 MemoIsle"
-        : "已收藏到 MemoIsle",
+    title: noticeTitle,
     message: noticeMessage.slice(0, 80),
     buttons: deduplicated
       ? [{ title: "查看资料" }]
       : [{ title: "撤销" }, { title: "查看资料" }],
   };
-  try {
-    // 通知失败或系统禁用时静默降级，角标仍会提示收藏结果。
-    await new Promise((resolve) => {
-      chrome.notifications.create(CAPTURE_NOTIFICATION_ID, notice, resolve);
-    });
-  } catch {
-    // 忽略通知异常，不影响收藏结果。
-  }
-  await setCaptureBadge(deduplicated ? "=" : "✓");
-  setTimeout(() => void setCaptureBadge(""), 3_000);
+  await showPageToast(
+    tab?.id,
+    deduplicated ? "info" : "success",
+    noticeTitle,
+    noticeMessage.slice(0, 120),
+  );
+  await setCaptureBadge(deduplicated ? "=" : "✓", 3_000);
+  await createCaptureNotification(notificationId, notice);
 }
 
-async function undoLastCapture() {
+async function undoLastCapture(notificationId = null) {
   const target = lastCapturedMemo;
-  if (!target || target.deduplicated) {
+  if (
+    !target ||
+    target.deduplicated ||
+    (notificationId !== null && target.notificationId !== notificationId)
+  ) {
     return;
   }
+  const targetNotificationId = notificationId || target.notificationId;
   try {
     const config = await readConfig();
     const headers = await requestHeaders();
@@ -362,19 +614,31 @@ async function undoLastCapture() {
       }),
     });
     if (response.ok) {
-      await setCaptureBadge("↩");
-      setTimeout(() => void setCaptureBadge(""), 3_000);
+      await setCaptureBadge("↩", 3_000);
     }
   } catch {
     // 撤销失败时保留通知，用户仍可在资料库中手动处理。
   }
-  chrome.notifications.clear(CAPTURE_NOTIFICATION_ID);
-  lastCapturedMemo = null;
+  if (targetNotificationId) {
+    chrome.notifications?.clear?.(targetNotificationId);
+  }
+  if (lastCapturedMemo === target) {
+    lastCapturedMemo = null;
+  }
 }
 
-function openMemoIsleFromNotification() {
-  chrome.notifications.clear(CAPTURE_NOTIFICATION_ID);
-  void readConfig().then((config) => openWebCapture(config, null, null));
+function openMemoIsleFromNotification(notificationId = null) {
+  const targetNotificationId =
+    notificationId || lastCapturedMemo?.notificationId;
+  if (targetNotificationId) {
+    chrome.notifications?.clear?.(targetNotificationId);
+  }
+  void readConfig()
+    .then((config) => safeOpenWebCapture(config, null, null))
+    .catch((error) => {
+      console.warn("MemoIsle open from notification failed:", error);
+      void safeOpenWebCapture(null, null, null);
+    });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -580,12 +844,14 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const targetTab =
+    tab?.url || !info?.pageUrl ? tab : { ...(tab || {}), url: info.pageUrl };
   if (info.menuItemId === PAGE_MENU_ID) {
-    void captureTab(tab, info.selectionText ?? "");
+    void captureTab(targetTab, info.selectionText ?? "");
     return;
   }
   if (info.menuItemId === IMAGE_MENU_ID) {
-    void captureImage(info, tab);
+    void captureImage(info, targetTab);
   }
 });
 
@@ -593,25 +859,33 @@ chrome.commands.onCommand.addListener((command) => {
   if (command !== "capture-current-page") {
     return;
   }
-  chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
-    void captureTab(tab);
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    void captureTab(tabs?.[0]);
   });
 });
 
 chrome.notifications.onButtonClicked.addListener((notificationId, buttonIndex) => {
-  if (notificationId !== CAPTURE_NOTIFICATION_ID || !lastCapturedMemo) {
+  if (
+    !isCaptureNotificationId(notificationId) ||
+    !lastCapturedMemo ||
+    lastCapturedMemo.notificationId !== notificationId
+  ) {
     return;
   }
   if (buttonIndex === 0 && !lastCapturedMemo.deduplicated) {
     // 按钮 0 是“撤销”，去重收藏没有该按钮。
-    void undoLastCapture();
+    void undoLastCapture(notificationId);
     return;
   }
-  openMemoIsleFromNotification();
+  openMemoIsleFromNotification(notificationId);
 });
 
 chrome.notifications.onClicked.addListener((notificationId) => {
-  if (notificationId === CAPTURE_NOTIFICATION_ID) {
-    openMemoIsleFromNotification();
+  if (
+    !isCaptureNotificationId(notificationId) ||
+    lastCapturedMemo?.notificationId !== notificationId
+  ) {
+    return;
   }
+  openMemoIsleFromNotification(notificationId);
 });
