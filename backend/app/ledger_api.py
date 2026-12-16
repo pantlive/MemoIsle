@@ -7,7 +7,6 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -53,6 +52,7 @@ from app.schemas import (
     LedgerTagUsage,
 )
 from app.service import MAX_IMAGE_BYTES, ImageValidationError
+from app.upload_limits import read_body_limited, run_image_job
 
 router = APIRouter(prefix="/ledger", tags=["ledger"])
 SessionDependency = Annotated[Session, Depends(get_session)]
@@ -188,17 +188,15 @@ async def recognize_ledger_image_route(
     if not LEDGER_MIN_DATE <= today <= LEDGER_MAX_DATE:
         raise HTTPException(status_code=422, detail="日期超出可记录范围")
     content_type = request.headers.get("content-type", "")
-    content_length = request.headers.get("content-length")
-    # 声明的体积已经超限时不再把正文全部读进来。
-    if content_length is not None:
-        _check_image_size(content_length, b"")
-    content = await request.body()
-    _check_image_size(None, content)
+    # 声明超限时不读正文；未声明长度时边读边数，超过上限立即停止。
+    # 上限在调用时读取，便于测试替换本模块的 MAX_IMAGE_BYTES。
+    content = await read_body_limited(request, MAX_IMAGE_BYTES, "图片不能超过 20 MB")
     known = [(item.kind, item.category) for item in list_categories(session, user_id)]
     # 先结束只读事务再做识别，等待模型和 OCR 期间不占着数据库连接。
     session.rollback()
     try:
-        entry, parsed_by = await run_in_threadpool(
+        # 识别要解码整张图，和图片上传共用限流，同时只处理少量大图。
+        entry, parsed_by = await run_image_job(
             recognize_ledger_image,
             content,
             content_type,

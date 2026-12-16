@@ -298,4 +298,3 @@ def review_word(
     session.commit()
     session.refresh(memo)
     return memo
-

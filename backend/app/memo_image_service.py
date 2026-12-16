@@ -11,12 +11,10 @@
 
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -209,21 +207,27 @@ def reuse_known_ocr(session: Session, user_id: str, row: MemoImage) -> bool:
 
 def fill_image_row(
     row: MemoImage,
-    content: bytes,
+    *,
+    size_bytes: int,
     mime_type: str,
-    image: Image.Image,
+    width: int,
+    height: int,
+    sha256: str,
     storage_name: str,
     thumbnail_storage_name: str,
 ) -> None:
-    """写入新文件的元数据并清空识别结果。"""
+    """写入新文件的元数据并清空识别结果。
+
+    只接收解码后的尺寸和哈希，不持有图片像素，解码可以在别的线程先做完。
+    """
 
     row.storage_name = storage_name
     row.thumbnail_storage_name = thumbnail_storage_name
     row.mime_type = mime_type
-    row.size_bytes = len(content)
-    row.width = image.width
-    row.height = image.height
-    row.sha256 = hashlib.sha256(content).hexdigest()
+    row.size_bytes = size_bytes
+    row.width = width
+    row.height = height
+    row.sha256 = sha256
     row.ocr_text = None
     row.ocr_status = "none"
     row.ocr_error = None

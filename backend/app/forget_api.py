@@ -34,6 +34,7 @@ from app.schemas import (
     ForgetItemUpdate,
 )
 from app.service import MAX_IMAGE_BYTES
+from app.upload_limits import read_body_limited
 
 router = APIRouter(prefix="/forget", tags=["forget"])
 SessionDependency = Annotated[Session, Depends(get_session)]
@@ -65,24 +66,7 @@ def _conflict(error: ForgetVersionConflictError) -> HTTPException:
 async def _read_limited_body(request: Request) -> bytes:
     """边读边数，超过 20 MB 立刻 413，避免把超大请求整个读进内存。"""
 
-    declared = request.headers.get("content-length")
-    if declared is not None:
-        try:
-            declared_size = int(declared)
-        except ValueError as error:
-            raise HTTPException(
-                status_code=400, detail="Content-Length 无效"
-            ) from error
-        if declared_size > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="附件不能超过 20 MB")
-    chunks: list[bytes] = []
-    received = 0
-    async for chunk in request.stream():
-        received += len(chunk)
-        if received > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="附件不能超过 20 MB")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return await read_body_limited(request, MAX_IMAGE_BYTES, "附件不能超过 20 MB")
 
 
 def _filename_from_header(request: Request) -> str:

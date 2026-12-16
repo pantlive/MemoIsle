@@ -350,5 +350,3 @@ class EbookTransferJob(Base):
         DateTime(timezone=True),
         nullable=True,
     )
-
-

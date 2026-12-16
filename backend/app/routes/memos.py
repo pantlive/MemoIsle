@@ -16,15 +16,17 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.category_service import (
     CategoryCodeNotFoundError,
     category_code_exists,
     category_label,
 )
-from app.config import normalize_image_ocr_provider
+from app.config import Settings, normalize_image_ocr_provider
 from app.image_ocr_service import (
     mark_image_ocr_pending,
     process_image_ocr_in_background,
@@ -69,6 +71,7 @@ from app.schemas import (
 )
 from app.service import (
     IMAGE_DUPLICATE_HEADER,
+    MAX_AUDIO_BYTES,
     MAX_IMAGE_BYTES,
     AudioValidationError,
     ImageValidationError,
@@ -76,12 +79,14 @@ from app.service import (
     MemoNotTrashedError,
     MemoTypeError,
     MemoVersionConflictError,
+    PreparedImage,
     ResourceDuplicateError,
     WordDuplicateError,
     append_memo_image,
     attach_audio,
     attach_image,
     audio_download_filename,
+    check_image_upload_target,
     count_memos,
     count_memos_by_type,
     create_memo,
@@ -95,6 +100,7 @@ from app.service import (
     list_memos,
     move_memo_to_trash,
     permanently_delete_memo,
+    prepare_image_upload,
     purge_expired_trash,
     reorder_memo_images,
     restore_all_trash,
@@ -107,6 +113,7 @@ from app.speech_service import (
     SpeechTextTooLongError,
     synthesize_speech,
 )
+from app.upload_limits import read_body_limited, run_image_job
 from app.word_service import (
     enrich_word_in_background,
 )
@@ -608,20 +615,11 @@ async def upload_memo_audio_route(
     """接收原始音频字节并关联到一条灵感。"""
 
     content_type = request.headers.get("content-type", "")
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared_size = int(content_length)
-        except ValueError as error:
-            raise HTTPException(
-                status_code=400,
-                detail="Content-Length 无效",
-            ) from error
-        if declared_size > 20 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="录音不能超过 20 MB")
-    content = await request.body()
+    content = await read_body_limited(request, MAX_AUDIO_BYTES, "录音不能超过 20 MB")
     try:
-        memo = attach_audio(
+        # 写文件和提交事务放到工作线程，不阻塞事件循环；会话只在这一个线程里用。
+        memo = await run_in_threadpool(
+            attach_audio,
             session=session,
             user_id=user_id,
             memo_id=str(memo_id),
@@ -686,57 +684,102 @@ async def upload_memo_image_route(
     """接收原始图片字节并关联到一条图片收藏。"""
 
     content_type = request.headers.get("content-type", "")
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared_size = int(content_length)
-        except ValueError as error:
-            raise HTTPException(
-                status_code=400,
-                detail="Content-Length 无效",
-            ) from error
-        if declared_size > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="图片不能超过 20 MB")
-    content = await request.body()
+    content = await read_body_limited(request, MAX_IMAGE_BYTES, "图片不能超过 20 MB")
     try:
-        memo = attach_image(
-            session=session,
-            user_id=user_id,
-            memo_id=str(memo_id),
-            expected_version=expected_version,
-            content=content,
-            mime_type=content_type,
-            image_directory=settings.image_directory,
+        # 先确认条目可上传，不存在或版本冲突时不必再解码图片。
+        await run_in_threadpool(
+            _check_image_target_and_release,
+            session,
+            user_id,
+            str(memo_id),
+            expected_version,
+        )
+        # 解码和缩略图在受限的工作线程里做，同时只处理少量大图；这一步不碰会话。
+        prepared = await run_image_job(prepare_image_upload, content, content_type)
+        memo_read, stored_id, duplicate_id, ocr_queued = await run_in_threadpool(
+            _store_uploaded_image,
+            session,
+            user_id,
+            str(memo_id),
+            expected_version,
+            content,
+            content_type,
+            prepared,
+            settings,
         )
     except MemoNotFoundError as error:
         raise HTTPException(status_code=404, detail="图片收藏不存在") from error
     except (MemoTypeError, ImageValidationError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except MemoVersionConflictError as error:
-        current = MemoRead.model_validate(error.current)
+        current = await run_in_threadpool(MemoRead.model_validate, error.current)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"message": str(error), "current": current.model_dump(mode="json")},
         ) from error
-    duplicate = find_image_duplicate(session, user_id, memo)
-    if duplicate is not None:
+    if duplicate_id is not None:
         # 客户端据此提示「这张图片已经收藏过」，并可跳到已有条目。
-        response.headers[IMAGE_DUPLICATE_HEADER] = duplicate.id
-    if (
-        normalize_image_ocr_provider(settings.image_ocr_provider) != "none"
-        # 已从相同图片复用了识别结果时不再排队识别。
-        and memo.image_ocr_status != "ready"
-    ):
-        # 图片落盘后再在后台识别；识别失败不影响图片本身已经保存。
-        mark_image_ocr_pending(session, memo)
+        response.headers[IMAGE_DUPLICATE_HEADER] = duplicate_id
+    if ocr_queued:
         background_tasks.add_task(
             process_image_ocr_in_background,
             settings.database_url,
             user_id,
-            memo.id,
+            stored_id,
             settings,
         )
-    return MemoRead.model_validate(memo)
+    return memo_read
+
+
+def _check_image_target_and_release(
+    session: Session, user_id: str, memo_id: str, expected_version: int
+) -> None:
+    """检查条目后结束只读事务，解码图片期间不占着数据库连接。"""
+
+    check_image_upload_target(session, user_id, memo_id, expected_version)
+    session.rollback()
+
+
+def _store_uploaded_image(
+    session: Session,
+    user_id: str,
+    memo_id: str,
+    expected_version: int,
+    content: bytes,
+    content_type: str,
+    prepared: PreparedImage,
+    settings: Settings,
+) -> tuple[MemoRead, str, str | None, bool]:
+    """在同一个工作线程里保存图片、查重复并标记识别。
+
+    返回响应体、条目 ID（数据库里的字符串形式）、重复图片 ID 和是否排队识别。
+    """
+
+    memo = attach_image(
+        session=session,
+        user_id=user_id,
+        memo_id=memo_id,
+        expected_version=expected_version,
+        content=content,
+        mime_type=content_type,
+        image_directory=settings.image_directory,
+        prepared=prepared,
+    )
+    duplicate = find_image_duplicate(session, user_id, memo)
+    ocr_queued = (
+        normalize_image_ocr_provider(settings.image_ocr_provider) != "none"
+        # 已从相同图片复用了识别结果时不再排队识别。
+        and memo.image_ocr_status != "ready"
+    )
+    if ocr_queued:
+        # 图片落盘后再在后台识别；识别失败不影响图片本身已经保存。
+        mark_image_ocr_pending(session, memo)
+    return (
+        MemoRead.model_validate(memo),
+        memo.id,
+        duplicate.id if duplicate is not None else None,
+        ocr_queued,
+    )
 
 
 @router.get("/memos/{memo_id}/image", tags=["image"])

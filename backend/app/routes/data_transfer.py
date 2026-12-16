@@ -39,6 +39,7 @@ from app.service import (
     list_memos_for_export,
     purge_expired_trash,
 )
+from app.upload_limits import read_body_limited
 
 router = APIRouter()
 
@@ -63,19 +64,6 @@ def _prepare_export_data(
         raise HTTPException(status_code=404, detail="当前用户不存在")
     exported_at = datetime.now(UTC)
     return user, list_memos_for_export(session, user_id), exported_at
-
-
-async def _read_request_body_limited(request: Request, max_bytes: int) -> bytes:
-    """按块读取请求体，超过上限立即中断，不依赖 Content-Length。"""
-
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(status_code=413, detail="备份文件不能超过 10 MB")
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 
 def _export_headers(filename: str) -> dict[str, str]:
@@ -169,19 +157,9 @@ async def import_library_route(
             status_code=422,
             detail="Markdown 仅供阅读，完整恢复请使用 JSON 或 CSV 备份",
         )
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            declared_size = int(content_length)
-        except ValueError as error:
-            raise HTTPException(
-                status_code=400,
-                detail="Content-Length 无效",
-            ) from error
-        if declared_size > MAX_LIBRARY_IMPORT_BYTES:
-            raise HTTPException(status_code=413, detail="备份文件不能超过 10 MB")
-
-    content = await _read_request_body_limited(request, MAX_LIBRARY_IMPORT_BYTES)
+    content = await read_body_limited(
+        request, MAX_LIBRARY_IMPORT_BYTES, "备份文件不能超过 10 MB"
+    )
     try:
         parsed = parse_library_import(content, file_format)
         result = import_library_memos(session, user_id, parsed)

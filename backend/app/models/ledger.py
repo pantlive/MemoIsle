@@ -94,5 +94,3 @@ class LedgerEntryTag(Base):
     tag: Mapped[str] = mapped_column(String(20), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     entry: Mapped[LedgerEntry] = relationship(back_populates="tag_links")
-
-

@@ -192,4 +192,3 @@ class VaultItem(Base):
         default=utc_now,
         onupdate=utc_now,
     )
-

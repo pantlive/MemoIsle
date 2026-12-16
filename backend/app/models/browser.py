@@ -311,5 +311,3 @@ class BrowserHistorySyncState(Base):
         nullable=False,
         default=utc_now,
     )
-
-

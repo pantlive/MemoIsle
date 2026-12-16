@@ -78,5 +78,3 @@ class BookmarkFolderOverride(Base):
         nullable=False,
         default=utc_now,
     )
-
-

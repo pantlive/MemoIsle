@@ -365,3 +365,27 @@ def test_duplicate_image_is_flagged_and_reuses_ocr(client: TestClient) -> None:
     assert distinct.status_code == 200
     assert "x-memoisle-duplicate-of" not in distinct.headers
     assert distinct.json()["image_ocr_status"] == "none"
+
+
+def test_image_upload_without_length_over_limit_returns_413(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """分块上传不带 Content-Length 时也按实际字节数限制，超限返回 413。"""
+
+    monkeypatch.setattr("app.routes.memos.MAX_IMAGE_BYTES", 4096)
+    memo_id = str(create_image_memo(client)["id"])
+
+    def chunks():
+        for _ in range(8):
+            yield b"\x00" * 1024
+
+    response = client.post(
+        f"/api/v1/memos/{memo_id}/image",
+        params={"expected_version": 1},
+        headers={"Content-Type": "image/png"},
+        content=chunks(),
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "图片不能超过 20 MB"
+    # 失败的上传不应改动条目。
+    assert client.get(f"/api/v1/memos/{memo_id}").json()["version"] == 1

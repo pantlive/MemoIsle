@@ -244,4 +244,3 @@ class ReviewSettingsUpdate(BaseModel):
         if self.daily_limit is None and self.intervals_days is None:
             raise ValueError("至少提供一个复习计划设置")
         return self
-
