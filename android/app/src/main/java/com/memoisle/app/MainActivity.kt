@@ -1,17 +1,23 @@
 package com.memoisle.app
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +36,7 @@ import com.memoisle.app.ui.AuthScreen
 import com.memoisle.app.ui.MemoHomeScreen
 import com.memoisle.app.ui.MemoIsleTheme
 import com.memoisle.app.ui.UpdateDialog
+import com.memoisle.app.update.AppUpdateScheduler
 import com.memoisle.app.update.AppUpdater
 import java.io.File
 
@@ -72,6 +79,13 @@ class MainActivity : ComponentActivity() {
 
     /** 去系统设置授权「安装未知应用」后回来，自动继续安装。 */
     private var installAfterPermission = false
+    private var installAfterPermissionFile: File? = null
+
+    /** 顶栏「自动更新」开关；偏好存在本机。 */
+    private var autoUpdateEnabled by mutableStateOf(true)
+
+    /** 点「点此安装」通知进入时，在 onResume 走前台 ACTION_VIEW 安装。 */
+    private var pendingNotificationInstallCode: Int? = null
 
     override fun attachBaseContext(newBase: Context) {
         // Android 12 及以下按应用内语言偏好换成对应语言的 Context；13+ 由系统处理。
@@ -83,8 +97,10 @@ class MainActivity : ComponentActivity() {
         updateContentDefaults()
         val languagePreference = LocaleController.currentPreference(this)
         themePreference = ThemeController.load(this)
+        autoUpdateEnabled = UpdatePreferences(this).autoUpdateEnabled
         sharedText = extractSharedText(intent)
         openWeeklyReview = intent.wantsWeeklyReview()
+        pendingNotificationInstallCode = intent.installUpdateVersionCode()
         extractAuthToken(intent)?.let(authViewModel::completeLogin)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -99,6 +115,23 @@ class MainActivity : ComponentActivity() {
             val updateState by updateViewModel.uiState.collectAsState()
             val context = LocalContext.current
             val uriHandler = LocalUriHandler.current
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { }
+            val requestUpdateNotifications: (Boolean) -> Unit = { force ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val prefs = UpdatePreferences(this@MainActivity)
+                    if (force || !prefs.updateNotificationPermissionAsked) {
+                        prefs.updateNotificationPermissionAsked = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
             if (authState.status == AuthStatus.AUTHENTICATED) {
                 DisposableEffect(authState.user?.id) {
                     // 传输轮询跟随 Activity，离开传输页也能收消息。
@@ -124,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     viewModel.refresh()
                     // 只有正式包自动检查更新；debug 包包名不同，也装不上正式包。
                     if (!BuildConfig.DEBUG) {
+                        AppUpdateScheduler.schedule(context)
                         updateViewModel.autoCheck()
                     }
                 } else if (authState.status == AuthStatus.ANONYMOUS) {
@@ -144,6 +178,11 @@ class MainActivity : ComponentActivity() {
                     updateState.downloadedFile?.let(::installUpdate)
                 }
             }
+            LaunchedEffect(updateState.showDialog) {
+                if (updateState.showDialog) {
+                    requestUpdateNotifications(false)
+                }
+            }
             MemoIsleTheme(mode = themePreference.mode, accent = themePreference.accent) {
                 when (authState.status) {
                     AuthStatus.AUTHENTICATED -> MemoHomeScreen(
@@ -160,6 +199,14 @@ class MainActivity : ComponentActivity() {
                         updateCheckMessage = updateState.snackbarMessage,
                         isCheckingUpdate = updateState.phase == UpdatePhase.CHECKING,
                         onCheckUpdate = updateViewModel::manualCheck,
+                        autoUpdateEnabled = autoUpdateEnabled,
+                        onAutoUpdateChange = { enabled ->
+                            autoUpdateEnabled = enabled
+                            AppUpdateScheduler.setEnabled(this@MainActivity, enabled)
+                            if (enabled) {
+                                requestUpdateNotifications(true)
+                            }
+                        },
                         onUpdateMessageShown = updateViewModel::messageShown,
                         languagePreference = languagePreference,
                         onLanguageChange = { language ->
@@ -219,31 +266,41 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pendingNotificationInstallCode?.let { versionCode ->
+            pendingNotificationInstallCode = null
+            appUpdater.downloadedApk(versionCode)?.let(::installUpdate)
+        }
         if (installAfterPermission && appUpdater.canRequestPackageInstalls()) {
             installAfterPermission = false
-            val state = updateViewModel.uiState.value
-            if (state.phase == UpdatePhase.DOWNLOADED) {
-                state.downloadedFile?.let(::installUpdate)
-            }
+            val apk = installAfterPermissionFile
+                ?: updateViewModel.uiState.value.downloadedFile?.takeIf {
+                    updateViewModel.uiState.value.phase == UpdatePhase.DOWNLOADED
+                }
+            installAfterPermissionFile = null
+            apk?.let(::installUpdate)
         }
     }
 
     /** 没有安装未知应用权限时先跳到系统设置；有权限则交给系统安装器，由用户确认。 */
     private fun installUpdate(apk: File) {
+        UpdatePreferences(this).clearPendingSilent()
         if (!apk.isFile) {
             updateViewModel.reportInstallFailure()
             return
         }
         if (!appUpdater.canRequestPackageInstalls()) {
             installAfterPermission = true
+            installAfterPermissionFile = apk
             try {
                 startActivity(appUpdater.unknownSourcesSettingsIntent())
             } catch (_: ActivityNotFoundException) {
                 installAfterPermission = false
+                installAfterPermissionFile = null
                 updateViewModel.reportInstallFailure()
             }
             return
         }
+        installAfterPermissionFile = null
         try {
             startActivity(appUpdater.installIntent(apk))
         } catch (_: ActivityNotFoundException) {
@@ -259,11 +316,17 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         sharedText = extractSharedText(intent)
         openWeeklyReview = intent.wantsWeeklyReview()
+        intent.installUpdateVersionCode()?.let { pendingNotificationInstallCode = it }
         extractAuthToken(intent)?.let(authViewModel::completeLogin)
     }
 
     private fun Intent?.wantsWeeklyReview(): Boolean =
         this?.getBooleanExtra(WeeklyReviewReminderScheduler.EXTRA_OPEN_WEEKLY_REVIEW, false) == true
+
+    private fun Intent?.installUpdateVersionCode(): Int? {
+        if (this?.getBooleanExtra(AppUpdateScheduler.EXTRA_INSTALL_UPDATE, false) != true) return null
+        return getIntExtra(AppUpdateScheduler.EXTRA_UPDATE_VERSION_CODE, 0).takeIf { it > 0 }
+    }
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") {

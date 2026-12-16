@@ -105,4 +105,134 @@ class AndroidReleaseTest {
         assertTrue(isStaleUpdateFile("memoisle-6.apk.part", currentVersionCode = 5))
         assertTrue(isStaleUpdateFile("other.txt", currentVersionCode = 5))
     }
+
+    @Test
+    fun backgroundDownloadRequiresSwitchUnmeteredAndNotIgnored() {
+        assertTrue(shouldBackgroundDownload(release(6), 5, null, autoUpdateEnabled = true, unmeteredNetwork = true))
+        assertFalse(shouldBackgroundDownload(release(6), 5, null, autoUpdateEnabled = false, unmeteredNetwork = true))
+        assertFalse(shouldBackgroundDownload(release(6), 5, null, autoUpdateEnabled = true, unmeteredNetwork = false))
+        assertFalse(shouldBackgroundDownload(release(6), 5, ignoredVersionCode = 6, autoUpdateEnabled = true, unmeteredNetwork = true))
+        assertFalse(shouldBackgroundDownload(release(5), 5, null, autoUpdateEnabled = true, unmeteredNetwork = true))
+        assertTrue(shouldBackgroundDownload(release(7), 5, ignoredVersionCode = 6, autoUpdateEnabled = true, unmeteredNetwork = true))
+    }
+
+    @Test
+    fun decideInstallModeRequiresAndroid12OwnInstallerAndBackground() {
+        val own = "com.memoisle.app"
+        val other = "com.android.packageinstaller"
+
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(30, own, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(31, null, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(31, other, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(31, own, own, canRequestInstalls = false, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(31, own, own, canRequestInstalls = true, autoUpdateEnabled = false, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.DEFER_UNTIL_BACKGROUND,
+            decideInstallMode(31, own, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = true),
+        )
+        assertEquals(
+            InstallMode.SILENT,
+            decideInstallMode(31, own, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.SILENT,
+            decideInstallMode(32, own, own, canRequestInstalls = true, autoUpdateEnabled = true, appInForeground = false),
+        )
+        assertEquals(
+            InstallMode.NOTIFY,
+            decideInstallMode(31, own, own, canRequestInstalls = true, autoUpdateEnabled = false, appInForeground = true),
+        )
+    }
+
+    @Test
+    fun notifyModeDoesNotSuppressForegroundAutoCheck() {
+        assertFalse(shouldSuppressForegroundAutoCheck(InstallMode.NOTIFY))
+        assertFalse(shouldSuppressForegroundAutoCheck(InstallMode.DEFER_UNTIL_BACKGROUND))
+        assertTrue(shouldSuppressForegroundAutoCheck(InstallMode.SILENT))
+    }
+
+    @Test
+    fun notifyWithoutPostedNotificationKeepsForegroundPrompt() {
+        assertTrue(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = true,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.NOTIFY,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = 6,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertTrue(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.DEFER_UNTIL_BACKGROUND,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+        assertFalse(
+            shouldRequestForegroundPrompt(
+                mode = InstallMode.SILENT,
+                notificationPosted = false,
+                alreadyPromptedVersionCode = null,
+                releaseVersionCode = 6,
+            ),
+        )
+    }
+
+    @Test
+    fun foregroundAutoCheckBypassesIntervalWhenNotifyFailed() {
+        val now = 10L * UPDATE_AUTO_CHECK_INTERVAL_MS
+        assertFalse(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = now - 1_000,
+                nowMs = now,
+                needsForegroundPrompt = false,
+            ),
+        )
+        assertTrue(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = now - 1_000,
+                nowMs = now,
+                needsForegroundPrompt = true,
+            ),
+        )
+        assertTrue(
+            shouldRunForegroundAutoCheck(
+                lastCheckedAtMs = 0,
+                nowMs = now,
+                needsForegroundPrompt = false,
+            ),
+        )
+    }
 }

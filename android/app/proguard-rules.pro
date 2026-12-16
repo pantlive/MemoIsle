@@ -11,3 +11,6 @@
 -keep,allowoptimization class com.memoisle.app.sync.MemoSyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-keep,allowoptimization class com.memoisle.app.update.AppUpdateWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
