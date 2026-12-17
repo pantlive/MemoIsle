@@ -1,4 +1,4 @@
-"""链接健康、分类模板、模型设置、云盘、分类任务与电子书任务。"""
+"""链接健康、分类模板、模型设置、划词翻译、云盘、分类任务与电子书任务。"""
 
 from __future__ import annotations
 
@@ -178,6 +178,35 @@ class ModelProviderSetting(Base):
     credential_cipher: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now,
+    )
+
+
+class TranslationSetting(Base):
+    """按账号保存划词翻译渠道。"""
+
+    __tablename__ = "translation_setting"
+
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("user.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    word_provider: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="youdao",
+        server_default="youdao",
+    )
+    text_provider: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="deepseek",
+        server_default="deepseek",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
 

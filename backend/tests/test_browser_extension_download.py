@@ -28,11 +28,13 @@ def test_browser_extension_download_contains_runtime_files(
             "memoisle-extension/README.md",
             "memoisle-extension/background.js",
             "memoisle-extension/content.js",
+            "memoisle-extension/translate-content.js",
             "memoisle-extension/lib/api.js",
             "memoisle-extension/lib/bookmark-sync.js",
             "memoisle-extension/lib/config.js",
             "memoisle-extension/lib/history-sync.js",
             "memoisle-extension/lib/image-capture.js",
+            "memoisle-extension/lib/translate.js",
             "memoisle-extension/icons/icon16.png",
             "memoisle-extension/icons/icon32.png",
             "memoisle-extension/icons/icon48.png",
@@ -91,11 +93,20 @@ def test_download_uses_configured_deployment_origin(
     )
     assert response.status_code == 200
     with ZipFile(BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
         manifest = json.loads(archive.read("memoisle-extension/manifest.json"))
         config = archive.read("memoisle-extension/lib/config.js").decode()
         installer = archive.read("memoisle-extension/install.ps1").decode()
-    assert manifest["version"] == "0.5.1"
+    assert "memoisle-extension/translate-content.js" in names
+    assert "memoisle-extension/lib/translate.js" in names
+    assert manifest["version"] == "0.5.3"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
+    translate_script = next(
+        script
+        for script in manifest["content_scripts"]
+        if "translate-content.js" in script.get("js", [])
+    )
+    assert translate_script["matches"] == ["<all_urls>"]
     assert f"{origin}/*" in manifest["host_permissions"]
     assert all(
         "localhost" not in value and "127.0.0.1" not in value

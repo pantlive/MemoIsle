@@ -69,6 +69,7 @@ function createHarness({
   // 用对象包一层，测试中途可以切换闲置状态。
   const idle = { state: idleState };
   const localStore = sharedLocalStore ?? {};
+  const syncStore = jsonValue(storedConfig);
   if (storedWebContext) {
     localStore.memoisle_web_context = jsonValue(storedWebContext);
   }
@@ -81,6 +82,7 @@ function createHarness({
   const resolvedOpenTabs = openTabs ?? [activeTab];
   const calls = {
     contextMenus: [],
+    contextMenuUpdates: [],
     contextMenuRemovals: 0,
     fetches: [],
     queries: [],
@@ -288,13 +290,19 @@ function createHarness({
           if (Array.isArray(keys)) {
             const result = {};
             for (const key of keys) {
-              if (Object.hasOwn(storedConfig, key)) {
-                result[key] = storedConfig[key];
+              if (Object.hasOwn(syncStore, key)) {
+                result[key] = jsonValue(syncStore[key]);
               }
             }
             return result;
           }
-          return { ...keys, ...storedConfig };
+          return { ...keys, ...syncStore };
+        },
+        async set(values) {
+          if (storageSyncError) {
+            throw storageSyncError;
+          }
+          Object.assign(syncStore, jsonValue(values));
         },
       },
       local: {
@@ -319,6 +327,9 @@ function createHarness({
     contextMenus: {
       create(options) {
         calls.contextMenus.push(jsonValue(options));
+      },
+      update(id, options) {
+        calls.contextMenuUpdates.push({ id, options: jsonValue(options) });
       },
       removeAll(callback) {
         calls.contextMenuRemovals += 1;
@@ -469,7 +480,7 @@ function createHarness({
   context = vm.createContext(sandbox);
   vm.runInContext(backgroundScript, context, { filename: "background.js" });
 
-  return { calls, listeners, localStore, alarms, idle };
+  return { calls, listeners, localStore, syncStore, alarms, idle };
 }
 
 async function waitFor(
@@ -506,11 +517,18 @@ test("安装时注册最小化的网页与图片右键菜单", () => {
       title: "收藏图片到 MemoIsle",
       contexts: ["image"],
     },
+    {
+      id: "memoisle-selection-translate",
+      type: "checkbox",
+      title: "划词翻译图标",
+      contexts: ["action"],
+      checked: true,
+    },
   ]);
 });
 
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.2");
+  assert.equal(manifest.version, "0.5.3");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -554,6 +572,12 @@ test("扩展清单只在本地 MemoIsle 页面接收登录凭证", () => {
       matches: expectedMatches,
       js: ["content.js"],
       run_at: "document_start",
+    },
+    {
+      matches: ["<all_urls>"],
+      js: ["translate-content.js"],
+      run_at: "document_idle",
+      all_frames: false,
     },
   ]);
 });
@@ -2772,4 +2796,161 @@ test("退出登录时同时清掉落盘的待发记录", async () => {
     );
   });
   assert.equal(harness.localStore.memoisle_pending_queues, undefined);
+});
+
+const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
+const TRANSLATE_SENDER = {
+  id: EXTENSION_ID,
+  tab: { id: 1, url: "https://example.com/article" },
+};
+
+function sendBackgroundMessage(harness, message, sender = TRANSLATE_SENDER) {
+  return new Promise((resolve) => {
+    const keepAlive = harness.listeners.message(message, sender, resolve);
+    if (keepAlive !== true) {
+      resolve({ keepAlive });
+    }
+  });
+}
+
+test("划词翻译只接受本扩展标签页发来的合法文本", async () => {
+  const harness = createHarness();
+  const ignored = [];
+  assert.equal(
+    harness.listeners.message(
+      { type: "translate-selection", text: "hello" },
+      { id: "other-extension-id", tab: { id: 1, url: "https://example.com" } },
+      (value) => ignored.push(value),
+    ),
+    false,
+  );
+  assert.equal(
+    harness.listeners.message(
+      { type: "translate-selection", text: "hello" },
+      { id: EXTENSION_ID },
+      (value) => ignored.push(value),
+    ),
+    false,
+  );
+  assert.equal(ignored.length, 0);
+
+  const empty = await sendBackgroundMessage(harness, {
+    type: "translate-selection",
+    text: "   ",
+  });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.code, "invalid_text");
+
+  const tooLong = await sendBackgroundMessage(harness, {
+    type: "translate-selection",
+    text: "a".repeat(2001),
+  });
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.code, "invalid_text");
+  assert.equal(
+    harness.calls.fetches.some((item) => String(item.url).endsWith("/translate")),
+    false,
+  );
+});
+
+test("划词翻译成功时把后端结果回给内容脚本", async () => {
+  const harness = createHarness({
+    fetchImpl: async (url, options = {}) => {
+      harness.calls.fetches.push({ url, options });
+      assert.equal(String(url).endsWith("/translate"), true);
+      const body = JSON.parse(options.body ?? "{}");
+      assert.equal(body.text, "hello");
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            mode: "word",
+            source_text: "hello",
+            translation: "你好",
+            phonetic: "/həˈləʊ/",
+            senses: [{ part_of_speech: "感叹词", definition: "喂，你好" }],
+            provider: "youdao",
+          };
+        },
+      };
+    },
+  });
+  const response = await sendBackgroundMessage(harness, {
+    type: "translate-selection",
+    text: "  hello  ",
+  });
+  assert.equal(response.ok, true);
+  assert.equal(response.result.translation, "你好");
+  assert.equal(response.result.provider, "youdao");
+  assert.match(
+    harness.calls.fetches[0].options.headers.Authorization,
+    /^Bearer /,
+  );
+});
+
+test("划词翻译未登录时不发请求", async () => {
+  const harness = createHarness({ storedAccessToken: null });
+  const response = await sendBackgroundMessage(harness, {
+    type: "translate-selection",
+    text: "hello",
+  });
+  assert.equal(response.ok, false);
+  assert.equal(response.code, "not_authenticated");
+  assert.match(response.message, /登录/);
+  assert.equal(harness.calls.fetches.length, 0);
+});
+
+test("划词翻译把 409 渠道未配置映射成中文提示", async () => {
+  const harness = createHarness({
+    fetchImpl: async (url, options = {}) => {
+      harness.calls.fetches.push({ url, options });
+      return {
+        ok: false,
+        status: 409,
+        async json() {
+          return {
+            detail: {
+              code: "translation_unavailable",
+              message: "该翻译渠道尚未配置，请到 MemoIsle 设置中启用并填写 API Key",
+            },
+          };
+        },
+      };
+    },
+  });
+  const response = await sendBackgroundMessage(harness, {
+    type: "translate-selection",
+    text: "This is a longer sentence.",
+  });
+  assert.equal(response.ok, false);
+  assert.equal(response.code, "translation_unavailable");
+  assert.match(response.message, /设置/);
+});
+
+test("划词翻译图标菜单切换后立即写入开关", async () => {
+  const harness = createHarness();
+  harness.listeners.installed();
+  assert.equal(
+    harness.calls.contextMenus.some(
+      (item) => item.id === "memoisle-selection-translate" && item.type === "checkbox",
+    ),
+    true,
+  );
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-selection-translate", checked: false },
+    { url: "https://example.com" },
+  );
+  await waitFor(
+    () => harness.syncStore.selectionTranslateEnabled === false,
+    "等待划词翻译开关写入存储",
+  );
+  harness.listeners.contextMenu(
+    { menuItemId: "memoisle-selection-translate", checked: true },
+    { url: "https://example.com" },
+  );
+  await waitFor(
+    () => harness.syncStore.selectionTranslateEnabled === true,
+    "等待划词翻译开关重新打开",
+  );
 });
