@@ -49,6 +49,7 @@ import { defaultResourceCategories } from "./memoCategories";
 import { languageOptions } from "./i18n";
 import { describeError } from "./memoListHelpers";
 import { type MemoRowActions } from "./MemoListRow";
+import { useModelConnectionWatcher } from "./modelConnectionWatcher";
 import { useRelayWatcher } from "./relayWatcher";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "./sidebarPreference";
 import {
@@ -180,6 +181,12 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     const timer = window.setTimeout(() => setShowRelayNotice(false), 6_000);
     return () => window.clearTimeout(timer);
   }, [relayUnread, showRelayNotice]);
+  // 已登录后打开 Web 时测一次已启用的模型服务；失败才提醒，见 modelConnectionWatcher。
+  // 设置弹窗关闭后只重测失败项，用户改好配置时提醒会自动消失。
+  const {
+    failures: modelConnectionFailures,
+    dismiss: dismissModelConnections,
+  } = useModelConnectionWatcher({ enabled: true, settingsOpen: modelSettingsOpen });
   const ledgerOpenRef = useRef(ledgerOpen);
   ledgerOpenRef.current = ledgerOpen;
   const relayOpenRef = useRef(relayOpen);
@@ -940,6 +947,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     relayBadgeText,
     showRelayNotice,
     relayInbox,
+    modelConnectionFailures,
+    dismissModelConnections,
     vaultReminderCount,
     browserHistoryOpen,
     setBrowserHistoryOpen,
