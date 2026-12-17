@@ -17,6 +17,10 @@ const EXTENSION_MESSAGE_SOURCE = "memoisle-web";
 const EXTENSION_RESPONSE_SOURCE = "memoisle-extension";
 const REQUEST_WEB_CONTEXT_MESSAGE = "request-web-context";
 const WEB_CONTEXT_MESSAGE = "web-context";
+const REQUEST_EXTENSION_INFO_MESSAGE = "request-extension-info";
+const EXTENSION_INFO_MESSAGE = "extension-info";
+const ACCESS_TOKEN_SYNCED_MESSAGE = "access-token-synced";
+const EXTENSION_INFO_TIMEOUT_MS = 1_500;
 
 // 扩展按这个地址回连 API。开发时 Vite 会把 /api 代理到真实后端，
 // 所以本地端口由启动器改到 5174/5175 也不会让扩展连错地址。
@@ -111,7 +115,7 @@ export async function syncBrowserExtension(): Promise<boolean> {
         event.source !== window ||
         event.origin !== window.location.origin ||
         event.data?.source !== EXTENSION_RESPONSE_SOURCE ||
-        event.data.type !== "access-token-synced" ||
+        event.data.type !== ACCESS_TOKEN_SYNCED_MESSAGE ||
         event.data.requestId !== requestId
       ) {
         return;
@@ -122,6 +126,60 @@ export async function syncBrowserExtension(): Promise<boolean> {
     window.addEventListener("message", handleMessage);
     notifyBrowserExtension(accessToken, requestId);
   });
+}
+
+export async function detectBrowserExtensionVersion(): Promise<string | "legacy" | null> {
+  const requestId = crypto.randomUUID();
+  const response = await new Promise<{ received: boolean; version: string | null }>(
+    (resolve) => {
+      let settled = false;
+      const finish = (received: boolean, version: string | null = null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        window.clearTimeout(timeoutId);
+        window.removeEventListener("message", handleMessage);
+        resolve({ received, version });
+      };
+      const handleMessage = (event: MessageEvent): void => {
+        if (
+          event.source !== window ||
+          event.origin !== window.location.origin ||
+          event.data?.source !== EXTENSION_RESPONSE_SOURCE ||
+          event.data.type !== EXTENSION_INFO_MESSAGE ||
+          event.data.requestId !== requestId
+        ) {
+          return;
+        }
+        finish(
+          true,
+          typeof event.data.version === "string" ? event.data.version : null,
+        );
+      };
+      const timeoutId = window.setTimeout(
+        () => finish(false),
+        EXTENSION_INFO_TIMEOUT_MS,
+      );
+      window.addEventListener("message", handleMessage);
+      window.postMessage(
+        {
+          source: EXTENSION_MESSAGE_SOURCE,
+          type: REQUEST_EXTENSION_INFO_MESSAGE,
+          requestId,
+        },
+        window.location.origin,
+      );
+    },
+  );
+
+  if (response.received) {
+    return response.version;
+  }
+  if (!getAccessToken()) {
+    return null;
+  }
+  return (await syncBrowserExtension()) ? "legacy" : null;
 }
 
 export class ApiError extends Error {

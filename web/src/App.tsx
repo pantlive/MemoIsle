@@ -9,6 +9,7 @@ import {
 import { AppShell } from "./app/AppShell";
 import { AppViewContext } from "./app/appView";
 import type { AppProps } from "./appTypes";
+import { ExtensionUpdateBanner } from "./ExtensionUpdateBanner";
 import {
   type AppRoute,
   isStandaloneView,
@@ -1035,7 +1036,10 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
 
   return (
     <AppViewContext.Provider value={view}>
-      <AppShell />
+      <>
+        <ExtensionUpdateBanner />
+        <AppShell />
+      </>
     </AppViewContext.Provider>
   );
 }

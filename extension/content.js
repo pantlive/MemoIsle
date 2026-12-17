@@ -5,6 +5,17 @@ const EXTENSION_MESSAGE_SOURCE = "memoisle-extension";
 const ACCESS_TOKEN_SYNCED_MESSAGE = "access-token-synced";
 const READY_MESSAGE = "ready";
 const REQUEST_WEB_CONTEXT_MESSAGE = "request-web-context";
+const REQUEST_EXTENSION_INFO_MESSAGE = "request-extension-info";
+const EXTENSION_INFO_MESSAGE = "extension-info";
+
+function extensionVersion() {
+  try {
+    const version = chrome.runtime.getManifest()?.version;
+    return typeof version === "string" ? version : null;
+  } catch {
+    return null;
+  }
+}
 
 function notifyPage(message) {
   if (typeof window.postMessage !== "function") {
@@ -22,6 +33,7 @@ function notifyAccessTokenSynced(requestId, ok) {
     type: ACCESS_TOKEN_SYNCED_MESSAGE,
     requestId,
     ok,
+    version: extensionVersion(),
   });
 }
 
@@ -84,6 +96,18 @@ window.addEventListener("message", (event) => {
     reportWebContext(event.data.webOrigin, event.data.apiBaseUrl);
     return;
   }
+  if (event.data.type === REQUEST_EXTENSION_INFO_MESSAGE) {
+    if (typeof event.data.requestId !== "string" || !event.data.requestId) {
+      return;
+    }
+    notifyPage({
+      source: EXTENSION_MESSAGE_SOURCE,
+      type: EXTENSION_INFO_MESSAGE,
+      requestId: event.data.requestId,
+      version: extensionVersion(),
+    });
+    return;
+  }
   if (event.data.type !== SET_ACCESS_TOKEN_MESSAGE) {
     return;
   }
@@ -100,6 +124,7 @@ reportWebContext();
 notifyPage({
   source: EXTENSION_MESSAGE_SOURCE,
   type: READY_MESSAGE,
+  version: extensionVersion(),
 });
 notifyPage({
   source: EXTENSION_MESSAGE_SOURCE,

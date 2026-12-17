@@ -94,7 +94,7 @@ def test_download_uses_configured_deployment_origin(
         manifest = json.loads(archive.read("memoisle-extension/manifest.json"))
         config = archive.read("memoisle-extension/lib/config.js").decode()
         installer = archive.read("memoisle-extension/install.ps1").decode()
-    assert manifest["version"] == "0.5.1"
+    assert manifest["version"] == "0.5.3"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
     assert f"{origin}/*" in manifest["host_permissions"]
     assert all(
