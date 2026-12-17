@@ -1,12 +1,14 @@
 importScripts(
   "lib/config.js",
   "lib/api.js",
+  "lib/translate.js",
   "lib/history-sync.js",
   "lib/bookmark-sync.js",
   "lib/image-capture.js",
 );
 
 const MAX_SELECTED_TEXT_LENGTH = 10000;
+const TRANSLATE_MENU_ID = "memoisle-selection-translate";
 const CAPTURE_NOTIFICATION_ID = "memoisle-capture-result";
 const CAPTURE_NOTIFICATION_PREFIX = `${CAPTURE_NOTIFICATION_ID}-`;
 const PAGE_MENU_ID = "memoisle-capture-page";
@@ -709,6 +711,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender?.id !== chrome.runtime.id || !sender?.tab) {
+    return false;
+  }
+  if (message?.type !== "translate-selection") {
+    return false;
+  }
+  const text = normalizeTranslateText(message.text);
+  if (!text || text.length > MAX_TRANSLATE_TEXT_LENGTH) {
+    sendResponse({
+      ok: false,
+      code: "invalid_text",
+      message: "请选择要翻译的文字",
+    });
+    return false;
+  }
+  void requestTranslation(text).then(sendResponse).catch(() => {
+    sendResponse({
+      ok: false,
+      code: "connection_failed",
+      message: "无法连接 MemoIsle，请确认服务已启动",
+    });
+  });
+  return true;
+});
+
 chrome.runtime.onInstalled.addListener(() => {
   // 先清空再注册，避免扩展更新时出现 duplicate id 错误。
   chrome.contextMenus.removeAll(() => {
@@ -722,6 +750,17 @@ chrome.runtime.onInstalled.addListener(() => {
       title: "收藏图片到 MemoIsle",
       contexts: ["image"],
     });
+    chrome.contextMenus.create({
+      id: TRANSLATE_MENU_ID,
+      type: "checkbox",
+      title: "划词翻译图标",
+      contexts: ["action"],
+      checked: true,
+    });
+    void chrome.storage.sync.get([SELECTION_TRANSLATE_STORAGE_KEY]).then((stored) => {
+      const enabled = stored?.[SELECTION_TRANSLATE_STORAGE_KEY] !== false;
+      chrome.contextMenus.update?.(TRANSLATE_MENU_ID, { checked: enabled });
+    }).catch(() => {});
   });
   void readConfig().then((config) => Promise.all([
     syncOpenTabs(config),
@@ -844,6 +883,12 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === TRANSLATE_MENU_ID) {
+    void chrome.storage.sync.set({
+      [SELECTION_TRANSLATE_STORAGE_KEY]: info.checked === true,
+    });
+    return;
+  }
   const targetTab =
     tab?.url || !info?.pageUrl ? tab : { ...(tab || {}), url: info.pageUrl };
   if (info.menuItemId === PAGE_MENU_ID) {

@@ -815,6 +815,14 @@ export interface ModelConnectionResult {
   message: string;
 }
 
+export type WordTranslationProvider = "youdao" | "deepseek" | "jev";
+export type TextTranslationProvider = "deepseek" | "jev";
+
+export interface TranslationSetting {
+  word_provider: WordTranslationProvider;
+  text_provider: TextTranslationProvider;
+}
+
 
 export interface ResourceClassificationJob {
   id: string;

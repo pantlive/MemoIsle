@@ -11,7 +11,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from app.database import Database
 from app.image_ocr_service import recognize_image_ocr
-from app.migrations.runner import upgrade_database
+from app.migrations.runner import head_revision, upgrade_database
 from app.service import purge_orphan_attachment_files
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -214,7 +214,8 @@ def test_migration_backfills_single_images(tmp_path: Path) -> None:
             {"user": USER},
         )
     result = upgrade_database(database.engine)
-    assert result.current_revision == "0003"
+    assert result.previous_revision == "0002"
+    assert result.current_revision == head_revision()
     with sqlite3.connect(path) as connection:
         rows = connection.execute(
             "SELECT memo_id, position, is_cover, storage_name, size_bytes, sha256, "

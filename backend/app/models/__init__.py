@@ -43,6 +43,7 @@ from app.models.resources import (
     ResourceCategoryRule,
     ResourceCategoryTemplate,
     ResourceClassificationJob,
+    TranslationSetting,
 )
 from app.models.vault import (
     VaultAccessGrant,

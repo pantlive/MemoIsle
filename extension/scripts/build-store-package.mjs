@@ -10,12 +10,14 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 
 const EXTENSION_DIRECTORY = new URL("../", import.meta.url);
-const RUNTIME_FILES = [
+export const RUNTIME_FILES = [
   "manifest.json",
   "background.js",
   "content.js",
+  "translate-content.js",
   "lib/config.js",
   "lib/api.js",
+  "lib/translate.js",
   "lib/history-sync.js",
   "lib/bookmark-sync.js",
   "lib/image-capture.js",
@@ -44,10 +46,15 @@ export function parseOrigin(value, name) {
 
 export function storeManifest(manifest, webUrl, apiUrl) {
   const result = structuredClone(manifest);
-  result.content_scripts = result.content_scripts.map((script) => ({
-    ...script,
-    matches: [`${webUrl.origin}/*`],
-  }));
+  result.content_scripts = result.content_scripts.map((script) => {
+    if ((script.js || []).includes("content.js")) {
+      return {
+        ...script,
+        matches: [`${webUrl.origin}/*`],
+      };
+    }
+    return script;
+  });
   result.host_permissions = [
     ...new Set([
       ...result.host_permissions.filter((pattern) => !LOCAL_HOST_PATTERN.test(pattern)),

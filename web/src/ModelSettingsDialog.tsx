@@ -16,13 +16,22 @@ import {
   createInvitation,
   getBrowserHistorySettings,
   getInvitations,
+  getTranslationSettings,
   listModelSettings,
   resetModelSetting,
   saveModelSetting,
+  saveTranslationSettings,
   testModelConnection,
   updateBrowserHistorySettings,
 } from "./api";
-import type { InvitationStatus, ModelProvider, ModelSetting } from "./types";
+import type {
+  InvitationStatus,
+  ModelProvider,
+  ModelSetting,
+  TextTranslationProvider,
+  TranslationSetting,
+  WordTranslationProvider,
+} from "./types";
 import { languageOptions, type LanguagePreference, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
 
@@ -100,6 +109,12 @@ export default function ModelSettingsDialog({
   const [historyExtended, setHistoryExtended] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyMessage, setHistoryMessage] = useState("");
+  const [translation, setTranslation] = useState<TranslationSetting>({
+    word_provider: "youdao",
+    text_provider: "deepseek",
+  });
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationMessage, setTranslationMessage] = useState("");
   // 登录密码只保存在当前表单内存里，提交成功后清空并退出登录。
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -228,6 +243,43 @@ export default function ModelSettingsDialog({
       });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getTranslationSettings()
+      .then((settings) => {
+        if (!cancelled) setTranslation(settings);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setTranslationMessage(
+            error instanceof Error ? error.message : t("读取划词翻译设置失败"),
+          );
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function saveTranslationChannels(
+    patch: Partial<TranslationSetting>,
+  ): Promise<void> {
+    if (translationBusy) return;
+    const next = { ...translation, ...patch };
+    setTranslation(next);
+    setTranslationBusy(true);
+    setTranslationMessage("");
+    try {
+      const saved = await saveTranslationSettings(next);
+      setTranslation(saved);
+      setTranslationMessage(t("已保存，后续划词翻译立即使用新渠道。"));
+    } catch (error) {
+      setTranslationMessage(
+        error instanceof Error ? error.message : t("保存划词翻译设置失败"),
+      );
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
 
   async function toggleHistoryExtended(enabled: boolean): Promise<void> {
     if (historyBusy) return;
@@ -690,6 +742,51 @@ export default function ModelSettingsDialog({
           <p className="model-settings-note">
             {t("连接测试会发送一条固定短文本，可能产生少量 API 费用。")}
           </p>
+          <section className="settings-section" aria-labelledby="settings-translation-title">
+            <div className="settings-section-heading">
+              <div>
+                <h3 id="settings-translation-title">{t("划词翻译")}</h3>
+                <p>
+                  {t("选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在上方启用。")}
+                </p>
+              </div>
+            </div>
+            <div className="cloud-bind-form">
+              <label>
+                <span>{t("单词渠道")}</span>
+                <select
+                  aria-label={t("单词渠道")}
+                  value={translation.word_provider}
+                  disabled={translationBusy}
+                  onChange={(event) => void saveTranslationChannels({
+                    word_provider: event.target.value as WordTranslationProvider,
+                  })}
+                >
+                  <option value="youdao">{t("有道")}</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="jev">Jev</option>
+                </select>
+              </label>
+              <label>
+                <span>{t("句子渠道")}</span>
+                <select
+                  aria-label={t("句子渠道")}
+                  value={translation.text_provider}
+                  disabled={translationBusy}
+                  onChange={(event) => void saveTranslationChannels({
+                    text_provider: event.target.value as TextTranslationProvider,
+                  })}
+                >
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="jev">Jev</option>
+                </select>
+              </label>
+            </div>
+            {translationBusy && <p role="status">{t("正在保存…")}</p>}
+            {translationMessage && (
+              <p className="model-settings-message" role="status">{translationMessage}</p>
+            )}
+          </section>
         </div>
       </section>
     </div>

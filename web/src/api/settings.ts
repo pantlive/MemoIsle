@@ -7,6 +7,7 @@ import type {
   ModelProvider,
   ModelSetting,
   ModelSettingUpdate,
+  TranslationSetting,
 } from "../types";
 import { request } from "./client";
 
@@ -38,6 +39,19 @@ export async function testModelConnection(
 ): Promise<ModelConnectionResult> {
   return request<ModelConnectionResult>(`/model-settings/${provider}/test`, {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getTranslationSettings(): Promise<TranslationSetting> {
+  return request<TranslationSetting>("/translation-settings");
+}
+
+export async function saveTranslationSettings(
+  payload: TranslationSetting,
+): Promise<TranslationSetting> {
+  return request<TranslationSetting>("/translation-settings", {
+    method: "PUT",
     body: JSON.stringify(payload),
   });
 }

@@ -160,6 +160,8 @@ EXPECTED_PATHS: dict[str, tuple[str, ...]] = {
     "/api/v1/storage/cleanup": ("post",),
     "/api/v1/storage/usage": ("get",),
     "/api/v1/sync/changes": ("get",),
+    "/api/v1/translate": ("post",),
+    "/api/v1/translation-settings": ("get", "put"),
     "/api/v1/vault": ("delete", "get", "post"),
     "/api/v1/vault/access": ("get",),
     "/api/v1/vault/access/code": ("post",),
@@ -332,6 +334,12 @@ EXPECTED_SCHEMAS = {
     "ReviewSkipRequest",
     "SpeechTtsRequest",
     "SyncResponse",
+    "TextTranslationProvider",
+    "TranslateRequest",
+    "TranslateResponse",
+    "TranslationSenseRead",
+    "TranslationSettingRead",
+    "TranslationSettingUpdate",
     "ValidationError",
     "VaultAccessStatus",
     "VaultAccessVerify",
@@ -356,6 +364,7 @@ EXPECTED_SCHEMAS = {
     "WordLookupResponse",
     "WordMergeRequest",
     "WordReviewRequest",
+    "WordTranslationProvider",
 }
 
 
