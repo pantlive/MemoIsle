@@ -5,6 +5,7 @@ export {
   changePassword,
   clearAccessToken,
   createInvitation,
+  detectBrowserExtensionVersion,
   devLogin,
   downloadUserData,
   getAccessToken,

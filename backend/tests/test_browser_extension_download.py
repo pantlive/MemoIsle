@@ -73,7 +73,7 @@ def test_browser_extension_download_contains_runtime_files(
 @pytest.mark.parametrize(
     "origin",
     [
-        "https://memo.17115859.xyz:9443",
+        "https://memo.example.net:9443",
         "https://memo.example.com",
     ],
 )
