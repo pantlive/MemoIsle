@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from app.backup_service import restore_database_snapshot, snapshot_database
@@ -19,6 +20,7 @@ from app.migrations.runner import (
     MIGRATIONS_DIRECTORY,
     SNAPSHOT_KEEP_COUNT,
     UnknownDatabaseRevisionError,
+    build_config,
     current_revision,
     head_revision,
     include_object,
@@ -505,5 +507,49 @@ def test_search_index_works_after_legacy_upgrade(tmp_path: Path) -> None:
                 ),
             )
         assert _search_ids(database_path, "冰川笔记") == {created.id}
+    finally:
+        database.dispose()
+
+
+def test_translation_setting_upgrade_and_downgrade(tmp_path: Path) -> None:
+    """0004 升级建表、降级删表，再升级后结构与模型一致。"""
+
+    database_path = tmp_path / "data.db"
+    database = Database(_url(database_path))
+    try:
+        database.create_schema()
+        assert _revision(database_path) == "0004"
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+        assert "translation_setting" in tables
+
+        with database.engine.begin() as connection:
+            command.downgrade(build_config(connection), "0003")
+        assert _revision(database_path) == "0003"
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+        assert "translation_setting" not in tables
+
+        upgrade_database(database.engine)
+        assert _revision(database_path) == head_revision()
+        assert _schema_differences(database) == []
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+        assert "translation_setting" in tables
     finally:
         database.dispose()

@@ -15,8 +15,10 @@ EXTENSION_RUNTIME_FILES = (
     "manifest.json",
     "background.js",
     "content.js",
+    "translate-content.js",
     "lib/config.js",
     "lib/api.js",
+    "lib/translate.js",
     "lib/history-sync.js",
     "lib/bookmark-sync.js",
     "lib/image-capture.js",
@@ -89,7 +91,9 @@ def _deployment_files(web_base_url: str) -> dict[str, bytes]:
         raise ValueError("extension_default_config_not_found")
     manifest = json.loads((EXTENSION_DIRECTORY / "manifest.json").read_text())
     for script in manifest["content_scripts"]:
-        script["matches"] = [f"{origin}/*"]
+        files = script.get("js") or []
+        if "content.js" in files:
+            script["matches"] = [f"{origin}/*"]
     # 图片收藏仍需任意站点权限；正式下载包不保留多余的本机后端权限。
     manifest["host_permissions"] = list(
         dict.fromkeys(

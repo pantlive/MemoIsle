@@ -100,3 +100,67 @@ class ModelConnectionResult(BaseModel):
     provider: ModelProvider
     model: str
     message: str
+
+
+class WordTranslationProvider(StrEnum):
+    """单词划词翻译渠道。"""
+
+    YOUDAO = "youdao"
+    DEEPSEEK = "deepseek"
+    JEV = "jev"
+
+
+class TextTranslationProvider(StrEnum):
+    """句子划词翻译渠道。"""
+
+    DEEPSEEK = "deepseek"
+    JEV = "jev"
+
+
+class TranslationSettingRead(BaseModel):
+    """当前账号的划词翻译渠道。"""
+
+    word_provider: WordTranslationProvider
+    text_provider: TextTranslationProvider
+
+
+class TranslationSettingUpdate(BaseModel):
+    """保存划词翻译渠道。"""
+
+    word_provider: WordTranslationProvider
+    text_provider: TextTranslationProvider
+
+
+class TranslateRequest(BaseModel):
+    """划词翻译请求；去掉首尾空白后限制在 1–2000 字。"""
+
+    text: str = Field(min_length=1, max_length=2_000)
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        """去掉首尾空白，拒绝只含空白的选区。"""
+
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("请选择要翻译的文字")
+        return cleaned
+
+
+class TranslationSenseRead(BaseModel):
+    """单词翻译中的一条释义。"""
+
+    part_of_speech: str | None = None
+    definition: str
+    example: str | None = None
+
+
+class TranslateResponse(BaseModel):
+    """划词翻译结果。"""
+
+    mode: Literal["word", "text"]
+    source_text: str
+    translation: str
+    phonetic: str | None = None
+    senses: list[TranslationSenseRead] = Field(default_factory=list)
+    provider: str

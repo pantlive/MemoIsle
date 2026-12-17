@@ -27,6 +27,7 @@ from app.relay_service import RelayHub, relay_purge_loop
 from app.resource_classification_api import router as resource_classification_router
 from app.resource_classification_service import resource_classification_loop
 from app.resource_summary_service import resource_summary_loop
+from app.translation_api import router as translation_router
 from app.vault_api import router as vault_router
 
 
@@ -133,6 +134,7 @@ def create_app(
     )
     application.include_router(router, prefix="/api/v1")
     application.include_router(model_settings_router, prefix="/api/v1")
+    application.include_router(translation_router, prefix="/api/v1")
     application.include_router(memo_tools_router, prefix="/api/v1")
     application.include_router(resource_classification_router, prefix="/api/v1")
     application.include_router(vault_router, prefix="/api/v1")

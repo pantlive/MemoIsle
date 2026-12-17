@@ -4,6 +4,7 @@ import test from "node:test";
 import { inflateRawSync } from "node:zlib";
 
 import {
+  RUNTIME_FILES,
   buildZip,
   parseOrigin,
   storeBackground,
@@ -24,6 +25,22 @@ test("商店版只信任正式 Web 地址，去掉本机开发地址", () => {
   assert.ok(result.host_permissions.every((pattern) => !/localhost|127\.0\.0\.1/.test(pattern)));
   // 原清单不被修改。
   assert.ok(manifest.content_scripts[0].matches.some((pattern) => pattern.includes("localhost")));
+});
+
+test("商店版保留划词脚本的全部网站匹配，并打进新文件", () => {
+  const result = storeManifest(manifest, web, api);
+  const loginScript = result.content_scripts.find((script) =>
+    (script.js || []).includes("content.js"),
+  );
+  const translateScript = result.content_scripts.find((script) =>
+    (script.js || []).includes("translate-content.js"),
+  );
+  assert.deepEqual(loginScript.matches, ["https://memo.example.com/*"]);
+  assert.deepEqual(translateScript.matches, ["<all_urls>"]);
+  assert.equal(translateScript.run_at, "document_idle");
+  assert.equal(translateScript.all_frames, false);
+  assert.ok(RUNTIME_FILES.includes("translate-content.js"));
+  assert.ok(RUNTIME_FILES.includes("lib/translate.js"));
 });
 
 test("商店版默认地址换成正式地址", () => {
