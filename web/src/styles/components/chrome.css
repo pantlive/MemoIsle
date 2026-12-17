@@ -1246,3 +1246,48 @@ summary:focus-visible {
 .theme-options button {
   padding: 0 12px;
 }
+/* 打开 Web 时模型服务连不上：警示色提醒条 + 设置入口上的红点。 */
+.model-connection-status {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.model-connection-copy {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-connection-status .status-actions {
+  flex: 0 0 auto;
+}
+.model-connection-status .status-actions button {
+  color: var(--danger);
+}
+.model-settings-alert-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.nav-item .model-settings-alert-dot {
+  position: static;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+.app-shell.sidebar-collapsed .nav-item .model-settings-alert-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .model-connection-status {
+    margin-top: 10px;
+  }
+}

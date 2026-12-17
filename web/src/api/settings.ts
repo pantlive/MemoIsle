@@ -35,11 +35,12 @@ export async function resetModelSetting(
 
 export async function testModelConnection(
   provider: ModelProvider,
-  payload: ModelSettingUpdate,
+  payload?: ModelSettingUpdate,
 ): Promise<ModelConnectionResult> {
   return request<ModelConnectionResult>(`/model-settings/${provider}/test`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    // 不传 body 时测试已保存（或服务器默认）的配置，设置弹窗仍按表单内容测试。
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
 }
 

@@ -4,6 +4,7 @@ import BrandLogo from "../BrandLogo";
 import DataMenu from "../DataMenu";
 import Icon from "../Icon";
 import MemoBatchToolbar from "../MemoBatchToolbar";
+import { ModelConnectionNotice } from "../ModelConnectionNotice";
 import { ImageCard, MemoListRow } from "../MemoListRow";
 import QuickAccess from "../QuickAccess";
 import ResourceClassificationInsight from "../ResourceClassificationInsight";
@@ -249,6 +250,8 @@ export function AppWorkspace() {
     showBrowserPageHelp,
     showMemo,
     showRelayNotice,
+    modelConnectionFailures,
+    dismissModelConnections,
     switchType,
     t,
     themeButtonLabel,
@@ -329,8 +332,14 @@ export function AppWorkspace() {
             type="button"
             className="model-settings-open"
             onClick={() => setModelSettingsOpen(true)}
-            aria-label={t("打开设置")}
-          ><Icon name="settings" size={18} /><span className="top-bar-label">{t("设置")}</span></button>
+            aria-label={modelConnectionFailures.length > 0
+              ? t("打开设置（模型服务异常）")
+              : t("打开设置")}
+          ><Icon name="settings" size={18} /><span className="top-bar-label">{t("设置")}</span>
+            {modelConnectionFailures.length > 0 && (
+              <span className="model-settings-alert-dot" aria-hidden="true" />
+            )}
+          </button>
           <div className="data-export-controls">
             <input
               ref={wordImportInputRef}
@@ -434,6 +443,12 @@ export function AppWorkspace() {
             <button type="button" onClick={openRelay}>{t("打开传输")}</button>
           </div>
         )}
+
+        <ModelConnectionNotice
+          failures={modelConnectionFailures}
+          onOpenSettings={() => setModelSettingsOpen(true)}
+          onDismiss={dismissModelConnections}
+        />
 
         <main className="main-content">
           {forgetOpen ? <ForgetPanel /> : relayOpen ? <RelayPanel inbox={relayInbox} /> : ledgerOpen ? <LedgerPanel /> : vaultOpen ? <VaultPanel /> : <>

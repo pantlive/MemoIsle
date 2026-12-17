@@ -73,6 +73,7 @@ export function AppSidebar() {
     healthIssueCount,
     ledgerOpen,
     memoCounts,
+    modelConnectionFailures,
     onLogout,
     openRelay,
     relayBadgeText,
@@ -137,7 +138,11 @@ export function AppSidebar() {
               <button
                 className={active ? "nav-item active" : "nav-item"}
                 disabled={!enabled}
-                aria-label={item.action === "relay" ? relayUnreadLabel : undefined}
+                aria-label={item.action === "relay"
+                  ? relayUnreadLabel
+                  : item.action === "settings" && modelConnectionFailures.length > 0
+                    ? t("设置（模型服务异常）")
+                    : undefined}
                 onClick={() => {
                   if (item.view === "word") {
                     enterWordCapture();
@@ -181,6 +186,9 @@ export function AppSidebar() {
                 <span className="nav-label">{item.label}</span>
                 {item.action === "relay" && relayUnread > 0 && (
                   <span className="relay-badge" aria-hidden="true">{relayBadgeText}</span>
+                )}
+                {item.action === "settings" && modelConnectionFailures.length > 0 && (
+                  <span className="model-settings-alert-dot" aria-hidden="true" />
                 )}
                 {item.view === "inbox" && memoCounts !== null && (
                   <span className="nav-count">{memoCounts.inbox_count}</span>

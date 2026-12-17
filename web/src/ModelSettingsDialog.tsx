@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import { languageOptions, type LanguagePreference, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
+import { MODEL_PROVIDER_NAMES } from "./modelProviders";
 import ServerCapabilitiesSection from "./ServerCapabilitiesSection";
 
 interface ModelSettingsDialogProps {
@@ -63,12 +64,12 @@ const providerDetails: Record<ModelProvider, {
   addressHint: string;
 }> = {
   deepseek: {
-    name: "DeepSeek",
+    name: MODEL_PROVIDER_NAMES.deepseek,
     get purpose() { return t("根据你的整理要求生成分类模板，预览后可编辑并加入模板。"); },
     get addressHint() { return t("中转服务需兼容 Chat Completions 和 JSON 输出。可填写基础地址或完整 /chat/completions 地址。"); },
   },
   jev: {
-    name: "Jev · TypeSafe AI",
+    name: MODEL_PROVIDER_NAMES.jev,
     get purpose() { return t("为新收藏的网页选择已有分类；图片继续使用现有 OCR 与视觉标签流程。"); },
     get addressHint() { return t("中转服务需兼容 TypeSafe 接口。可填写基础地址或完整 /systemone 地址。"); },
   },

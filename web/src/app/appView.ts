@@ -3,6 +3,7 @@ import { createContext, useContext, type Dispatch, type SetStateAction } from "r
 import type { CaptureTypeSuggestion } from "../captureTypeSuggestion";
 import type { ImageUploadTask } from "../hooks/useImageUpload";
 import type { MessageKey, MessageParams } from "../i18n";
+import type { ModelConnectionFailure } from "../modelConnectionWatcher";
 import type {
   BrowserOpenTab,
   Memo,
@@ -32,6 +33,9 @@ export type AppViewModel = {
   setNewBody: Dispatch<SetStateAction<string>>;
   setNewPhonetic: Dispatch<SetStateAction<string>>;
   setMessage: Dispatch<SetStateAction<string>>;
+  /** 打开 Web 时测试失败的模型服务；为空表示没有提醒。 */
+  modelConnectionFailures: ModelConnectionFailure[];
+  dismissModelConnections: () => void;
   [key: string]: any;
 };
 
