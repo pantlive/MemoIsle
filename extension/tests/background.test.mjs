@@ -53,6 +53,7 @@ function createHarness({
   storedAccessToken = "test-access-token",
   storedHistoryState = null,
   idleState = "active",
+  scriptInjectionFailures = [],
   // 传入上一个后台实例的本地存储，模拟后台被回收后重新唤醒。
   sharedLocalStore = null,
   notificationResult,
@@ -196,12 +197,16 @@ function createHarness({
     },
     scripting: {
       async executeScript(details) {
-        const kind = details.args?.[0] || "selection";
+        const kind = details.files ? "files" : (details.args?.[0] || "selection");
         calls.scriptExecutions.push({
           target: jsonValue(details.target),
           kind,
           args: jsonValue(details.args ?? []),
+          files: jsonValue(details.files ?? []),
         });
+        if (scriptInjectionFailures.includes(details.target.tabId)) {
+          throw new Error("page script injection failed");
+        }
         if (kind !== "selection" && toastInjectionError) {
           throw new Error("page script injection failed");
         }
@@ -527,8 +532,36 @@ test("安装时注册最小化的网页与图片右键菜单", () => {
   ]);
 });
 
+test("安装或更新后给已打开的网页注入划词脚本并跳过不支持的页面", async () => {
+  for (const reason of ["install", "update"]) {
+    const harness = createHarness({
+      openTabs: [
+        { id: 1, url: "http://example.com/article" },
+        { id: 2, url: "https://example.org/article" },
+        { id: 3, url: "chrome://settings" },
+        { id: 4, url: "https://chrome.google.com/webstore" },
+        { id: 5, url: "https://chromewebstore.google.com/" },
+        { id: 6, url: "https://microsoftedge.microsoft.com/addons" },
+        { id: 7, url: "https://restricted.example.com/" },
+      ],
+      scriptInjectionFailures: [7],
+    });
+
+    harness.listeners.installed({ reason });
+    await waitFor(
+      () => harness.calls.scriptExecutions.filter((item) => item.kind === "files").length === 3,
+      "等待给已打开的网页注入划词脚本",
+    );
+
+    const injections = harness.calls.scriptExecutions.filter((item) => item.kind === "files");
+    assert.deepEqual(injections.map((item) => item.target.tabId), [1, 2, 7]);
+    assert.ok(injections.every((item) => item.target.allFrames === true));
+    assert.ok(injections.every((item) => item.files.includes("translate-content.js")));
+  }
+});
+
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.3");
+  assert.equal(manifest.version, "0.5.4");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -577,7 +610,8 @@ test("扩展清单只在本地 MemoIsle 页面接收登录凭证", () => {
       matches: ["<all_urls>"],
       js: ["translate-content.js"],
       run_at: "document_idle",
-      all_frames: false,
+      all_frames: true,
+      match_about_blank: true,
     },
   ]);
 });

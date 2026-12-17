@@ -72,12 +72,12 @@ describe("扩展版本检测", () => {
         dispatchExtensionMessage({
           type: "extension-info",
           requestId: message.requestId,
-          version: "0.5.3",
+          version: "0.5.4",
         });
       }
     });
 
-    await expect(detectBrowserExtensionVersion()).resolves.toBe("0.5.3");
+    await expect(detectBrowserExtensionVersion()).resolves.toBe("0.5.4");
   });
 
   it("无版本回答但能同步凭证时识别为 legacy", async () => {

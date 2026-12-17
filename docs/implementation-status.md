@@ -431,7 +431,7 @@ android/app/build/outputs/apk/debug/app-debug.apk
 点击 Web 顶栏“下载扩展”，解压 `memoisle-browser-extension-<version>.zip`，然后在
 Chrome 或 Edge 的扩展管理页启用开发者模式并选择“加载已解压的扩展”。加载后刷新
 MemoIsle 页面并登录，使页面把当前用户凭证同步给扩展。
-本地开发也可以直接加载仓库中的 `extension` 目录。扩展 0.5.3 起在任意网页注入划词脚本：选中文字后出现图标，点击后才把选区发到 MemoIsle 翻译；商店包与网站下载包都保留该脚本的 `<all_urls>` 匹配，只把登录凭证脚本改成正式 Web 地址。
+本地开发也可以直接加载仓库中的 `extension` 目录。扩展 0.5.4 起在任意网页和 iframe 注入划词脚本：选中文字后出现图标，点击后才把选区发到 MemoIsle 翻译；安装或更新扩展时也会给已打开的网页补注入脚本。商店包与网站下载包都保留该脚本的 `<all_urls>` 匹配，只把登录凭证脚本改成正式 Web 地址。Chrome 内置 PDF 阅读器不支持扩展注入。
 
 ## 4. 已执行验证
 

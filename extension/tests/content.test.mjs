@@ -9,7 +9,7 @@ const contentSource = await readFile(
   "utf8",
 );
 
-function createHarness({ version = "0.5.3", manifestError = false } = {}) {
+function createHarness({ version = "0.5.4", manifestError = false } = {}) {
   const messages = [];
   let messageListener;
   const window = {
@@ -71,11 +71,11 @@ test("同源网页询问时返回扩展版本", () => {
     source: "memoisle-extension",
     type: "extension-info",
     requestId: "version-check-1",
-    version: "0.5.3",
+    version: "0.5.4",
   });
   assert.equal(response?.targetOrigin, "https://app.example.com");
   const ready = harness.messages.find(({ data }) => data.type === "ready");
-  assert.equal(ready?.data.version, "0.5.3");
+  assert.equal(ready?.data.version, "0.5.4");
 });
 
 test("凭证同步回包包含扩展版本", async () => {
@@ -92,7 +92,7 @@ test("凭证同步回包包含扩展版本", async () => {
   const response = harness.messages.find(
     ({ data }) => data.type === "access-token-synced",
   );
-  assert.equal(response?.data.version, "0.5.3");
+  assert.equal(response?.data.version, "0.5.4");
 });
 
 test("忽略其他源发来的版本询问", () => {

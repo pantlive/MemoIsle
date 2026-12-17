@@ -99,7 +99,7 @@ def test_download_uses_configured_deployment_origin(
         installer = archive.read("memoisle-extension/install.ps1").decode()
     assert "memoisle-extension/translate-content.js" in names
     assert "memoisle-extension/lib/translate.js" in names
-    assert manifest["version"] == "0.5.3"
+    assert manifest["version"] == "0.5.4"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
     translate_script = next(
         script
@@ -107,6 +107,8 @@ def test_download_uses_configured_deployment_origin(
         if "translate-content.js" in script.get("js", [])
     )
     assert translate_script["matches"] == ["<all_urls>"]
+    assert translate_script["all_frames"] is True
+    assert translate_script["match_about_blank"] is True
     assert f"{origin}/*" in manifest["host_permissions"]
     assert all(
         "localhost" not in value and "127.0.0.1" not in value
