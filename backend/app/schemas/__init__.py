@@ -11,10 +11,22 @@ from app.schemas import (
     memos,
     review,
     settings,
+    system,
     vault,
 )
 
-for _module in (common, settings, auth, memos, review, browser, vault, ledger, forget):
+for _module in (
+    common,
+    settings,
+    auth,
+    memos,
+    review,
+    browser,
+    vault,
+    ledger,
+    forget,
+    system,
+):
     for _name, _value in vars(_module).items():
         if _name.startswith("_"):
             continue

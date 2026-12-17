@@ -215,6 +215,12 @@ export function AppImageDetail() {
                   {selectedMemo.image_ocr_error}
                 </p>
               )}
+            {selectedMemo.image_ocr_status === "disabled" &&
+              !selectedMemo.image_ocr_error && (
+                <p className="image-ocr-error" role="status">
+                  {t("服务端未启用图片文字识别")}
+                </p>
+              )}
             {selectedMemo.image_ocr_status === "ready" &&
               (selectedMemo.image_ocr_text?.trim() ? (
                 <pre className="image-ocr-text">

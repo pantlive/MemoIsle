@@ -136,6 +136,7 @@ Web / Android 搜索
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 健康检查 |
+| GET | `/api/v1/system/capabilities` | 需要登录；返回图片 OCR、语音转写、TTS、会议纪要、网页摘要是否可用及原因（只写缺少的环境变量或依赖名，不含地址和密钥），`Cache-Control: no-store` |
 | GET | `/api/v1/auth/providers` | 读取可用登录方式；第三方登录默认全部关闭 |
 | GET/HEAD | `/api/v1/android/download` | 公开下载签名 Android APK，支持断点续传 |
 | GET | `/api/v1/android/latest` | 公开读取已发布 APK 的版本号、SHA-256、大小和更新说明，供安卓端自动更新；未发布返回 404 |

@@ -47,6 +47,17 @@ interface SpeechRecognitionWindow extends Window {
   webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
 }
 
+/** 当前浏览器是否提供语音识别（只检测构造函数，不创建识别器）。 */
+export function isBrowserSpeechRecognitionSupported(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const speechWindow = window as SpeechRecognitionWindow;
+  return Boolean(
+    speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition,
+  );
+}
+
 /** 创建可选的浏览器语音识别器；不支持时返回 null。 */
 export function createBrowserSpeechRecognition():
   | BrowserSpeechRecognitionController

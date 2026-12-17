@@ -215,7 +215,7 @@ export function useVoiceCapture(options: {
   const startBrowserTranscription = (resetAutomaticText = true) => {
     const recognition = createBrowserSpeechRecognition();
     if (!recognition) {
-      setVoiceTranscriptionMessage(t("当前浏览器不支持自动转写，录音完成后可手动填写文字。"));
+      setVoiceTranscriptionMessage(t("当前浏览器不支持自动转写，服务端也不提供转写，录音完成后可手动填写文字。"));
       return;
     }
     voiceTranscriptionActiveRef.current = true;

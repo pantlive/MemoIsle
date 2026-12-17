@@ -217,3 +217,5 @@ export {
   runRestoreDrill,
   verifyLatestBackup,
 } from "./maintenance";
+
+export { getServerCapabilities } from "./system";

@@ -1992,3 +1992,58 @@
 .image-card-body small.image-card-tags {
   color: var(--primary-hover);
 }
+
+/* 设置：服务端功能 */
+.server-capabilities-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.server-capability {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 12px;
+}
+.server-capability-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.server-capability-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.server-capability-badge {
+  flex: none;
+  border-radius: 999px;
+  background: var(--surface);
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.server-capability-badge.available {
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+.server-capability-badge.unavailable {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.server-capability-reason,
+.server-capability-browser,
+.server-capabilities-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.server-capabilities-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger);
+  font-size: 12px;
+}

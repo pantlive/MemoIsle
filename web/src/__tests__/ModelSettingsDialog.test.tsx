@@ -20,6 +20,7 @@ vi.mock("../api", async (importOriginal) => ({
   getBrowserHistorySettings: vi.fn(),
   getTranslationSettings: vi.fn(),
   saveTranslationSettings: vi.fn(),
+  getServerCapabilities: vi.fn().mockResolvedValue([]),
 }));
 
 let container: HTMLDivElement;

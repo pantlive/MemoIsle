@@ -1052,3 +1052,29 @@ export interface LedgerTagUsage {
   last_on: string;
   totals: LedgerCurrencyTotal[];
 }
+
+/** 服务端可选功能标识。 */
+export type ServerCapabilityKey =
+  | "image_ocr"
+  | "speech_transcription"
+  | "tts"
+  | "meeting_summary"
+  | "resource_summary";
+
+export type ServerCapabilityStatus =
+  | "available"
+  | "disabled"
+  | "unavailable"
+  | "not_implemented";
+
+/** 单项服务端功能的可用状态；reason 只写缺少的配置项或依赖名。 */
+export interface ServerCapability {
+  key: ServerCapabilityKey;
+  supported: boolean;
+  status: ServerCapabilityStatus;
+  reason: string;
+}
+
+export interface ServerCapabilitiesResponse {
+  capabilities: ServerCapability[];
+}
