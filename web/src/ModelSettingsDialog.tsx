@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import { languageOptions, type LanguagePreference, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
+import ServerCapabilitiesSection from "./ServerCapabilitiesSection";
 
 interface ModelSettingsDialogProps {
   themePreference: ThemePreference;
@@ -566,6 +567,7 @@ export default function ModelSettingsDialog({
               </button>
             </div>
           </section>
+          <ServerCapabilitiesSection />
           <section className="settings-section" aria-labelledby="settings-android-title">
             <div className="settings-section-heading">
               <div>

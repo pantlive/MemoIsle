@@ -104,7 +104,7 @@ export const en = {
   "请先补充内容，再标记为整理完成。": "Add some content before marking it sorted.",
   "已整理完成，并移出收件箱。": "Sorted and removed from the inbox.",
   "已归档，并移出收件箱。": "Archived and removed from the inbox.",
-  "当前浏览器不支持自动转写，录音完成后可手动填写文字。": "This browser doesn't support automatic transcription. Add the text manually after recording.",
+  "当前浏览器不支持自动转写，服务端也不提供转写，录音完成后可手动填写文字。": "This browser doesn't support automatic transcription, and the server doesn't provide it either. Add the text manually after recording.",
   "正在实时转写，录音结束后仍可编辑结果。": "Transcribing live; you can edit the result after recording.",
   "浏览器语音识别不可用，原始录音仍会保留，可手动填写文字。": "Browser speech recognition is unavailable. The recording is kept; add the text manually.",
   "浏览器转写暂时失败，录音仍会继续。": "Browser transcription failed for now; recording continues.",
@@ -2019,4 +2019,19 @@ export const en = {
   "{size}（{count} 个）": "{size} ({count})",
   "{size}（{count} 个，保留 {days} 天）": "{size} ({count}, kept {days} days)",
   "{size}（{count} 个文件）": "{size} ({count} files)",
+
+  // 服务端功能（ServerCapabilitiesSection.tsx / AppImageDetail.tsx）
+  "服务端功能": "Server features",
+  "当前服务端未启用或暂未支持的功能会在这里说明原因。": "Features that are disabled or not yet supported on this server are explained here.",
+  "正在读取服务端功能…": "Loading server features…",
+  "服务端功能读取失败：{reason}": "Couldn't load server features: {reason}",
+  "语音转写": "Speech transcription",
+  "服务端语音合成": "Server text-to-speech",
+  "会议纪要": "Meeting summary",
+  "未启用": "Disabled",
+  "不可用": "Unavailable",
+  "暂未支持": "Not supported yet",
+  "当前浏览器支持自动转写，录音时会在本机识别。": "This browser supports automatic transcription; speech is recognized locally while recording.",
+  "当前浏览器也不支持自动转写，录音后需手动填写文字。": "This browser doesn't support automatic transcription either. Add the text manually after recording.",
+  "服务端未启用图片文字识别": "Image text recognition isn't enabled on the server",
 } as const satisfies Record<string, string>;

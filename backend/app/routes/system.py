@@ -16,8 +16,10 @@ from app.browser_extension_service import (
     browser_extension_archive_filename,
     build_browser_extension_archive,
 )
+from app.capabilities_service import collect_server_capabilities
 from app.config import ANDROID_APK_METADATA_FILENAME, Settings
-from app.routes.deps import SettingsDependency
+from app.routes.deps import SettingsDependency, UserDependency
+from app.schemas import ServerCapabilitiesRead
 
 router = APIRouter()
 
@@ -34,6 +36,24 @@ def health() -> dict[str, str]:
     """提供部署和开发环境健康检查。"""
 
     return {"status": "ok"}
+
+
+@router.get(
+    "/system/capabilities",
+    response_model=ServerCapabilitiesRead,
+    tags=["system"],
+)
+def server_capabilities_route(
+    _user_id: UserDependency,
+    settings: SettingsDependency,
+    response: Response,
+) -> ServerCapabilitiesRead:
+    """返回服务端各项可选功能是否可用及原因；需要登录，不含地址或密钥。"""
+
+    response.headers["Cache-Control"] = "no-store"
+    return ServerCapabilitiesRead.model_validate(
+        {"capabilities": collect_server_capabilities(settings)},
+    )
 
 
 @router.api_route(
