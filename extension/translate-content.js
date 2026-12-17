@@ -1,8 +1,18 @@
+(() => {
 const TRANSLATE_HOST_ID = "memoisle-translate-host";
 const TRANSLATE_ICON_SIZE = 28;
 const TRANSLATE_CARD_WIDTH = 320;
 const MAX_TRANSLATE_TEXT_LENGTH = 2000;
 const SELECTION_TRANSLATE_STORAGE_KEY = "selectionTranslateEnabled";
+const INSTANCE_ATTRIBUTE = "data-memoisle-translate";
+const INSTANCE_TOKEN = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const rootElement = document.documentElement;
+
+if (!rootElement) {
+  return;
+}
+
+rootElement.setAttribute(INSTANCE_ATTRIBUTE, INSTANCE_TOKEN);
 
 let selectionTranslateEnabled = true;
 let translateHost = null;
@@ -11,7 +21,68 @@ let translateText = "";
 let translateRect = null;
 let translateMode = "hidden";
 let translateRequestSeq = 0;
-let ignoreMouseUp = false;
+let pointerIsDown = false;
+let selectionRefreshTimer = null;
+let storageChangeListener = null;
+let stopped = false;
+
+function isCurrentInstance() {
+  if (stopped) {
+    return false;
+  }
+  try {
+    return (
+      rootElement.getAttribute(INSTANCE_ATTRIBUTE) === INSTANCE_TOKEN &&
+      typeof chrome !== "undefined" &&
+      Boolean(chrome.runtime?.id)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function clearSelectionRefreshTimer() {
+  if (selectionRefreshTimer !== null) {
+    window.clearTimeout(selectionRefreshTimer);
+    selectionRefreshTimer = null;
+  }
+}
+
+function stopInstance() {
+  if (stopped) {
+    return;
+  }
+  stopped = true;
+  clearSelectionRefreshTimer();
+  document.removeEventListener("selectionchange", onSelectionChange, true);
+  window.removeEventListener("pointerdown", onPointerDown, true);
+  window.removeEventListener("pointerup", onPointerUp, true);
+  window.removeEventListener("mouseup", onMouseUp, true);
+  window.removeEventListener("keyup", onKeyUp, true);
+  window.removeEventListener("keydown", onKeyDown, true);
+  window.removeEventListener("mousedown", onMouseDown, true);
+  window.removeEventListener("scroll", onScroll, true);
+  if (storageChangeListener) {
+    try {
+      chrome.storage?.onChanged?.removeListener?.(storageChangeListener);
+    } catch {
+      // 扩展上下文失效时不再保留存储监听器。
+    }
+    storageChangeListener = null;
+  }
+  removeTranslateHost();
+  if (rootElement.getAttribute(INSTANCE_ATTRIBUTE) === INSTANCE_TOKEN) {
+    rootElement.removeAttribute(INSTANCE_ATTRIBUTE);
+  }
+}
+
+function requireCurrentInstance() {
+  if (isCurrentInstance()) {
+    return true;
+  }
+  stopInstance();
+  return false;
+}
 
 function isEditableNode(node) {
   let current = node;
@@ -67,6 +138,7 @@ function readPageSelection() {
 }
 
 function removeTranslateHost() {
+  clearSelectionRefreshTimer();
   translateRequestSeq += 1;
   translateMode = "hidden";
   translateText = "";
@@ -129,10 +201,16 @@ function applyButtonChrome(button, variant) {
 
 function bindPreserveSelection(element) {
   element.addEventListener("mousedown", (event) => {
+    if (!requireCurrentInstance()) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });
   element.addEventListener("mouseup", (event) => {
+    if (!requireCurrentInstance()) {
+      return;
+    }
     event.stopPropagation();
   });
 }
@@ -154,6 +232,9 @@ function showTranslateIcon(rect, text) {
   applyButtonChrome(button, "icon");
   bindPreserveSelection(button);
   button.addEventListener("click", (event) => {
+    if (!requireCurrentInstance()) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     startSelectionTranslate();
@@ -235,6 +316,9 @@ function renderTranslateCard(view) {
     applyButtonChrome(copyButton, "action");
     bindPreserveSelection(copyButton);
     copyButton.addEventListener("click", (event) => {
+      if (!requireCurrentInstance()) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       void copyTranslation(String(view.result.translation), copyButton);
@@ -248,6 +332,9 @@ function renderTranslateCard(view) {
   applyButtonChrome(closeButton, "action");
   bindPreserveSelection(closeButton);
   closeButton.addEventListener("click", (event) => {
+    if (!requireCurrentInstance()) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     removeTranslateHost();
@@ -283,6 +370,9 @@ async function copyTranslation(value, button) {
 }
 
 function startSelectionTranslate() {
+  if (!requireCurrentInstance()) {
+    return;
+  }
   const text = translateText;
   if (!text) {
     return;
@@ -290,34 +380,44 @@ function startSelectionTranslate() {
   const seq = (translateRequestSeq += 1);
   translateMode = "loading";
   renderTranslateCard({ kind: "loading", text });
-  chrome.runtime.sendMessage({ type: "translate-selection", text }, (response) => {
-    if (seq !== translateRequestSeq) {
-      return;
-    }
-    if (chrome.runtime?.lastError) {
-      translateMode = "error";
-      renderTranslateCard({
-        kind: "error",
-        text,
-        message: "翻译失败，请稍后重试",
-      });
-      return;
-    }
-    if (!response?.ok) {
-      translateMode = "error";
-      renderTranslateCard({
-        kind: "error",
-        text,
-        message: response?.message || "翻译失败，请稍后重试",
-      });
-      return;
-    }
-    translateMode = "result";
-    renderTranslateCard({ kind: "result", text, result: response.result });
-  });
+  try {
+    chrome.runtime.sendMessage({ type: "translate-selection", text }, (response) => {
+      if (!requireCurrentInstance()) {
+        return;
+      }
+      if (seq !== translateRequestSeq) {
+        return;
+      }
+      if (chrome.runtime?.lastError) {
+        translateMode = "error";
+        renderTranslateCard({
+          kind: "error",
+          text,
+          message: "翻译失败，请稍后重试",
+        });
+        return;
+      }
+      if (!response?.ok) {
+        translateMode = "error";
+        renderTranslateCard({
+          kind: "error",
+          text,
+          message: response?.message || "翻译失败，请稍后重试",
+        });
+        return;
+      }
+      translateMode = "result";
+      renderTranslateCard({ kind: "result", text, result: response.result });
+    });
+  } catch {
+    stopInstance();
+  }
 }
 
 function refreshTranslateIcon() {
+  if (!requireCurrentInstance()) {
+    return;
+  }
   if (!selectionTranslateEnabled) {
     removeTranslateHost();
     return;
@@ -335,22 +435,59 @@ function refreshTranslateIcon() {
   showTranslateIcon(picked.rect, picked.text);
 }
 
+function scheduleSelectionRefresh(delay = 250) {
+  clearSelectionRefreshTimer();
+  let completed = false;
+  const timerId = window.setTimeout(() => {
+    completed = true;
+    selectionRefreshTimer = null;
+    if (!requireCurrentInstance() || pointerIsDown) {
+      return;
+    }
+    refreshTranslateIcon();
+  }, delay);
+  selectionRefreshTimer = completed ? null : timerId;
+}
+
+function handlePointerDown(event) {
+  if (eventFromTranslateHost(event)) {
+    return;
+  }
+  pointerIsDown = true;
+  clearSelectionRefreshTimer();
+  if (translateMode !== "hidden") {
+    removeTranslateHost();
+  }
+}
+
+function handlePointerUp(event) {
+  if (eventFromTranslateHost(event)) {
+    return;
+  }
+  pointerIsDown = false;
+  scheduleSelectionRefresh();
+}
+
 function handleMouseUp(event) {
   if (eventFromTranslateHost(event)) {
     return;
   }
-  if (ignoreMouseUp) {
-    ignoreMouseUp = false;
-    return;
-  }
-  window.setTimeout(refreshTranslateIcon, 0);
+  window.setTimeout(() => {
+    if (requireCurrentInstance()) {
+      refreshTranslateIcon();
+    }
+  }, 0);
 }
 
 function handleKeyUp(event) {
   if (event.key === "Escape") {
     return;
   }
-  window.setTimeout(refreshTranslateIcon, 0);
+  window.setTimeout(() => {
+    if (requireCurrentInstance()) {
+      refreshTranslateIcon();
+    }
+  }, 0);
 }
 
 function handleKeyDown(event) {
@@ -365,7 +502,6 @@ function handleMouseDown(event) {
   }
   if (translateMode !== "hidden") {
     removeTranslateHost();
-    ignoreMouseUp = true;
   }
 }
 
@@ -379,29 +515,91 @@ function handleScroll(event) {
 }
 
 function applySelectionTranslateEnabled(value) {
+  if (!requireCurrentInstance()) {
+    return;
+  }
   selectionTranslateEnabled = value !== false;
   if (!selectionTranslateEnabled) {
     removeTranslateHost();
   }
 }
 
-document.addEventListener("mouseup", handleMouseUp);
-document.addEventListener("keyup", handleKeyUp);
-document.addEventListener("keydown", handleKeyDown);
-document.addEventListener("mousedown", handleMouseDown);
-window.addEventListener("scroll", handleScroll, true);
+function onSelectionChange() {
+  if (!requireCurrentInstance() || pointerIsDown) {
+    return;
+  }
+  scheduleSelectionRefresh();
+}
+
+function onPointerDown(event) {
+  if (requireCurrentInstance()) {
+    handlePointerDown(event);
+  }
+}
+
+function onPointerUp(event) {
+  if (requireCurrentInstance()) {
+    handlePointerUp(event);
+  }
+}
+
+function onMouseUp(event) {
+  if (requireCurrentInstance()) {
+    handleMouseUp(event);
+  }
+}
+
+function onKeyUp(event) {
+  if (requireCurrentInstance()) {
+    handleKeyUp(event);
+  }
+}
+
+function onKeyDown(event) {
+  if (requireCurrentInstance()) {
+    handleKeyDown(event);
+  }
+}
+
+function onMouseDown(event) {
+  if (requireCurrentInstance()) {
+    handleMouseDown(event);
+  }
+}
+
+function onScroll(event) {
+  if (requireCurrentInstance()) {
+    handleScroll(event);
+  }
+}
+
+document.addEventListener("selectionchange", onSelectionChange, true);
+window.addEventListener("pointerdown", onPointerDown, true);
+window.addEventListener("pointerup", onPointerUp, true);
+window.addEventListener("mouseup", onMouseUp, true);
+window.addEventListener("keyup", onKeyUp, true);
+window.addEventListener("keydown", onKeyDown, true);
+window.addEventListener("mousedown", onMouseDown, true);
+window.addEventListener("scroll", onScroll, true);
 
 if (chrome.storage?.sync?.get) {
   void chrome.storage.sync.get([SELECTION_TRANSLATE_STORAGE_KEY]).then((stored) => {
-    applySelectionTranslateEnabled(stored?.[SELECTION_TRANSLATE_STORAGE_KEY]);
+    if (requireCurrentInstance()) {
+      applySelectionTranslateEnabled(stored?.[SELECTION_TRANSLATE_STORAGE_KEY]);
+    }
   }).catch(() => {});
 }
 
 if (chrome.storage?.onChanged?.addListener) {
-  chrome.storage.onChanged.addListener((changes, area) => {
+  storageChangeListener = (changes, area) => {
+    if (!requireCurrentInstance()) {
+      return;
+    }
     if (area !== "sync" || !changes[SELECTION_TRANSLATE_STORAGE_KEY]) {
       return;
     }
     applySelectionTranslateEnabled(changes[SELECTION_TRANSLATE_STORAGE_KEY].newValue);
-  });
+  };
+  chrome.storage.onChanged.addListener(storageChangeListener);
 }
+})();

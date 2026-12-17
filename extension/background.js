@@ -165,6 +165,50 @@ async function readSelectedText(tabId) {
   }
 }
 
+function isTranslateScriptTarget(tab) {
+  if (!Number.isInteger(tab?.id)) {
+    return false;
+  }
+  try {
+    const pageUrl = new URL(tab.url);
+    if (pageUrl.protocol !== "http:" && pageUrl.protocol !== "https:") {
+      return false;
+    }
+    const hostname = pageUrl.hostname.toLowerCase();
+    return !(
+      hostname === "chrome.google.com" ||
+      hostname.endsWith(".chrome.google.com") ||
+      hostname === "chromewebstore.google.com" ||
+      hostname === "microsoftedge.microsoft.com" ||
+      hostname.endsWith(".microsoftedge.microsoft.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function injectSelectionTranslateIntoOpenTabs() {
+  const tabs = await new Promise((resolve) => {
+    try {
+      chrome.tabs.query({}, (openTabs) => {
+        resolve(chrome.runtime?.lastError ? [] : (openTabs || []));
+      });
+    } catch {
+      resolve([]);
+    }
+  });
+  await Promise.all(tabs.filter(isTranslateScriptTarget).map(async (tab) => {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ["translate-content.js"],
+      });
+    } catch {
+      // 每个页面单独处理：受限页面不能阻断其他标签页的注入。
+    }
+  }));
+}
+
 function scheduleOpenTabSync() {
   if (tabSyncTimer !== null) {
     clearTimeout(tabSyncTimer);
@@ -737,7 +781,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details?.reason === "install" || details?.reason === "update") {
+    void injectSelectionTranslateIntoOpenTabs();
+  }
   // 先清空再注册，避免扩展更新时出现 duplicate id 错误。
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
