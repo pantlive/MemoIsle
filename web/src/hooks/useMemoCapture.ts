@@ -104,6 +104,7 @@ export function useMemoCapture(options: {
   const [newBody, setNewBody] = useState("");
   const [newUrl, setNewUrl] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [newTags, setNewTags] = useState<string[]>([]);
   const [newPhonetic, setNewPhonetic] = useState("");
   const [newExample, setNewExample] = useState("");
   const [pendingWord, setPendingWord] = useState<{
@@ -169,6 +170,7 @@ export function useMemoCapture(options: {
   const captureHasContent = Boolean(
     newUrl.trim() ||
       newTitle.trim() ||
+      (activeType === "resource" && newTags.length > 0) ||
       newBody.trim() ||
       newPhonetic.trim() ||
       newExample.trim() ||
@@ -668,6 +670,7 @@ export function useMemoCapture(options: {
             url: sourceUrl,
             title: newTitle.trim(),
             body: body || sourceUrl || newTitle.trim(),
+            tags: newTags,
           }
         : null;
     try {
@@ -687,7 +690,7 @@ export function useMemoCapture(options: {
         word_meaning: activeType === "word" ? body || undefined : undefined,
         word_example:
           activeType === "word" ? newExample.trim() || undefined : undefined,
-        tags: [],
+        tags: activeType === "resource" ? newTags : [],
       }, clientId);
       const deduplicatedResource =
         activeType === "resource" && created.client_id !== clientId;
@@ -700,6 +703,7 @@ export function useMemoCapture(options: {
       setNewBody("");
       setNewUrl("");
       setNewTitle("");
+      setNewTags([]);
       setNewPhonetic("");
       setNewExample("");
       clearWordLookup();
@@ -791,6 +795,7 @@ export function useMemoCapture(options: {
         url: sourceUrl,
         title: target.page_title.trim(),
         body: sourceUrl,
+        tags: [],
       };
       const created = await createMemo(
         {
@@ -971,7 +976,7 @@ export function useMemoCapture(options: {
           source_url: pendingResource.url,
           source_title: pendingResource.title || undefined,
           allow_duplicate: true,
-          tags: [],
+          tags: pendingResource.tags,
         },
         pendingResource.clientId,
       );
@@ -983,6 +988,7 @@ export function useMemoCapture(options: {
       setNewBody("");
       setNewUrl("");
       setNewTitle("");
+      setNewTags([]);
       setDuplicateResource(null);
       setPendingResource(null);
       setWebAttachment(null);
@@ -1014,6 +1020,8 @@ export function useMemoCapture(options: {
     setNewUrl,
     newTitle,
     setNewTitle,
+    newTags,
+    setNewTags,
     newPhonetic,
     setNewPhonetic,
     newExample,

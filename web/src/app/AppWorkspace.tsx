@@ -10,6 +10,7 @@ import QuickAccess from "../QuickAccess";
 import ResourceClassificationInsight from "../ResourceClassificationInsight";
 import { ResourceLinkGlyph } from "../ResourceIcon";
 import SpeechPronunciation from "../SpeechPronunciation";
+import TagInput from "../TagInput";
 import SyncStatusIndicator from "../SyncStatusIndicator";
 import UploadQueuePanel from "../UploadQueuePanel";
 import WordPronunciation from "../WordPronunciation";
@@ -167,6 +168,7 @@ export function AppWorkspace() {
     newExample,
     newPhonetic,
     newTitle,
+    newTags,
     newUrl,
     nextLanguageOption,
     nextTheme,
@@ -234,6 +236,7 @@ export function AppWorkspace() {
     setNewExample,
     setNewPhonetic,
     setNewTitle,
+    setNewTags,
     setNewUrl,
     setPageSize,
     setRelayOpen,
@@ -700,6 +703,13 @@ export function AppWorkspace() {
                   onChange={(event) => setNewTitle(event.target.value)}
                   placeholder={t("标题（可选）")}
                   maxLength={200}
+                />
+                <TagInput
+                  className="capture-extra"
+                  value={newTags}
+                  onChange={setNewTags}
+                  placeholder={t("关键词（可选，回车添加）")}
+                  disabled={creating}
                 />
               </div>
             )}

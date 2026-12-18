@@ -86,6 +86,7 @@ import com.memoisle.app.data.hasUploadedImage
 import com.memoisle.app.data.imageCacheToken
 import com.memoisle.app.data.imageCount
 import com.memoisle.app.data.imageDimensionsLabel
+import com.memoisle.app.data.resourceKeywords
 import com.memoisle.app.data.imagesWithOcr
 import com.memoisle.app.data.imageOcrSourceLabel
 import com.memoisle.app.data.imageOcrStatusLabel
@@ -249,6 +250,19 @@ internal fun ResourceDetailDialog(
                         .background(SurfaceSubtle, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                 )
+            }
+        }
+        val keywords = resourceKeywords(memo)
+        if (keywords.isNotEmpty()) {
+            DetailField(stringResource(R.string.dialog_keywords)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    keywords.forEach { keyword ->
+                        InfoPill("#$keyword", color = ResourceAccent, background = ResourceSoft)
+                    }
+                }
             }
         }
         Text(

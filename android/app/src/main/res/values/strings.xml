@@ -862,6 +862,7 @@
     <string name="dialog_link_health">Link check: %1$s</string>
     <string name="dialog_purpose">Purpose</string>
     <string name="dialog_personal_note">Personal note</string>
+    <string name="dialog_keywords">Keywords</string>
     <string name="dialog_saved_at">Saved %1$s</string>
     <string name="dialog_last_checked">Last checked %1$s</string>
     <string name="dialog_collapse_original">Hide original</string>

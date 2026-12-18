@@ -30,6 +30,8 @@ export type AppViewModel = {
   setResourcePage: Dispatch<SetStateAction<number>>;
   setWordLookupSelection: Dispatch<SetStateAction<number[]>>;
   setNewTitle: Dispatch<SetStateAction<string>>;
+  newTags: string[];
+  setNewTags: Dispatch<SetStateAction<string[]>>;
   setNewBody: Dispatch<SetStateAction<string>>;
   setNewPhonetic: Dispatch<SetStateAction<string>>;
   setMessage: Dispatch<SetStateAction<string>>;

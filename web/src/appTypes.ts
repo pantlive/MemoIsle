@@ -21,4 +21,5 @@ export interface PendingResource {
   url: string;
   title: string;
   body: string;
+  tags: string[];
 }
