@@ -56,6 +56,7 @@ export function useMemoCapture(options: {
   setLedgerOpen: Dispatch<SetStateAction<boolean>>;
   setRelayOpen: Dispatch<SetStateAction<boolean>>;
   setForgetOpen: Dispatch<SetStateAction<boolean>>;
+  setVehicleOpen: Dispatch<SetStateAction<boolean>>;
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   setMemos: Dispatch<SetStateAction<Memo[]>>;
@@ -79,6 +80,7 @@ export function useMemoCapture(options: {
     setLedgerOpen,
     setRelayOpen,
     setForgetOpen,
+    setVehicleOpen,
     selectedId,
     setSelectedId,
     setMemos,
@@ -305,6 +307,7 @@ export function useMemoCapture(options: {
     setLedgerOpen(false);
     setRelayOpen(false);
     setForgetOpen(false);
+    setVehicleOpen(false);
     if (type === activeType) {
       return;
     }

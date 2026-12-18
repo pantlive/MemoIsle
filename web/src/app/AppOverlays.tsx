@@ -91,6 +91,7 @@ export function AppOverlays() {
     enterWordCapture,
     focusCapture,
     forgetOpen,
+    vehicleOpen,
     handleArchiveResource,
     handleChangeMemoType,
     handleCopyResourceLink,
@@ -487,15 +488,15 @@ export function AppOverlays() {
       )}
 
       <nav className="mobile-navigation" aria-label={t("移动端主导航")}>
-        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "all" ? "active" : ""} onClick={() => switchType("all")}><Icon name="home" size={20} /><span>{t("首页")}</span></button>
-        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "resource" ? "active" : ""} onClick={() => switchType("resource")}>
+        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "all" ? "active" : ""} onClick={() => switchType("all")}><Icon name="home" size={20} /><span>{t("首页")}</span></button>
+        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "resource" ? "active" : ""} onClick={() => switchType("resource")}>
           <Icon name="link" size={20} />
           <span>{t("资料 @@nav")}</span>
         </button>
-        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "image" ? "active" : ""} onClick={() => switchType("image")}><Icon name="image" size={20} /><span>{t("图片 @@nav")}</span></button>
+        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "image" ? "active" : ""} onClick={() => switchType("image")}><Icon name="image" size={20} /><span>{t("图片 @@nav")}</span></button>
         <button className="mobile-create" onClick={focusCapture}><Icon name="plus" size={20} /><span>{t("新建")}</span></button>
-        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "idea" ? "active" : ""} onClick={() => switchType("idea")}><Icon name="idea" size={20} /><span>{t("灵感")}</span></button>
-        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "word" ? "active" : ""} onClick={enterWordCapture}><Icon name="word" size={20} /><span>{t("单词 @@nav")}</span></button>
+        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "idea" ? "active" : ""} onClick={() => switchType("idea")}><Icon name="idea" size={20} /><span>{t("灵感")}</span></button>
+        <button className={!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "word" ? "active" : ""} onClick={enterWordCapture}><Icon name="word" size={20} /><span>{t("单词 @@nav")}</span></button>
       </nav>
     </>
   );

@@ -161,6 +161,16 @@ export {
 } from "./forget";
 
 export {
+  createVehicle,
+  createVehicleMaintenance,
+  deleteVehicle,
+  deleteVehicleMaintenance,
+  listVehicleMaintenance,
+  listVehicles,
+  updateVehicle,
+} from "./vehicle";
+
+export {
   RELAY_MAX_FILE_BYTES,
   RELAY_MAX_TEXT_BYTES,
   RELAY_PEER,

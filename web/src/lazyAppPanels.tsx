@@ -21,6 +21,7 @@ export const VaultPanel = lazyComponent(() => import("./VaultPanel"), <LazyLoadi
 export const LedgerPanel = lazyComponent(() => import("./LedgerPanel"), <LazyLoadingStatus text={msg("正在打开记账…")} />);
 export const RelayPanel = lazyComponent(() => import("./RelayPanel"), <LazyLoadingStatus text={msg("正在打开传输…")} />);
 export const ForgetPanel = lazyComponent(() => import("./ForgetPanel"), <LazyLoadingStatus text={msg("正在打开易忘事项…")} />);
+export const VehiclePanel = lazyComponent(() => import("./VehiclePanel"), <LazyLoadingStatus text={msg("正在打开车辆保养…")} />);
 export const CategoryTemplatePanel = lazyComponent(() => import("./CategoryTemplatePanel"));
 export const ImageOrganizationPanel = lazyComponent(() => import("./ImageOrganizationPanel"));
 export const WeeklyDigest = lazyComponent(() => import("./WeeklyDigest"));
@@ -61,6 +62,8 @@ export function preloadNavigationTarget(
     void RelayPanel.preload().catch(ignore);
   } else if (action === "forget") {
     void ForgetPanel.preload().catch(ignore);
+  } else if (action === "vehicle") {
+    void VehiclePanel.preload().catch(ignore);
   } else if (action === "history") {
     void BrowserHistoryDialog.preload().catch(ignore);
   } else if (action === "health") {

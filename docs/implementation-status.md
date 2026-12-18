@@ -56,6 +56,8 @@ Web / Android 搜索
 
 - 独立易忘事项模块 `/api/v1/forget`（`app/forget_service.py`、`app/forget_api.py`）：一条事项同时保存标题（最多 100 字）、正文（最多 1 万字）和最多 20 个附件。`GET/POST /forget/items`、`PUT/DELETE /forget/items/{id}`（修改和删除带 `expected_version`，冲突返回 409 和当前记录）、`POST /forget/items/{id}/attachments`（原始字节，文件名放 URL 编码的 `X-Filename`，边读边数，超过 20 MB 返回 413）、`GET/DELETE /forget/items/{id}/attachments/{aid}`。每人最多 2000 条。附件按账号分子目录存放在 `MEMOISLE_FORGET_DIRECTORY`（默认 `data/forget`），磁盘名由服务端随机生成。MIME 为图片且通过现有图片校验才记为 image，其余（含伪装成图片的 HTML）记为 file。下载时图片 inline，其他一律 `application/octet-stream` 加 attachment，并带 `X-Content-Type-Options: nosniff`。不是自己的数据一律 404。删除先提交数据库再删磁盘文件，失败只记日志，不进回收站，也不进备忘录增量同步。备份和恢复的媒体目录包含 `forget`。
 
+- 独立车辆保养模块 `/api/v1/vehicles`（`app/vehicle_service.py`、`app/vehicle_api.py`）：明文保存车辆档案和保养记录，不进密码库。`GET/POST /vehicles`、`PUT/DELETE /vehicles/{id}`（修改和删除带 `expected_version`，冲突返回 409 和当前车辆）、`GET/POST /vehicles/{id}/maintenance`、`DELETE /vehicles/{id}/maintenance/{record_id}`。返回下次保养日期、里程和状态（ok / soon / overdue / unknown）：记录里的 `next_due_*` 优先，否则用最近一次保养日 + `interval_days`、保养里程 + `interval_km`；日期或里程任一项已过为 overdue，剩 14 天或 500 公里以内为 soon。新保养里程高于当前表显时同步更新。每人最多 50 辆、每车最多 500 条记录。旧库由 Alembic `0005_vehicle_maintenance` 建表。Android 暂不支持。
+
 - FastAPI 版本化 API：`/api/v1`。
 - 统一 `Memo` 数据模型，已预留 `word`、`resource`、`idea` 三种类型。
 - 网页资料保存 `source_url` 和 `source_title`，只接受 HTTP(S) 链接。
@@ -271,6 +273,8 @@ Web / Android 搜索
 - 侧栏「工具 → 记账」与顶栏记账入口打开按需加载的独立页面，支持 `?view=ledger` 深链接、刷新和浏览器前进/后退。提供月份切换、多币种收支卡片、分类小计、方向/分类筛选和更多流水分页；模态框新建/编辑、删除二次确认，409 时提示「已在其他设备修改」并重新读取。与密码库互斥，搜索或切换内容视图时关闭。页面顶部可一句话记账，保存后提示识别结果并可直接「编辑」，记到其他月份时自动切过去；识别失败的提示显示在输入框下方并保留原文。服务端用本地模型识别时，提示末尾注明「（本地模型识别）」。流水按天分组，日期标题吸顶，右侧显示当天各币种收入和支出；小计来自 `/ledger/daily`，不按已经加载的分页行计算，加载更多后同一天仍只有一个标题。分类小计旁可折叠「每日统计」，点某一天滚动到对应分组，那天的流水还没加载时只高亮。筛选、搜索和月份变化会一起刷新每日统计。日期标题随中英文切换。窄屏日期行自动换行。
 
 - 侧栏「工具 → 易忘事项」与顶栏入口打开按需加载的独立页面（`?view=forget`，与密码库、记账、传输互斥，搜索或切换内容视图时关闭）。可搜索、新建、编辑标题和正文、置顶；选择多个文件或拖入上传，图片用带登录态的 blob 显示缩略图，文件可下载。删除附件或整条前在页面内确认，不进回收站。409 时提示并重新读取。
+
+- 侧栏「工具 → 车辆保养」与顶栏入口打开按需加载的独立页面（`?view=vehicle`，与密码库、记账、传输、易忘事项互斥）。可新建车辆、更新当前里程、记下保养（日期、公里、项目、费用、备注，下次保养可选填），并查看、删除历史记录。列表显示下次保养时间和里程，超期和临近用颜色标记；侧栏在有 soon/overdue 车辆时显示数量角标。提醒只在站内显示。
 
 - 内容列表与回收站统一支持每页 10/25/50/100 条、当前页全选及选中条目操作，翻页、筛选和排序清除选择；删除最后一页内容后回到有效页码。
 - 图片工作区支持全库或选中的 OCR 与模板归类、进度和暂停续跑；可按分类筛选，在详情查看依据或手动选择模板。重复图片支持组分页及大组内分页，选中移入回收站后可还原。
