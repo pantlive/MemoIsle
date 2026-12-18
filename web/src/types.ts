@@ -784,7 +784,13 @@ export type CloudProvider = "aliyun" | "baidu";
 
 export type ModelProvider = "deepseek" | "jev";
 
-export interface ModelSetting {
+interface LocalModelSetting {
+  local_enabled?: boolean;
+  local_base_url?: string | null;
+  local_model?: string | null;
+}
+
+export interface ModelSetting extends LocalModelSetting {
   provider: ModelProvider;
   model: string;
   base_url: string;
@@ -800,7 +806,7 @@ export interface ModelSetting {
   default_min_confidence: number;
 }
 
-export interface ModelSettingUpdate {
+export interface ModelSettingUpdate extends LocalModelSetting {
   model: string;
   enabled: boolean;
   api_key?: string;

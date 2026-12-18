@@ -9,13 +9,18 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.dependencies import get_current_user_id, get_session, get_settings
+from app.model_settings_service import get_provider_setting
 from app.schemas import (
+    LocalTranslationConfig,
+    ModelProvider,
     TranslateRequest,
     TranslateResponse,
     TranslationSettingRead,
     TranslationSettingUpdate,
 )
 from app.translation_service import (
+    TEXT_SYSTEM_PROMPT,
+    WORD_SYSTEM_PROMPT,
     TranslationUnavailableError,
     TranslationUpstreamError,
     read_translation_setting,
@@ -49,6 +54,26 @@ def save_translation_settings_route(
     """保存划词翻译渠道，立即生效。"""
 
     return save_translation_setting(session, user_id, settings, payload)
+
+
+@router.get("/translate/local-config", response_model=LocalTranslationConfig)
+def read_local_translation_config(
+    session: SessionDependency,
+    user_id: UserDependency,
+) -> LocalTranslationConfig:
+    """扩展按账号获取本机配置与共用提示词，无需解密远程凭据。"""
+
+    saved = get_provider_setting(session, user_id, ModelProvider.DEEPSEEK)
+    channels = read_translation_setting(session, user_id)
+    return LocalTranslationConfig(
+        enabled=saved.local_enabled if saved else False,
+        base_url=saved.local_base_url if saved else None,
+        model=saved.local_model if saved else None,
+        word_provider=channels.word_provider,
+        text_provider=channels.text_provider,
+        word_system_prompt=WORD_SYSTEM_PROMPT,
+        text_system_prompt=TEXT_SYSTEM_PROMPT,
+    )
 
 
 @router.post("/translate", response_model=TranslateResponse)

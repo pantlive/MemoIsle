@@ -299,6 +299,7 @@ def test_translate_requires_authentication(client: TestClient) -> None:
         client.app.state.settings,
         auth_dev_mode=False,
     )
+    assert client.get("/api/v1/translate/local-config").status_code == 401
     assert client.get("/api/v1/translation-settings").status_code == 401
     assert (
         client.put(
@@ -311,3 +312,30 @@ def test_translate_requires_authentication(client: TestClient) -> None:
         client.post("/api/v1/translate", json={"text": "hello"}).status_code
         == 401
     )
+
+
+def test_local_translation_config(client: TestClient) -> None:
+    """按账号下发本机参数、翻译渠道和提示词，不返回任何远程信息。"""
+
+    path = "/api/v1/translate/local-config"
+    assert client.get(path).json()["enabled"] is False
+    channels = {"word_provider": "deepseek", "text_provider": "jev"}
+    client.put("/api/v1/translation-settings", json=channels).raise_for_status()
+    client.put(
+        "/api/v1/model-settings/deepseek",
+        json={
+            "model": "remote",
+            "enabled": False,
+            "local_enabled": True,
+            "local_base_url": "http://[::1]:11434/v1",
+            "local_model": "local",
+        },
+    ).raise_for_status()
+    assert client.get(path).json() == {
+        **channels,
+        "enabled": True,
+        "base_url": "http://[::1]:11434/v1",
+        "model": "local",
+        "word_system_prompt": translation_api.WORD_SYSTEM_PROMPT,
+        "text_system_prompt": translation_api.TEXT_SYSTEM_PROMPT,
+    }

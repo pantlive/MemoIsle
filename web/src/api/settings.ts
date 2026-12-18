@@ -9,7 +9,7 @@ import type {
   ModelSettingUpdate,
   TranslationSetting,
 } from "../types";
-import { request } from "./client";
+import { invalidateExtensionModelConfig, request } from "./client";
 
 export async function listModelSettings(): Promise<ModelSetting[]> {
   return request<ModelSetting[]>("/model-settings");
@@ -19,18 +19,22 @@ export async function saveModelSetting(
   provider: ModelProvider,
   payload: ModelSettingUpdate,
 ): Promise<ModelSetting> {
-  return request<ModelSetting>(`/model-settings/${provider}`, {
+  const saved = await request<ModelSetting>(`/model-settings/${provider}`, {
     method: "PUT",
     body: JSON.stringify(payload),
   });
+  if (provider === "deepseek") invalidateExtensionModelConfig();
+  return saved;
 }
 
 export async function resetModelSetting(
   provider: ModelProvider,
 ): Promise<ModelSetting> {
-  return request<ModelSetting>(`/model-settings/${provider}`, {
+  const saved = await request<ModelSetting>(`/model-settings/${provider}`, {
     method: "DELETE",
   });
+  if (provider === "deepseek") invalidateExtensionModelConfig();
+  return saved;
 }
 
 export async function testModelConnection(
@@ -51,10 +55,12 @@ export async function getTranslationSettings(): Promise<TranslationSetting> {
 export async function saveTranslationSettings(
   payload: TranslationSetting,
 ): Promise<TranslationSetting> {
-  return request<TranslationSetting>("/translation-settings", {
+  const saved = await request<TranslationSetting>("/translation-settings", {
     method: "PUT",
     body: JSON.stringify(payload),
   });
+  invalidateExtensionModelConfig();
+  return saved;
 }
 
 export async function listCloudAccounts(): Promise<CloudAccount[]> {

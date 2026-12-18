@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { testModelConnection } from "../api";
+import { testLocalModelViaExtension, testModelConnection } from "../api";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -11,6 +11,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.localStorage.clear();
 });
@@ -55,5 +57,33 @@ describe("模型连接测试接口", () => {
       enabled: true,
       api_key: "example-key",
     });
+  });
+});
+
+describe("本机连接测试消息", () => {
+  it("忽略无关回包，收到扩展确认后继续等待本机推理", async () => {
+    vi.useFakeTimers();
+    const post = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+    const result = testLocalModelViaExtension("http://localhost/v1", "local");
+    const { requestId } = post.mock.calls[0][0] as { requestId: string };
+    function reply(type: string, id: string, ok: boolean): void {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: window, origin: window.location.origin,
+        data: { source: "memoisle-extension", type, requestId: id, ok },
+      }));
+    }
+    reply("local-model-test-started", requestId, true);
+    reply("local-model-test-result", "other", false);
+    await vi.advanceTimersByTimeAsync(3000);
+    reply("local-model-test-result", requestId, true);
+    expect((await result).ok).toBe(true);
+  });
+
+  it("扩展未响应时提示安装", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "postMessage").mockImplementation(() => {});
+    const result = testLocalModelViaExtension("http://localhost/v1", "local");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect((await result).message).toContain("需要安装 MemoIsle 扩展");
   });
 });

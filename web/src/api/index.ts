@@ -23,6 +23,7 @@ export {
   resetPassword,
   setAccessToken,
   syncBrowserExtension,
+  testLocalModelViaExtension,
   verifyEmailToken,
 } from "./client";
 export type { DataExportFormat } from "./client";

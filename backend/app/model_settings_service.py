@@ -24,6 +24,8 @@ from app.schemas import (
     ModelSettingUpdate,
 )
 
+_LOCAL_MODEL_FIELDS = {"local_enabled", "local_base_url", "local_model"}
+
 
 class ModelSettingError(ValueError):
     """配置或连接不可用；消息可安全显示给用户。"""
@@ -114,6 +116,9 @@ class ProviderConfiguration:
     error: str | None = None
     custom_base_url: str | None = None
     min_confidence: float | None = None
+    local_enabled: bool = False
+    local_base_url: str | None = None
+    local_model: str | None = None
 
 
 def request_origin(url: str) -> tuple[str, str | None, int]:
@@ -224,6 +229,9 @@ def provider_configuration(
         error_message,
         custom_base_url=custom_base_url,
         min_confidence=min_confidence,
+        local_enabled=saved.local_enabled if saved else False,
+        local_base_url=saved.local_base_url if saved else None,
+        local_model=saved.local_model if saved else None,
     )
 
 
@@ -255,6 +263,9 @@ def read_model_setting(
         default_base_url=getattr(settings, f"{provider.value}_base_url"),
         custom_base_url=config.custom_base_url,
         enabled=config.enabled,
+        local_enabled=config.local_enabled,
+        local_base_url=config.local_base_url,
+        local_model=config.local_model,
         has_api_key=bool(key),
         key_hint=hint,
         credential_source=config.source,
@@ -326,6 +337,15 @@ def requested_configuration(
 ) -> ProviderConfiguration:
     """计算未保存输入；切换服务时必须明确提供对应密钥。"""
 
+    # 只更新本机字段时保留整套远程配置，其余请求仍必须提供模型名称。
+    if payload.model is None:
+        if (
+            provider == ModelProvider.DEEPSEEK
+            and payload.model_fields_set
+            and payload.model_fields_set <= _LOCAL_MODEL_FIELDS
+        ):
+            return current
+        raise ModelSettingError("请填写模型名称")
     custom_url = (
         payload.base_url
         if "base_url" in payload.model_fields_set
@@ -369,6 +389,14 @@ def save_model_setting(
 
     current = provider_configuration(session, user_id, settings, provider)
     requested = requested_configuration(current, settings, provider, payload)
+    # 校验合并后的本机配置，旧客户端未提交的字段沿用已保存值。
+    if provider == ModelProvider.DEEPSEEK:
+        local_fields = payload.model_fields_set & _LOCAL_MODEL_FIELDS
+        requested = replace(requested, **payload.model_dump(include=local_fields))
+        if requested.local_enabled and not (
+            requested.local_base_url and requested.local_model
+        ):
+            raise ModelSettingError("请填写本机模型地址和模型名称")
     key = request_key(payload)
     encrypted = (
         credential_cipher(settings).encrypt(key.encode()).decode("ascii")
@@ -384,8 +412,11 @@ def save_model_setting(
     if saved is None:
         saved = ModelProviderSetting(user_id=user_id, provider=provider.value)
         session.add(saved)
-    saved.model = payload.model
-    saved.enabled = payload.enabled
+    saved.local_enabled = requested.local_enabled
+    saved.local_base_url = requested.local_base_url
+    saved.local_model = requested.local_model
+    saved.model = requested.model
+    saved.enabled = requested.enabled
     saved.base_url = requested.custom_base_url
     saved.min_confidence = requested.min_confidence
     if encrypted is not None:

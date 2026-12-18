@@ -1,6 +1,7 @@
 importScripts(
   "lib/config.js",
   "lib/api.js",
+  "lib/local-model.js",
   "lib/translate.js",
   "lib/history-sync.js",
   "lib/bookmark-sync.js",
@@ -714,6 +715,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
       // 同一扩展可能切换账号，旧账号的书签版本不能用于新账号增量提交。
       if (previous[ACCESS_TOKEN_STORAGE_KEY] !== accessToken) {
+        invalidateLocalModelConfig();
         await clearBookmarkSyncState();
         // 换账号后历史游标也要重来，否则新账号会漏掉这之前的浏览记录。
         await clearHistorySyncState();
@@ -726,6 +728,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       await syncOpenTabs(resolvedConfig);
     } else {
+      invalidateLocalModelConfig();
       await chrome.storage.local.remove(ACCESS_TOKEN_STORAGE_KEY);
       // 退出登录后清空游标，下次登录重新补 30 天基线。
       await clearHistorySyncState();
@@ -758,6 +761,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender?.id !== chrome.runtime.id || !sender?.tab) {
     return false;
+  }
+  if (message?.type === "test-local-model" || message?.type === "local-config-changed") {
+    void (async () => {
+      // 划词脚本会在任意站点运行，只有受信任的设置页主框架可以发起本机测试。
+      const config = await readConfig();
+      if ((sender.frameId ?? 0) !== 0 ||
+          !isTrustedWebSender(sender.tab.url, config.webBaseUrl) ||
+          (sender.url && !isTrustedWebSender(sender.url, config.webBaseUrl))) {
+        sendResponse({ ok: false });
+        return;
+      }
+      if (message.type === "local-config-changed") {
+        invalidateLocalModelConfig();
+      } else {
+        await callLocalChat(message.base_url, message.model, [
+          { role: "user", content: "Reply OK." },
+        ]);
+      }
+      sendResponse({ ok: true });
+    })().catch((error) => {
+      sendResponse({
+        ok: false,
+        message: error instanceof LocalModelError
+          ? error.message
+          : "无法连接本机模型，请检查服务是否启动",
+      });
+    });
+    return true;
   }
   if (message?.type !== "translate-selection") {
     return false;

@@ -18,14 +18,17 @@ async function requestHeaders() {
   return headers;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs) {
+// 可选的响应处理也受超时约束，防止服务发出响应头后一直不返回正文。
+async function fetchWithTimeout(url, options = {}, timeoutMs, consume = null) {
   if (typeof AbortController !== "function" || !timeoutMs) {
-    return fetch(url, options);
+    const response = await fetch(url, options);
+    return consume ? consume(response) : response;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    return consume ? await consume(response) : response;
   } finally {
     clearTimeout(timer);
   }

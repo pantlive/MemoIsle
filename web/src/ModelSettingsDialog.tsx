@@ -21,6 +21,7 @@ import {
   resetModelSetting,
   saveModelSetting,
   saveTranslationSettings,
+  testLocalModelViaExtension,
   testModelConnection,
   updateBrowserHistorySettings,
 } from "./api";
@@ -53,6 +54,9 @@ interface ModelSettingForm {
   apiKey: string;
   baseUrl: string;
   enabled: boolean;
+  localEnabled: boolean;
+  localBaseUrl: string;
+  localModel: string;
   /** 以文本保存，便于校验；空表示恢复默认阈值。 */
   minConfidence: string;
   message: string;
@@ -88,6 +92,9 @@ function createForm(saved: ModelSetting): ModelSettingForm {
     apiKey: "",
     baseUrl: saved.custom_base_url ?? "",
     enabled: saved.enabled,
+    localEnabled: saved.local_enabled ?? false,
+    localBaseUrl: saved.local_base_url ?? "",
+    localModel: saved.local_model ?? "",
     minConfidence: String(saved.min_confidence ?? saved.default_min_confidence),
     message: saved.error ?? "",
   };
@@ -322,6 +329,27 @@ export default function ModelSettingsDialog({
     ));
   }
 
+  async function testLocalModel(form: ModelSettingForm): Promise<void> {
+    if (busy !== null) return;
+    const address = form.localBaseUrl.trim();
+    const model = form.localModel.trim();
+    if (!address || !model) {
+      updateForm("deepseek", { message: t("请填写本机模型地址和模型名称") });
+      return;
+    }
+    setBusy("deepseek");
+    updateForm("deepseek", { message: "" });
+    try {
+      // 只把本机地址和模型名发给扩展，不提交或测试远程表单。
+      const result = await testLocalModelViaExtension(address, model);
+      updateForm("deepseek", { message: result.message });
+    } catch {
+      updateForm("deepseek", { message: t("无法连接本机模型，请检查服务是否启动") });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleAction(
     form: ModelSettingForm,
     action: "save" | "test" | "reset",
@@ -330,6 +358,10 @@ export default function ModelSettingsDialog({
     const provider = form.saved.provider;
     if (action !== "reset" && !form.model.trim()) {
       updateForm(provider, { message: t("请填写模型名称") });
+      return;
+    }
+    if (action === "save" && form.localEnabled && (!form.localBaseUrl.trim() || !form.localModel.trim())) {
+      updateForm(provider, { message: t("请填写本机模型地址和模型名称") });
       return;
     }
     const thresholdText = form.minConfidence.trim();
@@ -343,6 +375,11 @@ export default function ModelSettingsDialog({
     const payload = {
       model: form.model.trim(),
       enabled: form.enabled,
+      ...(provider === "deepseek" && action === "save" ? {
+        local_enabled: form.localEnabled,
+        local_base_url: form.localBaseUrl.trim() || null,
+        local_model: form.localModel.trim() || null,
+      } : {}),
       // 留空使用服务器默认地址，已保存的自定义地址会显示在输入框。
       base_url: form.baseUrl.trim() || null,
       // 空白表示保留已有密钥，前端不读取或持久化保存的明文。
@@ -634,7 +671,7 @@ export default function ModelSettingsDialog({
                   >
                     <div className="model-settings-card-header">
                       <h3>{details.name}</h3>
-                      <span>{status}</span>
+                      <span>{provider === "deepseek" ? t("远程服务 · {status}", { status }) : status}</span>
                     </div>
                     <p className="cloud-dialog-hint">{details.purpose}</p>
                     <label>
@@ -714,8 +751,65 @@ export default function ModelSettingsDialog({
                           enabled: event.target.checked, message: "",
                         })}
                       />
-                      <span>{t("启用此服务")}</span>
+                      <span>{provider === "deepseek" ? t("启用远程服务") : t("启用此服务")}</span>
                     </label>
+                    {provider === "deepseek" && (
+                      <fieldset className="local-model-settings" disabled={busy !== null}>
+                        <legend>{t("本机模型（优先）")}</legend>
+                        <p className="cloud-dialog-hint">
+                          {t("仅划词翻译优先使用本机模型；后台分类和简介使用远程配置。")}
+                        </p>
+                        <p className="cloud-dialog-hint">
+                          {t("选择 DeepSeek 渠道后，扩展会先连接本机，失败时将选中文字发送到远程服务。")}
+                        </p>
+                        <label className="model-settings-enable">
+                          <input
+                            type="checkbox"
+                            checked={form.localEnabled}
+                            onChange={(event) => updateForm(provider, {
+                              localEnabled: event.target.checked, message: "",
+                            })}
+                          />
+                          <span>{t("启用本机模型")}</span>
+                        </label>
+                        <label>
+                          <span>{t("本机模型地址")}</span>
+                          <input
+                            type="url"
+                            value={form.localBaseUrl}
+                            placeholder="http://127.0.0.1:11434/v1"
+                            maxLength={2048}
+                            autoComplete="off"
+                            spellCheck={false}
+                            required={form.localEnabled}
+                            onChange={(event) => updateForm(provider, {
+                              localBaseUrl: event.target.value, message: "",
+                            })}
+                          />
+                        </label>
+                        <label>
+                          <span>{t("本机模型名称")}</span>
+                          <input
+                            value={form.localModel}
+                            maxLength={200}
+                            autoComplete="off"
+                            spellCheck={false}
+                            required={form.localEnabled}
+                            onChange={(event) => updateForm(provider, {
+                              localModel: event.target.value, message: "",
+                            })}
+                          />
+                        </label>
+                        <p className="cloud-dialog-hint">
+                          {t("请填写兼容 Chat Completions 的本机或私网地址。地址和模型名按账号保存，扩展不会向本机发送 API Key。")}
+                        </p>
+                        <div className="model-settings-actions">
+                          <button type="button" onClick={() => void testLocalModel(form)}>
+                            {t("测试本机连接")}
+                          </button>
+                        </div>
+                      </fieldset>
+                    )}
                     <div className="model-settings-actions">
                       <button type="submit" className="primary" disabled={busy !== null}>
                         {t("保存设置")}
@@ -725,7 +819,7 @@ export default function ModelSettingsDialog({
                         className="secondary-button"
                         disabled={busy !== null}
                         onClick={() => void handleAction(form, "test")}
-                      >{t("测试连接")}</button>
+                      >{provider === "deepseek" ? t("测试远程连接") : t("测试连接")}</button>
                       {form.saved.has_custom_settings && (
                         <button
                           type="button"
