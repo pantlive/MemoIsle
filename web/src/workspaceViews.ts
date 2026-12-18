@@ -3,7 +3,13 @@ import type { OfflineDraftMemoType } from "./offlineDrafts";
 import type { MemoType } from "./types";
 import { dateTimeFormat, t } from "./i18n";
 
-/** 工作台视图：类型定义、侧栏导航、各视图文案与时间格式。 */
+/**
+ * 工作台视图：类型定义、侧栏导航、各视图文案与时间格式。
+ *
+ * 侧栏导航按用途分为四组，顺序为「收藏 / 生活 / 工具 / 系统」：
+ * 收藏（网页资料、英语单词、灵感、图片收藏）、生活（密码库、记账、易忘事项、车辆保养）、
+ * 工具（网页巡检、浏览历史、传输）、系统（回收站、设置）。每组的第一项带上组名 `group`。
+ */
 
 export type ActiveType = Extract<MemoType, "idea" | "resource" | "word" | "image">;
 export type ActiveView = ActiveType | "all" | "review" | "inbox" | "trash";
@@ -31,16 +37,24 @@ export const navigation: NavigationItem[] = [
   { get label() { return t("英语单词"); }, icon: "word", view: "word" },
   { get label() { return t("灵感"); }, icon: "idea", view: "idea" },
   { get label() { return t("图片收藏"); }, icon: "image", view: "image" },
-  { get label() { return t("网页巡检"); }, icon: "health", action: "health", get group() { return t("工具"); } },
-  { get label() { return t("浏览历史"); }, icon: "history", action: "history" },
-  { get label() { return t("密码库"); }, icon: "vault", action: "vault" },
+  { get label() { return t("密码库"); }, icon: "vault", action: "vault", get group() { return t("生活"); } },
   { get label() { return t("记账"); }, icon: "ledger", action: "ledger" },
   { get label() { return t("易忘事项"); }, icon: "forget", action: "forget" },
   { get label() { return t("车辆保养"); }, icon: "vehicle", action: "vehicle" },
+  { get label() { return t("网页巡检"); }, icon: "health", action: "health", get group() { return t("工具"); } },
+  { get label() { return t("浏览历史"); }, icon: "history", action: "history" },
   { get label() { return t("传输"); }, icon: "swap", action: "relay" },
-  { get label() { return t("回收站"); }, icon: "trash", view: "trash" },
+  { get label() { return t("回收站"); }, icon: "trash", view: "trash", get group() { return t("系统"); } },
   { get label() { return t("设置"); }, icon: "settings", action: "settings" },
 ];
+
+/**
+ * 侧栏计数徽标的显示文本：超过 99 时显示「99+」，避免挤压侧栏文字。
+ * 完整数字由调用方放进 `title`，悬停时可见。
+ */
+export function formatNavCount(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
 
 export const headingDateFormatter = (): Intl.DateTimeFormat => dateTimeFormat({
   month: "long",
