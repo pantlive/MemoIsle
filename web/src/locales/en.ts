@@ -1152,6 +1152,9 @@ export const en = {
   "添加星标": "Star",
   "将“{title}”移入回收站": "Move \"{title}\" to trash",
   // ModelSettingsDialog.tsx
+  "设置分类": "Settings categories",
+  "通用": "General",
+  "数据与功能": "Data & features",
   "根据你的整理要求生成分类模板，预览后可编辑并加入模板。": "Generates category templates from your requirements; preview, edit, and add them to templates.",
   "中转服务需兼容 Chat Completions 和 JSON 输出。可填写基础地址或完整 /chat/completions 地址。": "Proxy services must support Chat Completions and JSON output. Enter a base URL or the full /chat/completions URL.",
   "为新收藏的网页选择已有分类；图片继续使用现有 OCR 与视觉标签流程。": "Chooses an existing category for newly saved pages; images keep using the existing OCR and vision tagging flow.",
@@ -1250,7 +1253,7 @@ export const en = {
   "已保存，后续划词翻译立即使用新渠道。": "Saved. Selection translation uses the new providers right away.",
   "保存划词翻译设置失败": "Couldn't save selection translation settings",
   "划词翻译": "Selection translation",
-  "选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在上方启用，OpenAI 兼容服务在下方单独配置。": "An icon appears after you select text; translation starts only when you click it. Enable DeepSeek or Jev above first; configure the OpenAI-compatible service separately below.",
+  "选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在「模型服务」中启用，OpenAI 兼容服务在下方单独配置。": "An icon appears after you select text; translation starts only when you click it. Enable DeepSeek or Jev in \"Model services\" first; configure the OpenAI-compatible service separately below.",
   "单词渠道": "Word provider",
   "句子渠道": "Sentence provider",
   "有道": "Youdao",

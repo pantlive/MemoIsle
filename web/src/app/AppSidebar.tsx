@@ -89,7 +89,7 @@ export function AppSidebar() {
     setVehicleOpen,
     setHealthCenterOpen,
     setLedgerOpen,
-    setModelSettingsOpen,
+    openModelSettings,
     setRelayOpen,
     setSelectedId,
     setVaultOpen,
@@ -157,7 +157,7 @@ export function AppSidebar() {
                   } else if (item.action === "health") {
                     setHealthCenterOpen(true);
                   } else if (item.action === "settings") {
-                    setModelSettingsOpen(true);
+                    openModelSettings("general");
                   } else if (item.action === "vault") {
                     setSelectedId(null);
                     setLedgerOpen(false);

@@ -224,9 +224,13 @@
   box-shadow: var(--shadow-lg);
 }
 .cloud-account-dialog,
-.ebook-collect-dialog,
-.model-settings-dialog {
+.ebook-collect-dialog {
   width: min(720px, 100%);
+}
+/* 设置弹窗：固定高度，左侧导航 + 右侧独立滚动的内容区，切换分类时不跳动。 */
+.model-settings-dialog {
+  width: min(880px, 100%);
+  height: min(720px, calc(100vh - 40px));
 }
 .cloud-dialog.dialog-shell {
   min-width: 0;
@@ -271,12 +275,59 @@
   padding: 24px 0;
   border-bottom: 1px solid var(--border);
 }
-.model-settings-dialog .settings-section:first-child {
+.model-settings-dialog .settings-panel > .settings-section:first-child {
   padding-top: 0;
 }
-.model-settings-dialog .settings-section:last-of-type {
+.model-settings-dialog .settings-panel > .settings-section:last-of-type {
   border-bottom: 0;
   padding-bottom: 0;
+}
+.model-settings-dialog .settings-layout,
+.model-settings-dialog .dialog-body.settings-layout {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.settings-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  padding: 16px 12px;
+}
+.settings-tabs [role="tab"] {
+  min-height: var(--control-height);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  padding: 0 12px;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-tabs [role="tab"]:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+.settings-tabs [role="tab"][aria-selected="true"] {
+  background: var(--surface-subtle);
+  color: var(--primary);
+  font-weight: 600;
+}
+.settings-content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+}
+.settings-panel[hidden] {
+  display: none;
 }
 .model-settings-dialog .cloud-bind-form {
   border: 0;
@@ -441,6 +492,23 @@
 @media (max-width: 720px) {
   .model-settings-dialog.dialog-shell {
       padding: 0;
+    }
+  .model-settings-dialog .dialog-body.settings-layout {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+  .settings-tabs {
+      flex-direction: row;
+      overflow-x: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+      padding: 8px 12px;
+    }
+  .settings-tabs [role="tab"] {
+      flex: 0 0 auto;
+    }
+  .settings-content {
+      padding: 16px;
     }
 }
 .cloud-dialog .cloud-bind-form :is(input:not([type="checkbox"]), select, textarea),

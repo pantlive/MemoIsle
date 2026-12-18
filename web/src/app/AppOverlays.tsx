@@ -107,6 +107,8 @@ export function AppOverlays() {
     meetingRemoteLevel,
     meetingRemoteMissing,
     modelSettingsOpen,
+    modelSettingsTab,
+    openModelSettings,
     onPasswordChanged,
     openPreviewSource,
     openSavedHistoryMemo,
@@ -440,7 +442,7 @@ export function AppOverlays() {
           onOpenSettings={() => {
             // 关掉历史面板再进设置，避免两个弹窗叠在一起。
             setBrowserHistoryOpen(false);
-            setModelSettingsOpen(true);
+            openModelSettings("data");
           }}
         />
       )}
@@ -465,6 +467,7 @@ export function AppOverlays() {
 
       {modelSettingsOpen && (
         <ModelSettingsDialog
+          initialTab={modelSettingsTab}
           themePreference={themePreference}
           onThemeChange={handleThemeChange}
           languagePreference={languagePreference}

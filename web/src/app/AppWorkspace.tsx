@@ -232,7 +232,7 @@ export function AppWorkspace() {
     setLedgerOpen,
     setMemoSort,
     setMessage,
-    setModelSettingsOpen,
+    openModelSettings,
     setNewBody,
     setNewExample,
     setNewPhonetic,
@@ -339,7 +339,7 @@ export function AppWorkspace() {
           <button
             type="button"
             className="model-settings-open"
-            onClick={() => setModelSettingsOpen(true)}
+            onClick={() => openModelSettings(modelConnectionFailures.length > 0 ? "models" : "general")}
             aria-label={modelConnectionFailures.length > 0
               ? t("打开设置（模型服务异常）")
               : t("打开设置")}
@@ -463,7 +463,7 @@ export function AppWorkspace() {
 
         <ModelConnectionNotice
           failures={modelConnectionFailures}
-          onOpenSettings={() => setModelSettingsOpen(true)}
+          onOpenSettings={() => openModelSettings("models")}
           onDismiss={dismissModelConnections}
         />
 

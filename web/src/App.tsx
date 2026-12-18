@@ -33,6 +33,7 @@ import {
   setQuickAccessHidden,
 } from "./api";
 import type { DataExportFormat } from "./api";
+import type { SettingsTab } from "./ModelSettingsDialog";
 import { deriveSyncState } from "./syncStatus";
 import { useImageUpload } from "./hooks/useImageUpload";
 import { useMemoBatch } from "./hooks/useMemoBatch";
@@ -145,6 +146,12 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const [bookmarkImportOpen, setBookmarkImportOpen] = useState(false);
   const [cloudAccountOpen, setCloudAccountOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
+  const [modelSettingsTab, setModelSettingsTab] = useState<SettingsTab>("general");
+  // 从不同入口打开设置时直接落在对应分类页。
+  const openModelSettings = useCallback((tab: SettingsTab = "general") => {
+    setModelSettingsTab(tab);
+    setModelSettingsOpen(true);
+  }, []);
   const [ebookCollectOpen, setEbookCollectOpen] = useState(false);
   const [healthCenterOpen, setHealthCenterOpen] = useState(false);
   const [healthIssueCount, setHealthIssueCount] = useState(0);
@@ -1009,6 +1016,8 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setCloudAccountOpen,
     modelSettingsOpen,
     setModelSettingsOpen,
+    modelSettingsTab,
+    openModelSettings,
     ebookCollectOpen,
     setEbookCollectOpen,
     shortcutHelpOpen,

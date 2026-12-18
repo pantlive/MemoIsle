@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import Icon from "./Icon";
 import {
   accentOptions,
@@ -40,7 +40,12 @@ import { MODEL_PROVIDER_NAMES } from "./modelProviders";
 import ServerCapabilitiesSection from "./ServerCapabilitiesSection";
 import TranslationOpenAISettings from "./TranslationOpenAISettings";
 
+export type SettingsTab = "general" | "account" | "models" | "translation" | "data";
+
+const settingsTabIds: SettingsTab[] = ["general", "account", "models", "translation", "data"];
+
 interface ModelSettingsDialogProps {
+  initialTab?: SettingsTab;
   themePreference: ThemePreference;
   onThemeChange: (pref: ThemePreference) => void;
   languagePreference: LanguagePreference;
@@ -110,8 +115,17 @@ export default function ModelSettingsDialog({
   onClose,
   accountEmail,
   onPasswordChanged,
+  initialTab = "general",
 }: ModelSettingsDialogProps) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const tabLabels: Record<SettingsTab, string> = {
+    general: t("通用"),
+    account: t("账号"),
+    models: t("模型服务"),
+    translation: t("划词翻译"),
+    data: t("数据与功能"),
+  };
   const [forms, setForms] = useState<ModelSettingForm[]>([]);
   const [localModels, setLocalModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -326,6 +340,32 @@ export default function ModelSettingsDialog({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [busy, inviteBusy, onClose, passwordBusy]);
 
+  // 页签按钮支持方向键切换；面板始终挂载，只用 hidden 隐藏，未保存的输入不会丢。
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const index = settingsTabIds.indexOf(tab);
+    let next = index;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (index + 1) % settingsTabIds.length;
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (index - 1 + settingsTabIds.length) % settingsTabIds.length;
+    else if (event.key === "Home") next = 0;
+    else next = settingsTabIds.length - 1;
+    const nextId = settingsTabIds[next];
+    setTab(nextId);
+    document.getElementById(`settings-tab-${nextId}`)?.focus();
+  }
+
+  function panelProps(id: SettingsTab) {
+    return {
+      className: "settings-panel",
+      role: "tabpanel",
+      id: `settings-panel-${id}`,
+      "aria-labelledby": `settings-tab-${id}`,
+      hidden: tab !== id,
+    };
+  }
+
   function updateForm(provider: ModelProvider, patch: Partial<ModelSettingForm>): void {
     setForms((current) => current.map((form) =>
       form.saved.provider === provider ? { ...form, ...patch } : form,
@@ -466,7 +506,31 @@ export default function ModelSettingsDialog({
             disabled={busy !== null || passwordBusy || inviteBusy}
           ><Icon name="close" size={16} /></button>
         </div>
-        <div className="dialog-body">
+        <div className="dialog-body settings-layout">
+          <div
+            className="settings-tabs"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label={t("设置分类")}
+            onKeyDown={handleTabKeyDown}
+          >
+            {settingsTabIds.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`settings-tab-${id}`}
+                aria-selected={tab === id}
+                aria-controls={`settings-panel-${id}`}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => setTab(id)}
+              >
+                {tabLabels[id]}
+              </button>
+            ))}
+          </div>
+          <div className="settings-content">
+          <div {...panelProps("general")}>
           <section className="settings-section" aria-labelledby="settings-appearance-title">
             <div className="settings-section-heading">
               <div>
@@ -521,6 +585,8 @@ export default function ModelSettingsDialog({
               ))}
             </div>
           </section>
+          </div>
+          <div {...panelProps("account")}>
           <section className="settings-section" aria-labelledby="settings-password-title">
             <div className="settings-section-heading">
               <div>
@@ -640,7 +706,6 @@ export default function ModelSettingsDialog({
               </button>
             </div>
           </section>
-          <ServerCapabilitiesSection />
           <section className="settings-section" aria-labelledby="settings-android-title">
             <div className="settings-section-heading">
               <div>
@@ -654,6 +719,8 @@ export default function ModelSettingsDialog({
               download=""
             ><Icon name="download" size={16} />{t(" 下载安卓端（APK）")}</a>
           </section>
+          </div>
+          <div {...panelProps("data")}>
           <section className="settings-section" aria-labelledby="settings-history-title">
             <div className="settings-section-heading">
               <div>
@@ -677,6 +744,9 @@ export default function ModelSettingsDialog({
               <p className="model-settings-message" role="status">{historyMessage}</p>
             )}
           </section>
+          <ServerCapabilitiesSection />
+          </div>
+          <div {...panelProps("models")}>
           <section className="settings-section" aria-labelledby="settings-models-title">
             <div className="settings-section-heading">
               <div>
@@ -888,12 +958,14 @@ export default function ModelSettingsDialog({
           <p className="model-settings-note">
             {t("连接测试会发送一条固定短文本，可能产生少量 API 费用。")}
           </p>
+          </div>
+          <div {...panelProps("translation")}>
           <section className="settings-section" aria-labelledby="settings-translation-title">
             <div className="settings-section-heading">
               <div>
                 <h3 id="settings-translation-title">{t("划词翻译")}</h3>
                 <p>
-                  {t("选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在上方启用，OpenAI 兼容服务在下方单独配置。")}
+                  {t("选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在「模型服务」中启用，OpenAI 兼容服务在下方单独配置。")}
                 </p>
               </div>
             </div>
@@ -936,6 +1008,8 @@ export default function ModelSettingsDialog({
             )}
             <TranslationOpenAISettings />
           </section>
+          </div>
+          </div>
         </div>
       </section>
     </div>
