@@ -220,6 +220,14 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.tag-input-suggestions {
+  align-items: center;
+}
+.tag-input-suggestions-label {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .tag-input-suggestion {
   border: 1px dashed var(--border-strong);
   border-radius: 6px;

@@ -112,6 +112,7 @@ export function AppOverlays() {
     openSavedHistoryMemo,
     pauseVoiceCapture,
     refreshHealthSummary,
+    recentResourceTags,
     refreshMemoCounts,
     relayOpen,
     requestVoiceClose,
@@ -171,6 +172,7 @@ export function AppOverlays() {
           onOpenSource={openPreviewSource}
           onQuickAccessHiddenChange={(hidden) =>
             void changeQuickAccessHidden(resourcePreviewMemo, hidden)}
+          recentTags={recentResourceTags}
           initialEditing={resourcePreviewEditing}
         />
       )}

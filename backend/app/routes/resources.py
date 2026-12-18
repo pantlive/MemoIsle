@@ -91,6 +91,7 @@ from app.service import (
     MemoTypeError,
     MemoVersionConflictError,
     list_quick_access,
+    list_recent_resource_tags,
     record_resource_open,
     set_resource_quick_access_hidden,
 )
@@ -734,6 +735,21 @@ def list_quick_access_route(
         MemoRead.model_validate(memo)
         for memo in list_quick_access(session, user_id, limit)
     ]
+
+
+@router.get(
+    "/resources/recent-tags",
+    response_model=list[str],
+    tags=["resources"],
+)
+def list_recent_resource_tags_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+    limit: Annotated[int, Query(ge=1, le=50)] = 12,
+) -> list[str]:
+    """最近保存的网页资料用过的关键词，供新建和编辑时直接点选。"""
+
+    return list_recent_resource_tags(session, user_id, limit)
 
 
 @router.put(

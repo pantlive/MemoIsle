@@ -31,6 +31,8 @@ export type AppViewModel = {
   setWordLookupSelection: Dispatch<SetStateAction<number[]>>;
   setNewTitle: Dispatch<SetStateAction<string>>;
   newTags: string[];
+  /** 最近保存的网页资料用过的关键词，供点选加入。 */
+  recentResourceTags: string[];
   setNewTags: Dispatch<SetStateAction<string[]>>;
   setNewBody: Dispatch<SetStateAction<string>>;
   setNewPhonetic: Dispatch<SetStateAction<string>>;

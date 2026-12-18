@@ -4,12 +4,15 @@ import { useI18n } from "./I18nProvider";
 import { MAX_TAGS, mergeTags, parseTagInput } from "./resourceTags";
 
 // 输入框内按这些键会把当前文字转成关键词。
+// 建议词最多显示这么多个，避免占满表单。
+const MAX_SUGGESTIONS = 12;
 const COMMIT_KEYS = new Set(["Enter", ",", "，", "、", " "]);
 
 export default function TagInput({
   value,
   onChange,
   suggestions = [],
+  suggestionLabel,
   placeholder,
   disabled = false,
   className = "",
@@ -18,6 +21,8 @@ export default function TagInput({
   value: string[];
   onChange: (tags: string[]) => void;
   suggestions?: string[];
+  /** 建议词区域前的小标题，例如「最近用过」。 */
+  suggestionLabel?: string;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -26,7 +31,8 @@ export default function TagInput({
   const { t } = useI18n();
   const [draft, setDraft] = useState("");
   const full = value.length >= MAX_TAGS;
-  const pendingSuggestions = mergeTags([], suggestions).filter((tag) => !value.includes(tag));
+  const pendingSuggestions = mergeTags([], suggestions).filter((tag) => !value.includes(tag))
+    .slice(0, MAX_SUGGESTIONS);
 
   const commit = (text: string) => {
     const incoming = parseTagInput(text);
@@ -88,6 +94,7 @@ export default function TagInput({
       {full && <small>{t("最多 {MAX_TAGS} 个。", { MAX_TAGS })}</small>}
       {!full && pendingSuggestions.length > 0 && (
         <div className="tag-input-suggestions">
+          {suggestionLabel && <span className="tag-input-suggestions-label">{suggestionLabel}</span>}
           {pendingSuggestions.map((tag) => (
             <button
               type="button"

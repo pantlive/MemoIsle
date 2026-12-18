@@ -9,10 +9,18 @@ let container: HTMLDivElement;
 let root: Root;
 let latest: string[] = [];
 
-function Harness({ initial = [], suggestions }: { initial?: string[]; suggestions?: string[] }) {
+function Harness({
+  initial = [],
+  suggestions,
+  suggestionLabel,
+}: {
+  initial?: string[];
+  suggestions?: string[];
+  suggestionLabel?: string;
+}) {
   const [value, setValue] = useState<string[]>(initial);
   latest = value;
-  return <TagInput value={value} onChange={setValue} suggestions={suggestions} />;
+  return <TagInput value={value} onChange={setValue} suggestions={suggestions} suggestionLabel={suggestionLabel} />;
 }
 
 beforeEach(() => {
@@ -97,6 +105,18 @@ describe("TagInput", () => {
     act(() => buttons[0].click());
     expect(latest).toEqual(["a", "b"]);
     expect(container.querySelector(".tag-input-suggestion")).toBeNull();
+  });
+
+  it("传入标题时显示，且建议词最多 12 个", () => {
+    const many = Array.from({ length: 20 }, (_, index) => `s${index}`);
+    act(() => root.render(<Harness suggestions={many} suggestionLabel="最近用过" />));
+    expect(container.querySelector(".tag-input-suggestions-label")?.textContent).toBe("最近用过");
+    expect(container.querySelectorAll(".tag-input-suggestion")).toHaveLength(12);
+  });
+
+  it("没有建议词时不显示标题", () => {
+    act(() => root.render(<Harness suggestions={[]} suggestionLabel="最近用过" />));
+    expect(container.querySelector(".tag-input-suggestions-label")).toBeNull();
   });
 
   it("达到 20 个后禁用输入框", () => {
