@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
+from pydantic import SecretStr
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -318,7 +319,13 @@ def resolve_model_settings(
 def request_key(payload: ModelSettingUpdate) -> str | None:
     """校验新密钥；空白表示保留原凭据，错误不回显输入。"""
 
-    key = payload.api_key.get_secret_value().strip() if payload.api_key else ""
+    return clean_api_key(payload.api_key)
+
+
+def clean_api_key(secret: SecretStr | None) -> str | None:
+    """校验提交的密钥；空白返回 None，错误不回显输入。"""
+
+    key = secret.get_secret_value().strip() if secret else ""
     if (
         len(key) > 4_000
         or not key.isascii()

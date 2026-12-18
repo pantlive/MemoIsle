@@ -153,6 +153,7 @@ class WordTranslationProvider(StrEnum):
     YOUDAO = "youdao"
     DEEPSEEK = "deepseek"
     JEV = "jev"
+    OPENAI = "openai"
 
 
 class TextTranslationProvider(StrEnum):
@@ -160,6 +161,7 @@ class TextTranslationProvider(StrEnum):
 
     DEEPSEEK = "deepseek"
     JEV = "jev"
+    OPENAI = "openai"
 
 
 class TranslationSettingRead(BaseModel):
@@ -184,6 +186,83 @@ class TranslationSettingUpdate(BaseModel):
 
     word_provider: WordTranslationProvider
     text_provider: TextTranslationProvider
+
+
+OpenAIApiMode = Literal["chat", "responses"]
+
+
+def normalize_openai_base_url(value: str | None) -> str | None:
+    """校验翻译服务地址；结尾「#」表示请求时原样使用，保存时保留该标记。"""
+
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("#"):
+        raw = cleaned[:-1].strip()
+        if not raw:
+            raise ValueError("请填写接口地址")
+        normalize_model_base_url(raw)
+        return f"{raw}#"
+    if "#" in cleaned:
+        raise ValueError("「#」只能放在地址结尾")
+    base = normalize_model_base_url(cleaned)
+    if base and base.endswith("/responses"):
+        base = base.removesuffix("/responses").rstrip("/")
+    return base
+
+
+class TranslationOpenAIUpdate(BaseModel):
+    """保存划词翻译专用的 OpenAI 兼容服务；空密钥保留原有凭据。"""
+
+    api_mode: OpenAIApiMode = "chat"
+    base_url: str | None = Field(default=None, max_length=2_048)
+    api_key: SecretStr | None = None
+    model: str | None = Field(default=None, max_length=200)
+    # 句子翻译的系统提示词；留空使用内置提示词。
+    text_prompt: str | None = Field(default=None, max_length=4_000)
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str | None) -> str | None:
+        return normalize_openai_base_url(value)
+
+    @field_validator("model", "text_prompt")
+    @classmethod
+    def strip_optional(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+class TranslationOpenAIRead(BaseModel):
+    """翻译服务配置摘要，不返回明文或密文凭据。"""
+
+    api_mode: OpenAIApiMode
+    base_url: str | None
+    model: str | None
+    text_prompt: str | None
+    default_text_prompt: str
+    has_api_key: bool
+    key_hint: str
+    # 按「#」规则和 API 模式拼出的实际请求地址，供设置页预览。
+    resolved_endpoint: str | None
+    error: str | None = None
+
+
+class TranslationOpenAIModelsRequest(BaseModel):
+    """拉取模型列表；地址和密钥留空时使用已保存的配置。"""
+
+    base_url: str | None = Field(default=None, max_length=2_048)
+    api_key: SecretStr | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str | None) -> str | None:
+        return normalize_openai_base_url(value)
+
+
+class TranslationOpenAIModels(BaseModel):
+    """上游 /models 返回的模型 ID。"""
+
+    models: list[str]
 
 
 class TranslateRequest(BaseModel):

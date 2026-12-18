@@ -6,14 +6,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getBrowserHistorySettings,
   getInvitations,
+  getTranslationOpenAISetting,
   getTranslationSettings,
   listModelSettings,
+  listTranslationOpenAIModels,
   saveModelSetting,
+  saveTranslationOpenAISetting,
   testLocalModelViaExtension,
   saveTranslationSettings,
 } from "../api";
 import ModelSettingsDialog from "../ModelSettingsDialog";
-import type { ModelSetting, TranslationSetting } from "../types";
+import { previewOpenAIEndpoint } from "../TranslationOpenAISettings";
+import type {
+  ModelSetting,
+  TranslationOpenAISetting,
+  TranslationSetting,
+} from "../types";
 
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
@@ -24,8 +32,23 @@ vi.mock("../api", async (importOriginal) => ({
   getBrowserHistorySettings: vi.fn(),
   getTranslationSettings: vi.fn(),
   saveTranslationSettings: vi.fn(),
+  getTranslationOpenAISetting: vi.fn(),
+  saveTranslationOpenAISetting: vi.fn(),
+  listTranslationOpenAIModels: vi.fn(),
   getServerCapabilities: vi.fn().mockResolvedValue([]),
 }));
+
+const DEFAULT_PROMPT = "你是翻译助手。";
+const emptyOpenAI: TranslationOpenAISetting = {
+  api_mode: "chat",
+  base_url: null,
+  model: null,
+  text_prompt: null,
+  default_text_prompt: DEFAULT_PROMPT,
+  has_api_key: false,
+  key_hint: "",
+  resolved_endpoint: null,
+};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -59,7 +82,22 @@ beforeEach(() => {
   vi.mocked(saveTranslationSettings).mockImplementation(
     async (payload: TranslationSetting) => payload,
   );
+  vi.mocked(getTranslationOpenAISetting).mockResolvedValue(emptyOpenAI);
+  vi.mocked(saveTranslationOpenAISetting).mockReset();
+  vi.mocked(listTranslationOpenAIModels).mockReset();
 });
+
+function setValue(
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  value: string,
+): void {
+  const prototype = Object.getPrototypeOf(element) as object;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  setter?.call(element, value);
+  element.dispatchEvent(
+    new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }),
+  );
+}
 
 afterEach(() => {
   act(() => root.unmount());
@@ -157,5 +195,132 @@ describe("ModelSettingsDialog 划词翻译", () => {
       word_provider: "deepseek",
       text_provider: "jev",
     });
+  });
+
+  it("两个渠道都提供 OpenAI 兼容选项", async () => {
+    await renderSettings();
+    for (const label of ["单词渠道", "句子渠道"]) {
+      const select = container.querySelector<HTMLSelectElement>(
+        `select[aria-label="${label}"]`,
+      );
+      const values = Array.from(select!.options).map((option) => option.value);
+      expect(values).toContain("openai");
+    }
+    const wordSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="单词渠道"]',
+    )!;
+    await act(async () => setValue(wordSelect, "openai"));
+    await flush();
+    expect(saveTranslationSettings).toHaveBeenCalledWith({
+      word_provider: "openai",
+      text_provider: "deepseek",
+    });
+  });
+
+  it("OpenAI 兼容服务按表单保存，预览实际请求地址，空密钥不提交", async () => {
+    vi.mocked(getTranslationOpenAISetting).mockResolvedValue({
+      ...emptyOpenAI,
+      base_url: "https://translate.example/v1",
+      model: "old-model",
+      has_api_key: true,
+      key_hint: "••••abcd",
+      resolved_endpoint: "https://translate.example/v1/chat/completions",
+    });
+    vi.mocked(saveTranslationOpenAISetting).mockImplementation(async (payload) => ({
+      ...emptyOpenAI,
+      api_mode: payload.api_mode,
+      base_url: payload.base_url,
+      model: payload.model,
+      text_prompt: payload.text_prompt,
+      has_api_key: true,
+      key_hint: "••••abcd",
+    }));
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    expect(form).not.toBeNull();
+    const endpoint = () => form.querySelector('[data-testid="openai-endpoint"]')?.textContent;
+    expect(endpoint()).toBe("https://translate.example/v1/chat/completions");
+    const keyInput = form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!;
+    expect(keyInput.value).toBe("");
+    expect(keyInput.placeholder).toContain("••••abcd");
+
+    await act(async () => {
+      setValue(form.querySelector<HTMLSelectElement>('select[aria-label="API 模式"]')!, "responses");
+    });
+    expect(endpoint()).toBe("https://translate.example/v1/responses");
+    await act(async () => {
+      setValue(
+        form.querySelector<HTMLInputElement>('input[aria-label="接口"]')!,
+        "https://translate.example/custom#",
+      );
+    });
+    expect(endpoint()).toBe("https://translate.example/custom");
+    await act(async () => {
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="模型"]')!, "new-model");
+    });
+
+    const editButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "编辑")!;
+    await act(async () => editButton.click());
+    const promptSelect = form.querySelector<HTMLSelectElement>(
+      'select[aria-label="提示词配置"]',
+    )!;
+    expect(promptSelect.value).toBe("custom");
+    const textarea = form.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(textarea.value).toBe(DEFAULT_PROMPT);
+    await act(async () => setValue(textarea, "译成正式书面语。"));
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(saveTranslationOpenAISetting).toHaveBeenCalledWith({
+      api_mode: "responses",
+      base_url: "https://translate.example/custom#",
+      model: "new-model",
+      text_prompt: "译成正式书面语。",
+    });
+    expect(container.textContent).toContain("OpenAI 兼容服务已保存。");
+  });
+
+  it("获取模型使用未保存的地址和密钥，并作为候选项", async () => {
+    vi.mocked(listTranslationOpenAIModels).mockResolvedValue(["model-a", "model-b"]);
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    await act(async () => {
+      setValue(
+        form.querySelector<HTMLInputElement>('input[aria-label="接口"]')!,
+        "https://draft.example/v1",
+      );
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!, "draft-key");
+    });
+    const fetchButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "获取模型")!;
+    await act(async () => fetchButton.click());
+    await flush();
+    expect(listTranslationOpenAIModels).toHaveBeenCalledWith({
+      base_url: "https://draft.example/v1",
+      api_key: "draft-key",
+    });
+    const options = Array.from(
+      form.querySelectorAll<HTMLOptionElement>("#translation-openai-models option"),
+    ).map((option) => option.value);
+    expect(options).toEqual(["model-a", "model-b"]);
+  });
+});
+
+describe("previewOpenAIEndpoint", () => {
+  it("按「#」规则和 API 模式生成实际地址", () => {
+    expect(previewOpenAIEndpoint("", "chat")).toBe("");
+    expect(previewOpenAIEndpoint("https://api.example.com/v1/", "chat"))
+      .toBe("https://api.example.com/v1/chat/completions");
+    expect(previewOpenAIEndpoint("https://api.example.com/v1/chat/completions", "responses"))
+      .toBe("https://api.example.com/v1/responses");
+    expect(previewOpenAIEndpoint("https://api.example.com/x#", "responses"))
+      .toBe("https://api.example.com/x");
   });
 });

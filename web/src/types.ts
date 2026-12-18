@@ -821,12 +821,42 @@ export interface ModelConnectionResult {
   message: string;
 }
 
-export type WordTranslationProvider = "youdao" | "deepseek" | "jev";
-export type TextTranslationProvider = "deepseek" | "jev";
+export type WordTranslationProvider = "youdao" | "deepseek" | "jev" | "openai";
+export type TextTranslationProvider = "deepseek" | "jev" | "openai";
 
 export interface TranslationSetting {
   word_provider: WordTranslationProvider;
   text_provider: TextTranslationProvider;
+}
+
+export type OpenAIApiMode = "chat" | "responses";
+
+/** 划词翻译专用的 OpenAI 兼容服务；不返回密钥。 */
+export interface TranslationOpenAISetting {
+  api_mode: OpenAIApiMode;
+  /** 以「#」结尾表示请求时原样使用该地址。 */
+  base_url: string | null;
+  model: string | null;
+  text_prompt: string | null;
+  default_text_prompt: string;
+  has_api_key: boolean;
+  key_hint: string;
+  resolved_endpoint: string | null;
+  error?: string | null;
+}
+
+export interface TranslationOpenAIUpdate {
+  api_mode: OpenAIApiMode;
+  base_url: string | null;
+  /** 留空保留已保存的密钥。 */
+  api_key?: string;
+  model: string | null;
+  text_prompt: string | null;
+}
+
+export interface TranslationOpenAIModelsRequest {
+  base_url?: string | null;
+  api_key?: string;
 }
 
 

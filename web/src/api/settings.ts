@@ -7,6 +7,9 @@ import type {
   ModelProvider,
   ModelSetting,
   ModelSettingUpdate,
+  TranslationOpenAIModelsRequest,
+  TranslationOpenAISetting,
+  TranslationOpenAIUpdate,
   TranslationSetting,
 } from "../types";
 import { invalidateExtensionModelConfig, request } from "./client";
@@ -61,6 +64,30 @@ export async function saveTranslationSettings(
   });
   invalidateExtensionModelConfig();
   return saved;
+}
+
+export async function getTranslationOpenAISetting(): Promise<TranslationOpenAISetting> {
+  return request<TranslationOpenAISetting>("/translation-settings/openai");
+}
+
+export async function saveTranslationOpenAISetting(
+  payload: TranslationOpenAIUpdate,
+): Promise<TranslationOpenAISetting> {
+  return request<TranslationOpenAISetting>("/translation-settings/openai", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 地址和密钥留空时，后端使用已保存的配置拉取模型列表。 */
+export async function listTranslationOpenAIModels(
+  payload: TranslationOpenAIModelsRequest,
+): Promise<string[]> {
+  const result = await request<{ models: string[] }>(
+    "/translation-settings/openai/models",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+  return result.models;
 }
 
 export async function listCloudAccounts(): Promise<CloudAccount[]> {

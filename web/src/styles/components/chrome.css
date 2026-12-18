@@ -377,6 +377,34 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
 }
+.translation-openai-form {
+  margin-top: 12px;
+}
+.translation-openai-form h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.translation-openai-form label > small {
+  display: block;
+}
+.translation-openai-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.translation-openai-row :is(input, select) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.translation-openai-row button {
+  flex: 0 0 auto;
+}
+.translation-openai-endpoint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .local-model-settings legend {
   padding: 0 6px;
   font-size: 14px;
