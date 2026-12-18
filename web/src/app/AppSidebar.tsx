@@ -54,6 +54,7 @@ import { saveVaultReminderCount } from "../vaultReminderBadge";
 import { highlightMentionMatch } from "../webMention";
 import { sourceHost } from "../webUrl";
 import {
+  formatNavCount,
   greetingForHour,
   headingDateFormatter,
   navigation,
@@ -222,7 +223,9 @@ export function AppSidebar() {
                   </span>
                 )}
                 {item.action === "health" && healthIssueCount > 0 && (
-                  <span className="nav-count">{healthIssueCount}</span>
+                  <span className="nav-count" title={t("{healthIssueCount} 个网页需要检查", { healthIssueCount })}>
+                    {formatNavCount(healthIssueCount)}
+                  </span>
                 )}
                 {item.action === "vault" && vaultReminderCount > 0 && (
                   <span className="nav-count" title={t("上次解锁时有 {vaultReminderCount} 条密码提醒", { vaultReminderCount })}>
