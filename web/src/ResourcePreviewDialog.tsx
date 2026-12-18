@@ -8,8 +8,7 @@ import type { Memo, MemoType } from "./types";
 import { normalizeWebUrl, sourceHost } from "./webUrl";
 import { useI18n } from "./I18nProvider";
 import { dateTimeFormat } from "./i18n";
-
-const MAX_TAGS = 20;
+import TagInput from "./TagInput";
 const openedFormatter = (): Intl.DateTimeFormat => dateTimeFormat({
   month: "numeric",
   day: "numeric",
@@ -23,15 +22,6 @@ export type ResourceEditChanges = {
   source_url: string;
   tags: string[];
 };
-
-// 标签输入支持逗号、顿号或空格分隔，允许带 # 前缀。
-function parseTagInput(value: string): string[] {
-  const tags = value
-    .split(/[,，、\s]+/)
-    .map((tag) => tag.replace(/^#+/, "").trim())
-    .filter(Boolean);
-  return [...new Set(tags)].slice(0, MAX_TAGS);
-}
 
 function resourceNote(memo: Memo): string {
   return memo.body === memo.source_url ? "" : memo.body;
@@ -83,7 +73,10 @@ export default function ResourcePreviewDialog({
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [note, setNote] = useState("");
-  const [tagText, setTagText] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  // 不进入整张编辑表单，只在详情里增删关键词。
+  const [quickTagging, setQuickTagging] = useState(false);
+  const [quickTags, setQuickTags] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -94,7 +87,8 @@ export default function ResourcePreviewDialog({
     setTitle(memo.title);
     setUrl(memo.source_url ?? "");
     setNote(resourceNote(memo));
-    setTagText(memo.tags.join(t("，")));
+    setTags(memo.tags);
+    setQuickTagging(false);
     setError("");
     setEditing(true);
   };
@@ -106,6 +100,7 @@ export default function ResourcePreviewDialog({
       startEditingRef.current();
     } else {
       setEditing(false);
+      setQuickTagging(false);
       setError("");
     }
   }, [memo.id, initialEditing]);
@@ -146,6 +141,30 @@ export default function ResourcePreviewDialog({
     return () => window.removeEventListener("keydown", handleKey);
   }, [editing, saving, busy, memo.source_url, onClose, onOpenSource]);
 
+  const startQuickTagging = () => {
+    setQuickTags(memo.tags);
+    setError("");
+    setQuickTagging(true);
+  };
+
+  // 只改关键词：标题、正文、网址按原值传回，网址不变就不会重新分类。
+  const saveQuickTags = async () => {
+    setSaving(true);
+    setError("");
+    const failure = await onSave({
+      title: memo.title,
+      body: memo.body,
+      source_url: memo.source_url ?? "",
+      tags: quickTags,
+    });
+    setSaving(false);
+    if (failure) {
+      setError(failure);
+    } else {
+      setQuickTagging(false);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const sourceUrl = normalizeWebUrl(url);
@@ -161,7 +180,7 @@ export default function ResourcePreviewDialog({
       // 没有备注时正文沿用网址，与新建网页资料的约定一致。
       body: cleanedNote || sourceUrl,
       source_url: sourceUrl,
-      tags: parseTagInput(tagText),
+      tags,
     });
     setSaving(false);
     if (failure) {
@@ -233,15 +252,16 @@ export default function ResourcePreviewDialog({
                 maxLength={50_000}
               />
             </label>
-            <label>
-              {t("标签")}
-              <input
-                value={tagText}
-                onChange={(event) => setTagText(event.target.value)}
-                placeholder={t("用逗号或空格分隔，例如：React，前端")}
+            <div className="resource-edit-tags">
+              <span>{t("关键词")}</span>
+              <TagInput
+                value={tags}
+                onChange={setTags}
+                suggestions={memo.resource_auto_tags}
+                placeholder={t("输入后按回车添加，例如：React")}
+                disabled={saving}
               />
-              <small>{t("最多 {MAX_TAGS} 个。", { MAX_TAGS })}</small>
-            </label>
+            </div>
             </div>
             <div className="dialog-actions resource-preview-actions">
               <button
@@ -278,7 +298,40 @@ export default function ResourcePreviewDialog({
                   <p>{savedNote}</p>
                 </div>
               )}
-              {memo.tags.length > 0 && (
+              {quickTagging ? (
+                <div className="resource-quick-tags">
+                  <TagInput
+                    value={quickTags}
+                    onChange={setQuickTags}
+                    suggestions={memo.resource_auto_tags}
+                    placeholder={t("输入后按回车添加，例如：React")}
+                    disabled={saving}
+                    autoFocus
+                  />
+                  <div className="resource-quick-tags-actions">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => {
+                        setQuickTagging(false);
+                        setError("");
+                      }}
+                      disabled={saving}
+                    >
+                      {t("取消")}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void saveQuickTags()}
+                      disabled={saving}
+                    >
+                      {saving ? t("保存中…") : t("保存")}
+                    </button>
+                  </div>
+                  {error && <div className="dialog-error" role="alert">{error}</div>}
+                </div>
+              ) : (
                 <div className="resource-user-tags" aria-label={t("我的标签")}>
                   {memo.tags.map((tag) => (
                     <button
@@ -291,6 +344,14 @@ export default function ResourcePreviewDialog({
                       #{tag}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className="resource-user-tag resource-add-tag"
+                    onClick={startQuickTagging}
+                    disabled={busy}
+                  >
+                    {memo.tags.length > 0 ? t("编辑关键词") : t("+ 关键词")}
+                  </button>
                 </div>
               )}
               <p className="resource-preview-categories">

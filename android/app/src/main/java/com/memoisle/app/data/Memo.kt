@@ -169,6 +169,10 @@ fun Memo.matchesQuery(query: String): Boolean {
     }
 }
 
+/** 详情页展示的关键词：去首尾空格、去掉 # 前缀、去空、去重，保持原顺序。 */
+fun resourceKeywords(memo: Memo): List<String> =
+    memo.tags.map { it.trim().trimStart('#').trim() }.filter { it.isNotEmpty() }.distinct()
+
 fun Memo.isVisibleInLibrary(): Boolean = status != "trashed"
 
 fun Memo.isInTrash(): Boolean = status == "trashed"

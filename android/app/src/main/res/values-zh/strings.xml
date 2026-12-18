@@ -833,6 +833,7 @@
     <string name="dialog_link_health">巡检：%1$s</string>
     <string name="dialog_purpose">用途</string>
     <string name="dialog_personal_note">个人备注</string>
+    <string name="dialog_keywords">关键词</string>
     <string name="dialog_saved_at">收藏于 %1$s</string>
     <string name="dialog_last_checked">最近检查 %1$s</string>
     <string name="dialog_collapse_original">收起原图</string>

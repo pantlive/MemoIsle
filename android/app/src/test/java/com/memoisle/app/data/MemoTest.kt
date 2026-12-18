@@ -592,4 +592,18 @@ class MemoTest {
             zh(gif),
         )
     }
+
+    @Test
+    fun resourceKeywordsTrimsDeduplicatesAndDropsBlanks() {
+        val memo = newLocalResource("https://example.com/a", "", "").copy(
+            tags = listOf(" React ", "#前端", "", "   ", "React", "前端"),
+        )
+        assertEquals(listOf("React", "前端"), resourceKeywords(memo))
+    }
+
+    @Test
+    fun resourceKeywordsIsEmptyWithoutTags() {
+        val memo = newLocalResource("https://example.com/a", "", "")
+        assertEquals(emptyList<String>(), resourceKeywords(memo))
+    }
 }
