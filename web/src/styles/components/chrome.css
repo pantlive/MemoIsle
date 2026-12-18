@@ -1390,6 +1390,11 @@ summary:focus-visible {
   flex: 0 0 auto;
   margin-inline-start: auto;
 }
+.sidebar-footer-button .model-settings-alert-dot {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+}
 .app-shell.sidebar-collapsed .nav-item .model-settings-alert-dot {
   position: absolute;
   top: 5px;

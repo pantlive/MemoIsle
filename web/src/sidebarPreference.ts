@@ -19,3 +19,26 @@ export function saveSidebarCollapsed(collapsed: boolean): boolean {
     return false;
   }
 }
+
+const groupsStorageKey = "memoisle_sidebar_groups_collapsed";
+
+/** 读取已收起的侧栏分组 id；解析失败或存储不可用时返回空集合（全部展开）。 */
+export function readCollapsedNavGroups(): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(groupsStorageKey) ?? "[]");
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+      return new Set();
+    }
+    return new Set(parsed);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveCollapsedNavGroups(ids: Iterable<string>): void {
+  try {
+    localStorage.setItem(groupsStorageKey, JSON.stringify([...ids]));
+  } catch {
+    // 写入失败时只丢失记忆，不影响当前会话。
+  }
+}

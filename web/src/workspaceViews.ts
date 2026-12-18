@@ -27,26 +27,59 @@ export interface NavigationItem {
   action?: "health" | "settings" | "vault" | "ledger" | "relay" | "forget" | "vehicle" | "history";
   /** 分组的第一项带上组名，侧栏在它上方显示小标题。 */
   group?: string;
+  /** 不随语言变化的分组标识，用作折叠状态的存储键；首页、收件箱、回顾不属于任何分组。 */
+  groupId?: NavigationGroupId;
 }
+
+export type NavigationGroupId = "collect" | "life" | "tools" | "system";
 
 export const navigation: NavigationItem[] = [
   { get label() { return t("首页"); }, icon: "home", view: "all" },
   { get label() { return t("收件箱"); }, icon: "inbox", view: "inbox" },
   { get label() { return t("回顾"); }, icon: "review", view: "review" },
-  { get label() { return t("网页资料"); }, icon: "link", view: "resource", get group() { return t("收藏 @@nav"); } },
-  { get label() { return t("英语单词"); }, icon: "word", view: "word" },
-  { get label() { return t("灵感"); }, icon: "idea", view: "idea" },
-  { get label() { return t("图片收藏"); }, icon: "image", view: "image" },
-  { get label() { return t("密码库"); }, icon: "vault", action: "vault", get group() { return t("生活"); } },
-  { get label() { return t("记账"); }, icon: "ledger", action: "ledger" },
-  { get label() { return t("易忘事项"); }, icon: "forget", action: "forget" },
-  { get label() { return t("车辆保养"); }, icon: "vehicle", action: "vehicle" },
-  { get label() { return t("网页巡检"); }, icon: "health", action: "health", get group() { return t("工具"); } },
-  { get label() { return t("浏览历史"); }, icon: "history", action: "history" },
-  { get label() { return t("传输"); }, icon: "swap", action: "relay" },
-  { get label() { return t("回收站"); }, icon: "trash", view: "trash", get group() { return t("系统"); } },
-  { get label() { return t("设置"); }, icon: "settings", action: "settings" },
+  { get label() { return t("网页资料"); }, icon: "link", view: "resource", get group() { return t("收藏 @@nav"); }, groupId: "collect" },
+  { get label() { return t("英语单词"); }, icon: "word", view: "word", groupId: "collect" },
+  { get label() { return t("灵感"); }, icon: "idea", view: "idea", groupId: "collect" },
+  { get label() { return t("图片收藏"); }, icon: "image", view: "image", groupId: "collect" },
+  { get label() { return t("密码库"); }, icon: "vault", action: "vault", get group() { return t("生活"); }, groupId: "life" },
+  { get label() { return t("记账"); }, icon: "ledger", action: "ledger", groupId: "life" },
+  { get label() { return t("易忘事项"); }, icon: "forget", action: "forget", groupId: "life" },
+  { get label() { return t("车辆保养"); }, icon: "vehicle", action: "vehicle", groupId: "life" },
+  { get label() { return t("网页巡检"); }, icon: "health", action: "health", get group() { return t("工具"); }, groupId: "tools" },
+  { get label() { return t("浏览历史"); }, icon: "history", action: "history", groupId: "tools" },
+  { get label() { return t("传输"); }, icon: "swap", action: "relay", groupId: "tools" },
+  { get label() { return t("回收站"); }, icon: "trash", view: "trash", get group() { return t("系统"); }, groupId: "system" },
+  { get label() { return t("设置"); }, icon: "settings", action: "settings", groupId: "system" },
 ];
+
+export interface NavigationGroup {
+  id: NavigationGroupId;
+  /** 取组内第一项的 `group` 组名。 */
+  title: string;
+  items: NavigationItem[];
+}
+
+/** 把导航项拆成「不属于任何分组的项」和按 `groupId` 聚合的分组，保持原有顺序。 */
+export function groupNavigation(items: readonly NavigationItem[]): {
+  ungrouped: NavigationItem[];
+  groups: NavigationGroup[];
+} {
+  const ungrouped: NavigationItem[] = [];
+  const groups: NavigationGroup[] = [];
+  for (const item of items) {
+    if (!item.groupId) {
+      ungrouped.push(item);
+      continue;
+    }
+    let group = groups.find((entry) => entry.id === item.groupId);
+    if (!group) {
+      group = { id: item.groupId, title: item.group ?? "", items: [] };
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+  return { ungrouped, groups };
+}
 
 /**
  * 侧栏计数徽标的显示文本：超过 99 时显示「99+」，避免挤压侧栏文字。
