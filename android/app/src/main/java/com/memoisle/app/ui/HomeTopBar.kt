@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MoreVert
@@ -48,6 +49,7 @@ import com.memoisle.app.data.SyncStatusSummary
 internal fun TopBarActions(
     inboxCount: Int,
     relayUnreadCount: Int,
+    vehicleReminderCount: Int,
     showInboxAction: Boolean,
     showTrashAction: Boolean,
     isRefreshing: Boolean,
@@ -60,6 +62,7 @@ internal fun TopBarActions(
     onShowInbox: () -> Unit,
     onShowTrash: () -> Unit,
     onShowRelay: () -> Unit,
+    onShowVehicle: () -> Unit,
     onCheckUpdate: () -> Unit,
     autoUpdateEnabled: Boolean,
     onAutoUpdateChange: (Boolean) -> Unit,
@@ -80,6 +83,18 @@ internal fun TopBarActions(
                 Icon(
                     Icons.Outlined.Inbox,
                     contentDescription = pluralStringResource(R.plurals.home_inbox_cd, inboxCount, inboxCount),
+                )
+            }
+        }
+    }
+    if (vehicleReminderCount > 0) {
+        IconButton(onClick = onShowVehicle) {
+            BadgedBox(
+                badge = { Badge { Text(vehicleReminderCount.toString()) } },
+            ) {
+                Icon(
+                    Icons.Outlined.DirectionsCar,
+                    contentDescription = stringResource(R.string.vehicle_reminder_cd, vehicleReminderCount),
                 )
             }
         }
@@ -111,6 +126,14 @@ internal fun TopBarActions(
                     },
                 )
             }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.vehicle_title)) },
+                leadingIcon = { Icon(Icons.Outlined.DirectionsCar, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onShowVehicle()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.weekly_title)) },
                 leadingIcon = { Icon(Icons.Outlined.DateRange, contentDescription = null) },

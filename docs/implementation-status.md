@@ -56,7 +56,7 @@ Web / Android 搜索
 
 - 独立易忘事项模块 `/api/v1/forget`（`app/forget_service.py`、`app/forget_api.py`）：一条事项同时保存标题（最多 100 字）、正文（最多 1 万字）和最多 20 个附件。`GET/POST /forget/items`、`PUT/DELETE /forget/items/{id}`（修改和删除带 `expected_version`，冲突返回 409 和当前记录）、`POST /forget/items/{id}/attachments`（原始字节，文件名放 URL 编码的 `X-Filename`，边读边数，超过 20 MB 返回 413）、`GET/DELETE /forget/items/{id}/attachments/{aid}`。每人最多 2000 条。附件按账号分子目录存放在 `MEMOISLE_FORGET_DIRECTORY`（默认 `data/forget`），磁盘名由服务端随机生成。MIME 为图片且通过现有图片校验才记为 image，其余（含伪装成图片的 HTML）记为 file。下载时图片 inline，其他一律 `application/octet-stream` 加 attachment，并带 `X-Content-Type-Options: nosniff`。不是自己的数据一律 404。删除先提交数据库再删磁盘文件，失败只记日志，不进回收站，也不进备忘录增量同步。备份和恢复的媒体目录包含 `forget`。
 
-- 独立车辆保养模块 `/api/v1/vehicles`（`app/vehicle_service.py`、`app/vehicle_api.py`）：明文保存车辆档案和保养记录，不进密码库。`GET/POST /vehicles`、`PUT/DELETE /vehicles/{id}`（修改和删除带 `expected_version`，冲突返回 409 和当前车辆）、`GET/POST /vehicles/{id}/maintenance`、`DELETE /vehicles/{id}/maintenance/{record_id}`。返回下次保养日期、里程和状态（ok / soon / overdue / unknown）：记录里的 `next_due_*` 优先，否则用最近一次保养日 + `interval_days`、保养里程 + `interval_km`；日期或里程任一项已过为 overdue，剩 14 天或 500 公里以内为 soon。新保养里程高于当前表显时同步更新。每人最多 50 辆、每车最多 500 条记录。旧库由 Alembic `0005_vehicle_maintenance` 建表。Android 暂不支持。
+- 独立车辆保养模块 `/api/v1/vehicles`（`app/vehicle_service.py`、`app/vehicle_api.py`）：明文保存车辆档案和保养记录，不进密码库。`GET/POST /vehicles`、`PUT/DELETE /vehicles/{id}`（修改和删除带 `expected_version`，冲突返回 409 和当前车辆）、`GET/POST /vehicles/{id}/maintenance`、`DELETE /vehicles/{id}/maintenance/{record_id}`。返回下次保养日期、里程和状态（ok / soon / overdue / unknown）：记录里的 `next_due_*` 优先，否则用最近一次保养日 + `interval_days`、保养里程 + `interval_km`；日期或里程任一项已过为 overdue，剩 14 天或 500 公里以内为 soon。新保养里程高于当前表显时同步更新。每人最多 50 辆、每车最多 500 条记录。旧库由 Alembic `0005_vehicle_maintenance` 建表。Web 和 Android 均已支持。
 
 - FastAPI 版本化 API：`/api/v1`。
 - 统一 `Memo` 数据模型，已预留 `word`、`resource`、`idea` 三种类型。
@@ -340,6 +340,7 @@ Web / Android 搜索
 - Android 记账页顶栏新增「分享」按钮，可把当前月份和筛选条件下的记账内容保存为长图：不截屏（LazyColumn 屏幕外的行截不到），而是用 `Canvas` 单独绘制一张宽 1080px 的 PNG，包含月份标题、筛选说明、各币种收入/支出/结余、分类小计（每币种最多 8 条）、最多 60 行流水（日期、分类、账户、带正负号金额）和「心藏 MemoIsle」水印；超出的部分在底部提示「另有 N 笔未显示」（还有未加载的分页且带筛选时写成「N+」），备注不会画进图里。菜单两项：「保存到相册」在 Android 10+ 通过 MediaStore 写入 `Pictures/MemoIsle`，Android 8–9 改用系统「另存为」选位置，均不申请存储权限；「分享图片」写到 `cache/ledger_share/`（每次先清空旧图）后经已有 FileProvider 调系统分享面板。中英文文案随界面语言。本次只做 Android，不做分享链接，也不改后端和 Web。
 - Android 记账页按天把流水拼成一张连续卡片（首条圆上角、末条圆下角、中间细分隔线）；月度汇总和筛选合计把支出放大为主数字，币种用胶囊标签；空状态改用统一 EmptyState。新建/编辑改为全屏详情，分类用标签加自由输入，日期可用日历选择（按 UTC 毫秒转 LocalDate）。搜索、筛选、分享、看图记账和加载更多的逻辑未改。未在真机上做过 UI 验收。
 
+- 顶栏「⋯」→「车辆保养」支持在线增删改车辆档案、查看保养历史、记录和删除保养。登录和回到前台时按手机本地日期读取服务端提醒，首页车辆图标仅在即将到期或已超期时显示数量角标。新增或删除保养后刷新到期状态，遇到 409 提示并重新读取。仅在应用内提醒，退出登录清空内存，不写入本地数据库。
 - 底部导航新增「易忘」，打开独立在线页面：浏览、搜索、编辑文字、用系统文件选择器（`OpenMultipleDocuments`）上传多个附件，并用系统「另存为」（`ACTION_CREATE_DOCUMENT`）保存附件；保存失败时删掉空文件。图片不超过 8 MB 时在页内预览，更大则提示另存。首版不做离线缓存，不改 `DATABASE_VERSION`。退出登录取消请求并清空内存状态。
 
 - 原生 Jetpack Compose，最低 API 26，目标 API 36。

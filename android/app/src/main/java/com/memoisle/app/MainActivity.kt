@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
     private val relayViewModel: RelayViewModel by viewModels {
         RelayViewModel.factory((application as MemoIsleApplication).api)
     }
+    private val vehicleViewModel: VehicleViewModel by viewModels {
+        VehicleViewModel.factory((application as MemoIsleApplication).api)
+    }
     private val forgetViewModel: ForgetViewModel by viewModels {
         ForgetViewModel.factory((application as MemoIsleApplication).api)
     }
@@ -137,7 +140,11 @@ class MainActivity : ComponentActivity() {
                     // 传输轮询跟随 Activity，离开传输页也能收消息。
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_START -> relayViewModel.startPolling()
+                            Lifecycle.Event.ON_START -> {
+                                relayViewModel.startPolling()
+                                // 登录与回到前台时，按手机当天日期更新首页角标。
+                                vehicleViewModel.load()
+                            }
                             Lifecycle.Event.ON_STOP -> relayViewModel.stopPolling()
                             else -> Unit
                         }
@@ -169,6 +176,7 @@ class MainActivity : ComponentActivity() {
                     ledgerViewModel.reset()
                     relayViewModel.reset()
                     forgetViewModel.reset()
+                    vehicleViewModel.reset()
                     updateViewModel.dismiss()
                 }
             }
@@ -191,6 +199,7 @@ class MainActivity : ComponentActivity() {
                         ledgerViewModel = ledgerViewModel,
                         relayViewModel = relayViewModel,
                         forgetViewModel = forgetViewModel,
+                        vehicleViewModel = vehicleViewModel,
                         sharedText = sharedText,
                         onSharedTextConsumed = { sharedText = null },
                         openWeeklyReview = openWeeklyReview,
