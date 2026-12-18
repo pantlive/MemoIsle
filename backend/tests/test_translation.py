@@ -339,3 +339,327 @@ def test_local_translation_config(client: TestClient) -> None:
         "word_system_prompt": translation_api.WORD_SYSTEM_PROMPT,
         "text_system_prompt": translation_api.TEXT_SYSTEM_PROMPT,
     }
+
+
+OPENAI_PATH = "/api/v1/translation-settings/openai"
+
+
+def configure_openai(client: TestClient, **overrides: object) -> dict:
+    """保存翻译专用的 OpenAI 兼容服务，返回读回的配置。"""
+
+    payload: dict[str, object] = {
+        "api_mode": "chat",
+        "base_url": "https://translate.example/v1",
+        "api_key": "openai-translation-key",
+        "model": "translate-test",
+        **overrides,
+    }
+    response = client.put(OPENAI_PATH, json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def use_openai_channels(client: TestClient) -> None:
+    """单词和句子都切到 OpenAI 兼容服务。"""
+
+    client.put(
+        "/api/v1/translation-settings",
+        json={"word_provider": "openai", "text_provider": "openai"},
+    ).raise_for_status()
+
+
+def test_openai_setting_hides_key_and_keeps_saved_key(client: TestClient) -> None:
+    """密钥只返回掩码；空密钥保留原密钥，换服务时必须重填。"""
+
+    default = client.get(OPENAI_PATH).json()
+    assert default["has_api_key"] is False
+    assert default["api_mode"] == "chat"
+    assert default["resolved_endpoint"] is None
+    assert default["default_text_prompt"] == translation_api.TEXT_SYSTEM_PROMPT
+
+    saved = configure_openai(client)
+    assert "openai-translation-key" not in json.dumps(saved)
+    assert saved["has_api_key"] is True
+    assert saved["key_hint"] == "••••-key"
+    assert saved["resolved_endpoint"] == (
+        "https://translate.example/v1/chat/completions"
+    )
+
+    kept = configure_openai(client, api_key="", model="other-model")
+    assert kept["has_api_key"] is True
+    assert kept["model"] == "other-model"
+    assert "openai-translation-key" not in client.get(OPENAI_PATH).text
+
+    moved = client.put(
+        OPENAI_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://elsewhere.example/v1",
+            "model": "other-model",
+        },
+    )
+    assert moved.status_code == 400
+    assert "API Key" in moved.json()["detail"]
+
+
+def test_openai_base_url_hash_and_validation(client: TestClient) -> None:
+    """以「#」结尾时保留标记并原样请求，中间出现「#」被拒绝。"""
+
+    forced = configure_openai(
+        client,
+        base_url="https://translate.example/custom/path#",
+        api_mode="responses",
+    )
+    assert forced["base_url"] == "https://translate.example/custom/path#"
+    assert forced["resolved_endpoint"] == "https://translate.example/custom/path"
+
+    responses = configure_openai(
+        client,
+        base_url="https://translate.example/v1/responses",
+        api_mode="responses",
+    )
+    assert responses["base_url"] == "https://translate.example/v1"
+    assert responses["resolved_endpoint"] == (
+        "https://translate.example/v1/responses"
+    )
+
+    bad = client.put(
+        OPENAI_PATH,
+        json={"base_url": "https://translate.example/v1#x", "model": "m"},
+    )
+    assert bad.status_code == 422
+
+
+def test_openai_chat_mode_appends_chat_completions(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未带「#」时拼接 /chat/completions，请求体不带 thinking。"""
+
+    configure_openai(client)
+    use_openai_channels(client)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "这是一个更长的句子。"}}]},
+        )
+
+    patch_http(monkeypatch, handler)
+    response = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["provider"] == "openai"
+    assert response.json()["translation"] == "这是一个更长的句子。"
+    request = seen[0]
+    assert str(request.url) == "https://translate.example/v1/chat/completions"
+    assert request.headers["Authorization"] == "Bearer openai-translation-key"
+    body = json.loads(request.content)
+    assert body["model"] == "translate-test"
+    assert "thinking" not in body
+    assert body["messages"][0]["content"] == translation_api.TEXT_SYSTEM_PROMPT
+
+
+def test_openai_hash_url_is_used_verbatim(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """「#」结尾的地址去掉标记后直接请求，单词渠道同样可用。"""
+
+    configure_openai(client, base_url="https://translate.example/api/translate#")
+    use_openai_channels(client)
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        content = json.dumps({"translation": "意外发现珍宝的运气"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": content}}]},
+        )
+
+    patch_http(monkeypatch, handler)
+    response = client.post("/api/v1/translate", json={"text": "serendipity"})
+    assert response.status_code == 200, response.text
+    assert response.json()["mode"] == "word"
+    assert response.json()["translation"] == "意外发现珍宝的运气"
+    assert seen == ["https://translate.example/api/translate"]
+
+
+def test_openai_responses_mode(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Responses 模式使用 instructions + input，并解析 output 数组。"""
+
+    configure_openai(client, api_mode="responses")
+    use_openai_channels(client)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "output": [
+                    {"type": "reasoning", "summary": []},
+                    {
+                        "type": "message",
+                        "content": [
+                            {"type": "output_text", "text": "你好，"},
+                            {"type": "output_text", "text": "世界。"},
+                        ],
+                    },
+                ],
+            },
+        )
+
+    patch_http(monkeypatch, handler)
+    response = client.post(
+        "/api/v1/translate",
+        json={"text": "Hello world, how are you today?"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["translation"] == "你好，世界。"
+    request = seen[0]
+    assert str(request.url) == "https://translate.example/v1/responses"
+    body = json.loads(request.content)
+    assert body["model"] == "translate-test"
+    assert body["instructions"] == translation_api.TEXT_SYSTEM_PROMPT
+    assert "Hello world, how are you today?" in body["input"]
+    assert body["max_output_tokens"] == 1_024
+    assert "messages" not in body
+
+
+def test_openai_responses_output_text_shortcut() -> None:
+    """优先使用 output_text 字段。"""
+
+    from app.translation_service import responses_output_text
+
+    assert responses_output_text({"output_text": "译文"}) == "译文"
+    assert responses_output_text({"output": []}) is None
+    assert responses_output_text("bad") is None
+
+
+def test_openai_custom_text_prompt(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """句子翻译使用自定义提示词；单词仍用内置词典提示词。"""
+
+    saved = configure_openai(client, text_prompt="  你是专业的技术文档译者。  ")
+    assert saved["text_prompt"] == "你是专业的技术文档译者。"
+    use_openai_channels(client)
+    prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        prompts.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "译文"}}]},
+        )
+
+    patch_http(monkeypatch, handler)
+    client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    ).raise_for_status()
+    client.post("/api/v1/translate", json={"text": "hello"}).raise_for_status()
+    assert prompts == [
+        "你是专业的技术文档译者。",
+        translation_api.WORD_SYSTEM_PROMPT,
+    ]
+
+
+def test_openai_unconfigured_returns_409(client: TestClient) -> None:
+    """选了 OpenAI 兼容但没有密钥或模型时提示去设置。"""
+
+    use_openai_channels(client)
+    response = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "translation_unavailable"
+
+    configure_openai(client, model="")
+    response = client.post("/api/v1/translate", json={"text": "hello"})
+    assert response.status_code == 409
+
+
+def patch_models_http(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    """把模型列表请求的 HTTP 客户端换成 MockTransport。"""
+
+    from app.translation_service import list_openai_models as real_list
+
+    def wrapped(session, user_id, settings, payload, client=None):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+            return real_list(session, user_id, settings, payload, client=http)
+
+    monkeypatch.setattr(translation_api, "list_openai_models", wrapped)
+
+
+def test_openai_list_models(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """可用未保存的地址和密钥获取模型；留空时使用已保存配置。"""
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"data": [{"id": "model-a"}, {"id": "model-b"}, {"id": "model-a"}]},
+        )
+
+    patch_models_http(monkeypatch, handler)
+    path = f"{OPENAI_PATH}/models"
+
+    missing = client.post(path, json={})
+    assert missing.status_code == 400
+
+    draft = client.post(
+        path,
+        json={"base_url": "https://draft.example/v1#", "api_key": "draft-key"},
+    )
+    assert draft.status_code == 200, draft.text
+    assert draft.json() == {"models": ["model-a", "model-b"]}
+    assert str(seen[-1].url) == "https://draft.example/v1/models"
+    assert seen[-1].headers["Authorization"] == "Bearer draft-key"
+
+    configure_openai(client)
+    saved = client.post(path)
+    assert saved.status_code == 200
+    assert str(seen[-1].url) == "https://translate.example/v1/models"
+    assert seen[-1].headers["Authorization"] == "Bearer openai-translation-key"
+
+    # 已保存的密钥不会发给另一个服务。
+    other = client.post(path, json={"base_url": "https://other.example/v1"})
+    assert other.status_code == 400
+    assert str(seen[-1].url) == "https://translate.example/v1/models"
+
+
+def test_openai_list_models_upstream_error(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上游失败映射为 502。"""
+
+    patch_models_http(
+        monkeypatch,
+        lambda request: httpx.Response(401, json={"error": {"message": "bad"}}),
+    )
+    response = client.post(
+        f"{OPENAI_PATH}/models",
+        json={"base_url": "https://draft.example/v1", "api_key": "draft-key"},
+    )
+    assert response.status_code == 502

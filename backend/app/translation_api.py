@@ -9,12 +9,16 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.dependencies import get_current_user_id, get_session, get_settings
-from app.model_settings_service import get_provider_setting
+from app.model_settings_service import ModelSettingError, get_provider_setting
 from app.schemas import (
     LocalTranslationConfig,
     ModelProvider,
     TranslateRequest,
     TranslateResponse,
+    TranslationOpenAIModels,
+    TranslationOpenAIModelsRequest,
+    TranslationOpenAIRead,
+    TranslationOpenAIUpdate,
     TranslationSettingRead,
     TranslationSettingUpdate,
 )
@@ -23,7 +27,10 @@ from app.translation_service import (
     WORD_SYSTEM_PROMPT,
     TranslationUnavailableError,
     TranslationUpstreamError,
+    list_openai_models,
+    read_openai_setting,
     read_translation_setting,
+    save_openai_setting,
     save_translation_setting,
     translate_selection,
 )
@@ -54,6 +61,66 @@ def save_translation_settings_route(
     """保存划词翻译渠道，立即生效。"""
 
     return save_translation_setting(session, user_id, settings, payload)
+
+
+@router.get(
+    "/translation-settings/openai",
+    response_model=TranslationOpenAIRead,
+)
+def read_translation_openai_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> TranslationOpenAIRead:
+    """读取划词翻译专用的 OpenAI 兼容服务，不返回密钥。"""
+
+    return read_openai_setting(session, user_id, settings)
+
+
+@router.put(
+    "/translation-settings/openai",
+    response_model=TranslationOpenAIRead,
+)
+def save_translation_openai_route(
+    payload: TranslationOpenAIUpdate,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> TranslationOpenAIRead:
+    """保存翻译服务配置；空密钥保留原凭据。"""
+
+    try:
+        return save_openai_setting(session, user_id, settings, payload)
+    except ModelSettingError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post(
+    "/translation-settings/openai/models",
+    response_model=TranslationOpenAIModels,
+)
+def list_translation_openai_models_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+    payload: TranslationOpenAIModelsRequest | None = None,
+) -> TranslationOpenAIModels:
+    """按填写或已保存的地址和密钥获取模型列表。"""
+
+    try:
+        return list_openai_models(
+            session,
+            user_id,
+            settings,
+            payload or TranslationOpenAIModelsRequest(),
+        )
+    except ModelSettingError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except TranslationUpstreamError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
 
 
 @router.get("/translate/local-config", response_model=LocalTranslationConfig)

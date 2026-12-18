@@ -616,3 +616,44 @@ def test_vehicle_maintenance_upgrade_and_downgrade(tmp_path: Path) -> None:
     finally:
         database.dispose()
 
+
+
+def test_translation_openai_columns_upgrade_and_downgrade(tmp_path: Path) -> None:
+    """0007 为翻译设置增加 OpenAI 兼容服务列，降级后保留渠道选择。"""
+
+    database_path = tmp_path / "data.db"
+    database = Database(_url(database_path))
+    columns = {
+        "openai_api_mode",
+        "openai_base_url",
+        "openai_model",
+        "openai_credential_cipher",
+        "openai_text_prompt",
+    }
+
+    def existing() -> set[str]:
+        with sqlite3.connect(database_path) as connection:
+            return {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(translation_setting)",
+                )
+            }
+
+    try:
+        database.create_schema()
+        assert _revision(database_path) == head_revision()
+        assert columns <= existing()
+
+        with database.engine.begin() as connection:
+            command.downgrade(build_config(connection), "0006")
+        assert _revision(database_path) == "0006"
+        assert not columns & existing()
+        assert {"word_provider", "text_provider"} <= existing()
+
+        upgrade_database(database.engine)
+        assert _revision(database_path) == head_revision()
+        assert columns <= existing()
+        assert _schema_differences(database) == []
+    finally:
+        database.dispose()

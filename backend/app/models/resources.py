@@ -207,6 +207,12 @@ class TranslationSetting(Base):
         default="deepseek",
         server_default="deepseek",
     )
+    # 划词翻译专用的 OpenAI 兼容服务，与分类模型配置互不影响。
+    openai_api_mode: Mapped[str | None] = mapped_column(String(20))
+    openai_base_url: Mapped[str | None] = mapped_column(String(2048))
+    openai_model: Mapped[str | None] = mapped_column(String(200))
+    openai_credential_cipher: Mapped[str | None] = mapped_column(Text)
+    openai_text_prompt: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,
