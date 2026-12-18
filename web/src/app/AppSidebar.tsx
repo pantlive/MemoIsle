@@ -70,6 +70,8 @@ export function AppSidebar() {
     enterWordCapture,
     focusCapture,
     forgetOpen,
+    vehicleOpen,
+    vehicleReminderCount,
     healthIssueCount,
     ledgerOpen,
     memoCounts,
@@ -83,6 +85,7 @@ export function AppSidebar() {
     reviewQueue,
     setBrowserHistoryOpen,
     setForgetOpen,
+    setVehicleOpen,
     setHealthCenterOpen,
     setLedgerOpen,
     setModelSettingsOpen,
@@ -129,9 +132,11 @@ export function AppSidebar() {
                   ? relayOpen
                   : item.action === "forget"
                     ? forgetOpen
-                    : item.action === "history"
-                      ? browserHistoryOpen
-                      : !vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && item.view === activeType;
+                    : item.action === "vehicle"
+                      ? vehicleOpen
+                      : item.action === "history"
+                        ? browserHistoryOpen
+                        : !vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && item.view === activeType;
             return (
               <Fragment key={item.label}>
               {item.group && <span className="nav-group" aria-hidden="true">{item.group}</span>}
@@ -157,12 +162,14 @@ export function AppSidebar() {
                     setLedgerOpen(false);
                     setRelayOpen(false);
                     setForgetOpen(false);
+                    setVehicleOpen(false);
                     setVaultOpen(true);
                   } else if (item.action === "ledger") {
                     setSelectedId(null);
                     setVaultOpen(false);
                     setRelayOpen(false);
                     setForgetOpen(false);
+                    setVehicleOpen(false);
                     setLedgerOpen(true);
                   } else if (item.action === "relay") {
                     openRelay();
@@ -171,7 +178,15 @@ export function AppSidebar() {
                     setVaultOpen(false);
                     setLedgerOpen(false);
                     setRelayOpen(false);
+                    setVehicleOpen(false);
                     setForgetOpen(true);
+                  } else if (item.action === "vehicle") {
+                    setSelectedId(null);
+                    setVaultOpen(false);
+                    setLedgerOpen(false);
+                    setRelayOpen(false);
+                    setForgetOpen(false);
+                    setVehicleOpen(true);
                   } else if (item.action === "history") {
                     setBrowserHistoryOpen(true);
                   }
@@ -212,6 +227,11 @@ export function AppSidebar() {
                 {item.action === "vault" && vaultReminderCount > 0 && (
                   <span className="nav-count" title={t("上次解锁时有 {vaultReminderCount} 条密码提醒", { vaultReminderCount })}>
                     {vaultReminderCount}
+                  </span>
+                )}
+                {item.action === "vehicle" && vehicleReminderCount > 0 && (
+                  <span className="nav-count" title={t("有 {vehicleReminderCount} 条保养提醒", { vehicleReminderCount })}>
+                    {vehicleReminderCount}
                   </span>
                 )}
               </button>

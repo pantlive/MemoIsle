@@ -52,5 +52,6 @@ from app.models.vault import (
     VaultKey,
     VaultSecuritySetting,
 )
+from app.models.vehicle import Vehicle, VehicleMaintenance
 
 __all__ = [name for name in globals() if not name.startswith("_")]

@@ -18,7 +18,7 @@ export interface NavigationItem {
   /** 导航统一使用内联 SVG 图标。 */
   icon: IconName;
   view?: ActiveView;
-  action?: "health" | "settings" | "vault" | "ledger" | "relay" | "forget" | "history";
+  action?: "health" | "settings" | "vault" | "ledger" | "relay" | "forget" | "vehicle" | "history";
   /** 分组的第一项带上组名，侧栏在它上方显示小标题。 */
   group?: string;
 }
@@ -36,6 +36,7 @@ export const navigation: NavigationItem[] = [
   { get label() { return t("密码库"); }, icon: "vault", action: "vault" },
   { get label() { return t("记账"); }, icon: "ledger", action: "ledger" },
   { get label() { return t("易忘事项"); }, icon: "forget", action: "forget" },
+  { get label() { return t("车辆保养"); }, icon: "vehicle", action: "vehicle" },
   { get label() { return t("传输"); }, icon: "swap", action: "relay" },
   { get label() { return t("回收站"); }, icon: "trash", view: "trash" },
   { get label() { return t("设置"); }, icon: "settings", action: "settings" },

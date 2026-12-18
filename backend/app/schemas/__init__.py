@@ -13,6 +13,7 @@ from app.schemas import (
     settings,
     system,
     vault,
+    vehicle,
 )
 
 for _module in (
@@ -25,6 +26,7 @@ for _module in (
     vault,
     ledger,
     forget,
+    vehicle,
     system,
 ):
     for _name, _value in vars(_module).items():

@@ -18,15 +18,16 @@ export const ROUTE_VIEWS = [
   "ledger",
   "relay",
   "forget",
+  "vehicle",
 ] as const;
 
 export type RouteView = (typeof ROUTE_VIEWS)[number];
 
 /** 密码库、记账、传输、易忘事项是独立页面，不承载条目选择。 */
-export type StandaloneView = Extract<RouteView, "vault" | "ledger" | "relay" | "forget">;
+export type StandaloneView = Extract<RouteView, "vault" | "ledger" | "relay" | "forget" | "vehicle">;
 
 export function isStandaloneView(view: RouteView): view is StandaloneView {
-  return view === "vault" || view === "ledger" || view === "relay" || view === "forget";
+  return view === "vault" || view === "ledger" || view === "relay" || view === "forget" || view === "vehicle";
 }
 
 export interface AppRoute {

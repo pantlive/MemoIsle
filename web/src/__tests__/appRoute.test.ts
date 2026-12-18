@@ -44,11 +44,20 @@ describe("readAppRoute", () => {
     );
   });
 
-  it("marks vault, ledger, relay and forget as standalone pages", () => {
+  it("opens the vehicle page without an item", () => {
+    expect(readAppRoute("?view=vehicle")).toEqual({ view: "vehicle", item: null });
+    expect(readAppRoute("?view=vehicle&item=abc")).toEqual({ view: "vehicle", item: null });
+    expect(routeHref("https://x.test/?view=word&item=m1&keep=1", { view: "vehicle", item: "m1" })).toBe(
+      "/?view=vehicle&keep=1",
+    );
+  });
+
+  it("marks vault, ledger, relay, forget and vehicle as standalone pages", () => {
     expect(isStandaloneView("vault")).toBe(true);
     expect(isStandaloneView("ledger")).toBe(true);
     expect(isStandaloneView("relay")).toBe(true);
     expect(isStandaloneView("forget")).toBe(true);
+    expect(isStandaloneView("vehicle")).toBe(true);
     expect(isStandaloneView("resource")).toBe(false);
     expect(isStandaloneView("all")).toBe(false);
   });

@@ -27,6 +27,7 @@ import {
   importLibraryData,
   importWords,
   listQuickAccess,
+  listVehicles,
   recordResourceOpen,
   setQuickAccessHidden,
 } from "./api";
@@ -48,6 +49,11 @@ import { ResourcePreviewDialog, ReviewPanel } from "./lazyAppPanels";
 import { defaultResourceCategories } from "./memoCategories";
 import { languageOptions } from "./i18n";
 import { describeError } from "./memoListHelpers";
+import {
+  VEHICLE_CHANGED_EVENT,
+  countVehicleReminders,
+  localIsoDate,
+} from "./vehicle";
 import { type MemoRowActions } from "./MemoListRow";
 import { useModelConnectionWatcher } from "./modelConnectionWatcher";
 import { useRelayWatcher } from "./relayWatcher";
@@ -153,11 +159,14 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const [relayUnread, setRelayUnread] = useState(0);
   const [showRelayNotice, setShowRelayNotice] = useState(false);
   const [forgetOpen, setForgetOpen] = useState(initialRoute.view === "forget");
+  const [vehicleOpen, setVehicleOpen] = useState(initialRoute.view === "vehicle");
+  const [vehicleReminderCount, setVehicleReminderCount] = useState(0);
   const openRelay = useCallback(() => {
     setSelectedId(null);
     setVaultOpen(false);
     setLedgerOpen(false);
     setForgetOpen(false);
+    setVehicleOpen(false);
     setRelayOpen(true);
   }, []);
   const relayInbox = useRelayWatcher({
@@ -193,9 +202,25 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   relayOpenRef.current = relayOpen;
   const forgetOpenRef = useRef(forgetOpen);
   forgetOpenRef.current = forgetOpen;
+  const vehicleOpenRef = useRef(vehicleOpen);
+  vehicleOpenRef.current = vehicleOpen;
   const vaultReminderCount = useVaultReminderCount();
   const vaultOpenRef = useRef(vaultOpen);
   vaultOpenRef.current = vaultOpen;
+  useEffect(() => {
+    const refresh = () => {
+      void listVehicles(localIsoDate())
+        .then((rows) => setVehicleReminderCount(countVehicleReminders(rows)))
+        .catch(() => setVehicleReminderCount(0));
+    };
+    refresh();
+    window.addEventListener(VEHICLE_CHANGED_EVENT, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener(VEHICLE_CHANGED_EVENT, refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
   useEffect(() => () => lockVaultSession(), []);
   useEffect(() => () => thumbnailCache.clear(), []);
   const [classificationToolsOpen, setClassificationToolsOpen] = useState(false);
@@ -302,6 +327,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setLedgerOpen,
     setRelayOpen,
     setForgetOpen,
+    setVehicleOpen,
     selectedId,
     setSelectedId,
     setMemos: list.setMemos,
@@ -323,6 +349,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       setLedgerOpen(false);
       setRelayOpen(false);
       setForgetOpen(false);
+      setVehicleOpen(false);
     }
     if (
       value.trim() &&
@@ -635,6 +662,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setLedgerOpen(false);
     setRelayOpen(false);
     setForgetOpen(false);
+    setVehicleOpen(false);
     if (
       activeType === "all" ||
       activeType === "inbox" ||
@@ -670,10 +698,10 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
 
   useEffect(() => {
     writeAppRoute({
-      view: forgetOpen ? "forget" : relayOpen ? "relay" : ledgerOpen ? "ledger" : vaultOpen ? "vault" : activeType,
-      item: vaultOpen || ledgerOpen || relayOpen || forgetOpen ? null : selectedId,
+      view: vehicleOpen ? "vehicle" : forgetOpen ? "forget" : relayOpen ? "relay" : ledgerOpen ? "ledger" : vaultOpen ? "vault" : activeType,
+      item: vaultOpen || ledgerOpen || relayOpen || forgetOpen || vehicleOpen ? null : selectedId,
     });
-  }, [activeType, selectedId, vaultOpen, ledgerOpen, relayOpen, forgetOpen]);
+  }, [activeType, selectedId, vaultOpen, ledgerOpen, relayOpen, forgetOpen, vehicleOpen]);
 
   useEffect(() => {
     if (selectedId !== linkedMemoIdRef.current) {
@@ -707,7 +735,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       mutations.openResourcePreview(memo);
       return;
     }
-    if (memo.type !== activeType || vaultOpen || ledgerOpen || relayOpen || forgetOpen) {
+    if (memo.type !== activeType || vaultOpen || ledgerOpen || relayOpen || forgetOpen || vehicleOpen) {
       switchType(memo.type);
     }
     linkedMemoIdRef.current = memo.id;
@@ -725,9 +753,10 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       setLedgerOpen(route.view === "ledger");
       setRelayOpen(route.view === "relay");
       setForgetOpen(route.view === "forget");
+      setVehicleOpen(route.view === "vehicle");
       return;
     }
-    if (route.view !== activeType || vaultOpen || ledgerOpen || relayOpen || forgetOpen) {
+    if (route.view !== activeType || vaultOpen || ledgerOpen || relayOpen || forgetOpen || vehicleOpen) {
       switchType(route.view);
     }
     if (route.item && route.item !== selectedId) {
@@ -784,7 +813,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
         setShortcutHelpOpen(true);
         return;
       }
-      if (vaultOpenRef.current || ledgerOpenRef.current || relayOpenRef.current || forgetOpenRef.current) {
+      if (vaultOpenRef.current || ledgerOpenRef.current || relayOpenRef.current || forgetOpenRef.current || vehicleOpenRef.current) {
         return;
       }
       if (activeTypeRef.current === "resource" && resourceListKeyRef.current(event)) {
@@ -941,6 +970,9 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     setRelayOpen,
     forgetOpen,
     setForgetOpen,
+    vehicleOpen,
+    setVehicleOpen,
+    vehicleReminderCount,
     openRelay,
     relayUnread,
     relayUnreadLabel,

@@ -518,7 +518,7 @@ def test_translation_setting_upgrade_and_downgrade(tmp_path: Path) -> None:
     database = Database(_url(database_path))
     try:
         database.create_schema()
-        assert _revision(database_path) == "0004"
+        assert _revision(database_path) == head_revision()
         with sqlite3.connect(database_path) as connection:
             tables = {
                 row[0]
@@ -553,3 +553,66 @@ def test_translation_setting_upgrade_and_downgrade(tmp_path: Path) -> None:
         assert "translation_setting" in tables
     finally:
         database.dispose()
+
+
+def test_vehicle_maintenance_upgrade_and_downgrade(tmp_path: Path) -> None:
+    """0005 升级建表、降级删表，再升级后结构与模型一致，旧表数据保留。"""
+
+    database_path = tmp_path / "data.db"
+    database = Database(_url(database_path))
+    try:
+        database.create_schema()
+        assert _revision(database_path) == head_revision()
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+            connection.execute(
+                "INSERT INTO forget_item (id, user_id, title, content, "
+                "pinned, version, created_at, updated_at) "
+                "VALUES ('f-keep', 'u-keep', '旧数据', '', 0, 1, "
+                "'2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z')",
+            )
+            connection.commit()
+        assert "vehicle" in tables
+        assert "vehicle_maintenance" in tables
+
+        with database.engine.begin() as connection:
+            command.downgrade(build_config(connection), "0004")
+        assert _revision(database_path) == "0004"
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+            kept = connection.execute(
+                "SELECT title FROM forget_item WHERE id = 'f-keep'",
+            ).fetchone()
+        assert "vehicle" not in tables
+        assert "vehicle_maintenance" not in tables
+        assert kept == ("旧数据",)
+
+        upgrade_database(database.engine)
+        assert _revision(database_path) == head_revision()
+        assert _schema_differences(database) == []
+        with sqlite3.connect(database_path) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'",
+                )
+            }
+            kept = connection.execute(
+                "SELECT title FROM forget_item WHERE id = 'f-keep'",
+            ).fetchone()
+        assert "vehicle" in tables
+        assert "vehicle_maintenance" in tables
+        assert kept == ("旧数据",)
+    finally:
+        database.dispose()
+

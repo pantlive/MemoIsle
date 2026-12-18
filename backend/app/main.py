@@ -29,6 +29,7 @@ from app.resource_classification_service import resource_classification_loop
 from app.resource_summary_service import resource_summary_loop
 from app.translation_api import router as translation_router
 from app.vault_api import router as vault_router
+from app.vehicle_api import router as vehicle_router
 
 
 def create_app(
@@ -141,6 +142,7 @@ def create_app(
     application.include_router(ledger_router, prefix="/api/v1")
     application.include_router(relay_router, prefix="/api/v1")
     application.include_router(forget_router, prefix="/api/v1")
+    application.include_router(vehicle_router, prefix="/api/v1")
     return application
 
 

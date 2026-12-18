@@ -40,6 +40,7 @@ import {
   ReviewPanel,
   ShortcutHelpDialog,
   VaultPanel,
+  VehiclePanel,
   VoiceLevelMeter,
   WeeklyDigest,
   WordDictionaryPreview,
@@ -117,6 +118,8 @@ export function AppWorkspace() {
     enterWordCapture,
     fillWordFromClipboard,
     forgetOpen,
+    vehicleOpen,
+    vehicleReminderCount,
     handleCaptureBodyChange,
     handleCreate,
     handleExport,
@@ -218,6 +221,7 @@ export function AppWorkspace() {
     setDismissedSuggestionKey,
     setEbookCollectOpen,
     setForgetOpen,
+    setVehicleOpen,
     setHealthCenterOpen,
     setImageCategoryFilter,
     setImageDragActive,
@@ -380,7 +384,7 @@ export function AppWorkspace() {
             />
           </div>
           <button
-            className={`trash-shortcut${!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "inbox" ? " active" : ""}`}
+            className={`trash-shortcut${!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "inbox" ? " active" : ""}`}
             type="button"
             onClick={() => switchType("inbox")}
             aria-label={t("收件箱")}
@@ -388,7 +392,7 @@ export function AppWorkspace() {
             <Icon name="inbox" size={18} /><span className="top-bar-label">{t("收件箱")}</span>
           </button>
           <button
-            className={`trash-shortcut${!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && activeType === "trash" ? " active" : ""}`}
+            className={`trash-shortcut${!vaultOpen && !ledgerOpen && !relayOpen && !forgetOpen && !vehicleOpen && activeType === "trash" ? " active" : ""}`}
             type="button"
             onClick={() => switchType("trash")}
             aria-label={t("回收站")}
@@ -403,6 +407,7 @@ export function AppWorkspace() {
               setLedgerOpen(false);
               setRelayOpen(false);
               setForgetOpen(false);
+              setVehicleOpen(false);
               setVaultOpen(true);
             }}
             aria-label={vaultReminderCount > 0 ? t("密码库，{vaultReminderCount} 条提醒", { vaultReminderCount }) : t("密码库")}
@@ -412,15 +417,23 @@ export function AppWorkspace() {
           </button>
           <button className={`trash-shortcut${ledgerOpen ? " active" : ""}`} type="button"
             aria-label={t("记账")} onClick={() => {
-              setSelectedId(null); setVaultOpen(false); setRelayOpen(false); setForgetOpen(false); setLedgerOpen(true);
+              setSelectedId(null); setVaultOpen(false); setRelayOpen(false); setForgetOpen(false); setVehicleOpen(false); setLedgerOpen(true);
             }}>
             <Icon name="ledger" size={18} /><span className="top-bar-label">{t("记账")}</span>
           </button>
           <button className={`trash-shortcut${forgetOpen ? " active" : ""}`} type="button"
             aria-label={t("易忘事项")} onClick={() => {
-              setSelectedId(null); setVaultOpen(false); setLedgerOpen(false); setRelayOpen(false); setForgetOpen(true);
+              setSelectedId(null); setVaultOpen(false); setLedgerOpen(false); setRelayOpen(false); setVehicleOpen(false); setForgetOpen(true);
             }}>
             <Icon name="forget" size={18} /><span className="top-bar-label">{t("易忘事项")}</span>
+          </button>
+          <button className={`trash-shortcut${vehicleOpen ? " active" : ""}`} type="button"
+            aria-label={vehicleReminderCount > 0 ? t("车辆保养，{vehicleReminderCount} 条提醒", { vehicleReminderCount }) : t("车辆保养")}
+            onClick={() => {
+              setSelectedId(null); setVaultOpen(false); setLedgerOpen(false); setRelayOpen(false); setForgetOpen(false); setVehicleOpen(true);
+            }}>
+            <Icon name="vehicle" size={18} /><span className="top-bar-label">{t("车辆保养")}</span>
+            {vehicleReminderCount > 0 && <span className="vault-shortcut-badge" aria-hidden="true">{vehicleReminderCount}</span>}
           </button>
           <button className={`trash-shortcut${relayOpen ? " active" : ""}`} type="button"
             aria-label={relayUnreadLabel ?? t("传输")} onClick={openRelay}>
@@ -451,7 +464,7 @@ export function AppWorkspace() {
         />
 
         <main className="main-content">
-          {forgetOpen ? <ForgetPanel /> : relayOpen ? <RelayPanel inbox={relayInbox} /> : ledgerOpen ? <LedgerPanel /> : vaultOpen ? <VaultPanel /> : <>
+          {vehicleOpen ? <VehiclePanel /> : forgetOpen ? <ForgetPanel /> : relayOpen ? <RelayPanel inbox={relayInbox} /> : ledgerOpen ? <LedgerPanel /> : vaultOpen ? <VaultPanel /> : <>
           <div className="page-heading">
             {activeType === "all" ? (
               <div>
