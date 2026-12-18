@@ -29,6 +29,10 @@ import com.memoisle.app.data.SyncState
 import com.memoisle.app.data.TYPE_IMAGE
 import com.memoisle.app.data.TYPE_RESOURCE
 import com.memoisle.app.data.TYPE_WORD
+import com.memoisle.app.data.Vehicle
+import com.memoisle.app.data.VehicleInput
+import com.memoisle.app.data.VehicleMaintenance
+import com.memoisle.app.data.VehicleMaintenanceInput
 import com.memoisle.app.data.WeeklySummary
 import com.memoisle.app.data.normalizeImageMimeType
 import com.memoisle.app.data.parseMemoImages
@@ -43,6 +47,7 @@ import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -919,6 +924,46 @@ class MemoApiClient(baseUrl: String) {
     }
 
     /** 易忘事项只在线读写，不进入备忘录的离线数据库。 */
+    // 按手机所在时区的日期计算提醒，历史记录本身不依赖今天。
+    fun listVehicles(today: String = LocalDate.now().toString()): List<Vehicle> {
+        val rows = JSONArray(executeText("GET", "vehicles?today=$today"))
+        return List(rows.length()) { Vehicle.fromJson(rows.getJSONObject(it)) }
+    }
+
+    fun createVehicle(input: VehicleInput, today: String = LocalDate.now().toString()): Vehicle =
+        Vehicle.fromJson(execute("POST", "vehicles?today=$today", input.toJson()))
+
+    fun updateVehicle(
+        id: String,
+        input: VehicleInput,
+        expectedVersion: Int,
+        today: String = LocalDate.now().toString(),
+    ): Vehicle {
+        val body = input.toJson().put("expected_version", expectedVersion)
+        return Vehicle.fromJson(execute("PUT", "vehicles/$id?today=$today", body))
+    }
+
+    fun deleteVehicle(id: String, expectedVersion: Int) {
+        executeText("DELETE", "vehicles/$id?expected_version=$expectedVersion&today=${LocalDate.now()}")
+    }
+
+    fun listMaintenance(vehicleId: String): List<VehicleMaintenance> {
+        val rows = JSONArray(executeText("GET", "vehicles/$vehicleId/maintenance"))
+        return List(rows.length()) { VehicleMaintenance.fromJson(rows.getJSONObject(it)) }
+    }
+
+    fun addMaintenance(
+        vehicleId: String,
+        input: VehicleMaintenanceInput,
+        today: String = LocalDate.now().toString(),
+    ): VehicleMaintenance = VehicleMaintenance.fromJson(
+        execute("POST", "vehicles/$vehicleId/maintenance?today=$today", input.toJson()),
+    )
+
+    fun deleteMaintenance(vehicleId: String, recordId: String) {
+        executeText("DELETE", "vehicles/$vehicleId/maintenance/$recordId")
+    }
+
     fun listForgetItems(query: String = ""): List<ForgetItem> {
         val path = if (query.isBlank()) {
             "forget/items?limit=2000"

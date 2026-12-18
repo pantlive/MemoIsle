@@ -62,6 +62,7 @@ import com.memoisle.app.R
 import com.memoisle.app.RelayViewModel
 import com.memoisle.app.ThemePreference
 import com.memoisle.app.VaultViewModel
+import com.memoisle.app.VehicleViewModel
 import com.memoisle.app.audio.SherpaOnnxSpeechToText
 import com.memoisle.app.audio.VoiceRecorder
 import com.memoisle.app.audio.VoiceRecording
@@ -102,6 +103,7 @@ fun MemoHomeScreen(
     ledgerViewModel: LedgerViewModel,
     relayViewModel: RelayViewModel,
     forgetViewModel: ForgetViewModel,
+    vehicleViewModel: VehicleViewModel,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
     onLogout: () -> Unit = {},
@@ -188,12 +190,14 @@ fun MemoHomeScreen(
     var showVault by rememberSaveable { mutableStateOf(false) }
     var showLedger by rememberSaveable { mutableStateOf(false) }
     var showRelay by rememberSaveable { mutableStateOf(false) }
+    var showVehicle by rememberSaveable { mutableStateOf(false) }
     var showForget by rememberSaveable { mutableStateOf(false) }
     val relayState = relayViewModel.uiState
     fun openRelay() {
         showVault = false
         showLedger = false
         showForget = false
+        showVehicle = false
         showRelay = true
     }
     var pendingPermanentDelete by remember { mutableStateOf<Memo?>(null) }
@@ -639,12 +643,13 @@ fun MemoHomeScreen(
         RelayScreen(viewModel = relayViewModel, onClose = { showRelay = false })
         return
     }
-    if (showForget || showLedger || showVault) {
+    if (showVehicle || showForget || showLedger || showVault) {
         val relayAction: @Composable () -> Unit = {
             if (relayState.unreadCount > 0) RelayTopBarAction(relayState.unreadCount, ::openRelay)
         }
         Box(Modifier.fillMaxSize()) {
             when {
+                showVehicle -> VehicleScreen(vehicleViewModel, { showVehicle = false }, relayAction)
                 showForget -> ForgetScreen(forgetViewModel, { showForget = false }, relayAction)
                 showLedger -> LedgerScreen(ledgerViewModel, { showLedger = false }, relayAction)
                 else -> VaultScreen(vaultViewModel, { showVault = false }, relayAction)
@@ -707,6 +712,7 @@ fun MemoHomeScreen(
                 TopBarActions(
                     inboxCount = inboxCount,
                     relayUnreadCount = relayState.unreadCount,
+                    vehicleReminderCount = vehicleViewModel.uiState.reminderCount,
                     showInboxAction = !showInbox,
                     showTrashAction = !showTrash,
                     isRefreshing = uiState.isRefreshing,
@@ -731,6 +737,13 @@ fun MemoHomeScreen(
                         selectedMemo = null
                     },
                     onShowRelay = ::openRelay,
+                    onShowVehicle = {
+                        showVault = false
+                        showLedger = false
+                        showRelay = false
+                        showForget = false
+                        showVehicle = true
+                    },
                     onCheckUpdate = onCheckUpdate,
                     autoUpdateEnabled = autoUpdateEnabled,
                     onAutoUpdateChange = onAutoUpdateChange,
@@ -763,9 +776,9 @@ fun MemoHomeScreen(
                     showReviewAnswer = false
                 },
                 vaultReminderCount = vaultViewModel.lastReminderCount,
-                onShowVault = { showLedger = false; showRelay = false; showForget = false; showVault = true },
-                onShowLedger = { showVault = false; showRelay = false; showForget = false; showLedger = true },
-                onShowForget = { showVault = false; showLedger = false; showRelay = false; showForget = true },
+                onShowVault = { showVehicle = false; showLedger = false; showRelay = false; showForget = false; showVault = true },
+                onShowLedger = { showVehicle = false; showVault = false; showRelay = false; showForget = false; showLedger = true },
+                onShowForget = { showVehicle = false; showVault = false; showLedger = false; showRelay = false; showForget = true },
             )
         },
         floatingActionButton = {
