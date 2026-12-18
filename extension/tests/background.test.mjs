@@ -561,7 +561,7 @@ test("安装或更新后给已打开的网页注入划词脚本并跳过不支�
 });
 
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.4");
+  assert.equal(manifest.version, "0.5.5");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -2891,6 +2891,9 @@ test("划词翻译成功时把后端结果回给内容脚本", async () => {
   const harness = createHarness({
     fetchImpl: async (url, options = {}) => {
       harness.calls.fetches.push({ url, options });
+      if (String(url).endsWith("/translate/local-config")) {
+        return { ok: true, async json() { return { enabled: false }; } };
+      }
       assert.equal(String(url).endsWith("/translate"), true);
       const body = JSON.parse(options.body ?? "{}");
       assert.equal(body.text, "hello");
@@ -2987,4 +2990,114 @@ test("划词翻译图标菜单切换后立即写入开关", async () => {
     () => harness.syncStore.selectionTranslateEnabled === true,
     "等待划词翻译开关重新打开",
   );
+});
+
+const LOCAL_CONFIG = {
+  enabled: true,
+  base_url: "http://127.0.0.1:11434/v1",
+  model: "local",
+  word_provider: "deepseek",
+  text_provider: "deepseek",
+  word_system_prompt: "词典提示",
+  text_system_prompt: "翻译提示",
+};
+const SETTINGS_SENDER = { id: EXTENSION_ID, tab: { url: "http://localhost:5173/" } };
+
+function localHarness(chat, config = LOCAL_CONFIG) {
+  const harness = createHarness({
+    fetchImpl: async (url, options) => {
+      harness.calls.fetches.push({ url, options });
+      if (url.endsWith("/translate/local-config")) return Response.json(config);
+      if (url.endsWith("/translate")) return Response.json({ translation: "远程" });
+      return chat();
+    },
+  });
+  return harness;
+}
+
+function chatResponse(content) {
+  return Response.json({ choices: [{ message: { content } }] });
+}
+
+test("本机优先，复用配置并解析词典和句子，不把登录凭据发到本机", async () => {
+  const outputs = [
+    '```json\n{"meaning":"起飞","phonetic":" /a/ ","senses":[{},{"meaning":" 起飞 "}]}\n```',
+    "「Hello」",
+  ];
+  const harness = localHarness(() => chatResponse(outputs.shift()));
+  const word = await sendBackgroundMessage(harness, { type: "translate-selection", text: "take  off" });
+  assert.equal(word.result.provider, "deepseek-local");
+  assert.equal(word.result.source_text, "take off");
+  assert.equal(word.result.mode, "word");
+  assert.equal(word.result.translation, "起飞");
+  assert.equal(word.result.phonetic, "/a/");
+  assert.equal(word.result.senses[0].definition, "起飞");
+  const text = await sendBackgroundMessage(harness, { type: "translate-selection", text: "你好" });
+  assert.equal(text.result.translation, "Hello");
+  assert.equal(text.result.mode, "text");
+  const calls = harness.calls.fetches;
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].options.headers.Authorization);
+  for (const { url, options } of calls.slice(1)) {
+    assert.equal(url, LOCAL_CONFIG.base_url + "/chat/completions");
+    assert.equal(options.headers.Authorization, undefined);
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(JSON.parse(options.body).thinking, undefined);
+  }
+  const first = JSON.parse(calls[1].options.body);
+  assert.equal(first.response_format.type, "json_object");
+  assert.equal(first.messages[0].content, LOCAL_CONFIG.word_system_prompt);
+  const second = JSON.parse(calls[2].options.body);
+  assert.equal(second.response_format, undefined);
+  assert.match(second.messages[1].content, /译成英文/);
+
+  await sendBackgroundMessage(harness, { type: "local-config-changed" }, SETTINGS_SENDER);
+  await sendBackgroundMessage(harness, { type: "translate-selection", text: "hello" });
+  assert.match(calls[3].url, /translate\/local-config$/);
+});
+
+for (const [name, chat] of [
+  ["连接被拒", () => { throw new TypeError("refused"); }],
+  ["请求超时", () => { throw new DOMException("timeout", "AbortError"); }],
+  ["返回错误", () => new Response(null, { status: 403 })],
+  ["返回空内容", () => chatResponse("  ")],
+  ["正文无效", () => new Response("oops")],
+]) {
+  test(`本机${name}时静默回退到远程`, async () => {
+    const harness = localHarness(chat);
+    const reply = await sendBackgroundMessage(harness, { type: "translate-selection", text: "hello" });
+    assert.equal(reply.ok, true);
+    assert.equal(reply.result.translation, "远程");
+    assert.equal(harness.calls.fetches.length, 3);
+    assert.match(harness.calls.fetches[2].url, /\/translate$/);
+  });
+}
+
+for (const patch of [
+  { enabled: false },
+  { word_provider: "youdao" },
+  { base_url: "https://example.com/v1" },
+]) {
+  test(`禁用、非 DeepSeek 或非法地址跳过本机请求 ${JSON.stringify(patch)}`, async () => {
+    const harness = localHarness(() => chatResponse("本机"), { ...LOCAL_CONFIG, ...patch });
+    const reply = await sendBackgroundMessage(harness, { type: "translate-selection", text: "hello" });
+    assert.equal(reply.result.translation, "远程");
+    assert.equal(harness.calls.fetches.length, 2);
+  });
+}
+
+test("本机连接测试只接受可信设置页，拒绝公网地址并提示 Ollama 的 403", async () => {
+  const harness = localHarness(() => new Response(null, { status: 403 }));
+  const message = { type: "test-local-model", base_url: LOCAL_CONFIG.base_url, model: "local" };
+  assert.equal((await sendBackgroundMessage(harness, message)).ok, false);
+  const invalid = await sendBackgroundMessage(harness, {
+    ...message, base_url: "https://example.com",
+  }, SETTINGS_SENDER);
+  assert.equal(invalid.ok, false);
+  assert.equal(harness.calls.fetches.length, 0);
+  const result = await sendBackgroundMessage(harness, message, SETTINGS_SENDER);
+  assert.match(result.message, /OLLAMA_ORIGINS/);
+  assert.equal(harness.calls.fetches.length, 1);
+  assert.equal(JSON.parse(harness.calls.fetches[0].options.body).messages[0].content, "Reply OK.");
 });

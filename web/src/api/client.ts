@@ -9,7 +9,8 @@ import type {
   Memo,
   WordImportResponse,
 } from "../types";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
+import { en } from "../locales/en";
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 const ACCESS_TOKEN_STORAGE_KEY = "memoisle_access_token";
@@ -180,6 +181,59 @@ export async function detectBrowserExtensionVersion(): Promise<string | "legacy"
     return null;
   }
   return (await syncBrowserExtension()) ? "legacy" : null;
+}
+
+// 保存设置后只通知扩展清理缓存，配置由扩展使用自己的登录状态重新获取。
+export function invalidateExtensionModelConfig(): void {
+  window.postMessage(
+    { source: EXTENSION_MESSAGE_SOURCE, type: "local-config-changed" },
+    window.location.origin,
+  );
+}
+
+export function testLocalModelViaExtension(
+  baseUrl: string,
+  model: string,
+): Promise<{ ok: boolean; message: string }> {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    let started = false;
+    const finish = (ok: boolean, message: string): void => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      resolve({ ok, message });
+    };
+    const receive = (event: MessageEvent): void => {
+      const data = event.data;
+      if (
+        event.source !== window || event.origin !== window.location.origin ||
+        data?.source !== EXTENSION_RESPONSE_SOURCE || data.requestId !== requestId
+      ) return;
+      if (data.type === "local-model-test-started" && !started) {
+        // 扩展已接收请求，等待本机模型完成推理。
+        started = true;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => finish(false, t("本机连接测试超时")), 25_000);
+      } else if (data.type === "local-model-test-result") {
+        if (data.ok === true) {
+          finish(true, t("本机模型连接成功。测试不会保存修改。"));
+        } else {
+          const key = data.message;
+          finish(false, typeof key === "string" && Object.hasOwn(en, key)
+            ? t(key as MessageKey) : t("无法连接本机模型，请检查服务是否启动"));
+        }
+      }
+    };
+    let timer = window.setTimeout(
+      () => finish(false, t("需要安装 MemoIsle 扩展，已安装请更新并刷新页面。")),
+      EXTENSION_INFO_TIMEOUT_MS,
+    );
+    window.addEventListener("message", receive);
+    window.postMessage(
+      { source: EXTENSION_MESSAGE_SOURCE, type: "test-local-model", requestId, base_url: baseUrl, model },
+      window.location.origin,
+    );
+  });
 }
 
 export class ApiError extends Error {

@@ -173,6 +173,10 @@ class ModelProviderSetting(Base):
     # 空值继续使用服务器默认地址，兼容升级前保存的账号配置。
     base_url: Mapped[str | None] = mapped_column(String(2048))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 本机地址仅供浏览器扩展使用，服务器不向它发送请求。
+    local_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    local_base_url: Mapped[str | None] = mapped_column(String(2048))
+    local_model: Mapped[str | None] = mapped_column(String(200))
     # 自动分类的置信度阈值；空值继续使用服务器默认值。
     min_confidence: Mapped[float | None] = mapped_column(Float)
     credential_cipher: Mapped[str | None] = mapped_column(Text)

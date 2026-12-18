@@ -24,6 +24,13 @@ async function requestTranslation(text) {
     };
   }
   try {
+    const local = await readLocalModelConfig(config.apiBaseUrl, headers);
+    const result = await translateLocally(local, source);
+    if (result?.translation) return { ok: true, result };
+  } catch {
+    // 本机超时、拒绝访问或响应无效时静默回退，只展示远程请求的错误。
+  }
+  try {
     const response = await fetchWithTimeout(
       `${config.apiBaseUrl}/translate`,
       {

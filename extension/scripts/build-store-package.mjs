@@ -17,6 +17,7 @@ export const RUNTIME_FILES = [
   "translate-content.js",
   "lib/config.js",
   "lib/api.js",
+  "lib/local-model.js",
   "lib/translate.js",
   "lib/history-sync.js",
   "lib/bookmark-sync.js",

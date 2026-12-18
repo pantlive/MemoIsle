@@ -129,3 +129,19 @@ test("读取 manifest 失败时使用 null 版本而不抛错", () => {
   );
   assert.equal(response?.data.version, null);
 });
+
+test("本机测试仅转发同源消息，用同一请求编号确认接收和返回结果", async () => {
+  const harness = createHarness();
+  const message = {
+    source: "memoisle-web", type: "test-local-model", requestId: "local-test",
+    base_url: "http://localhost:11434/v1", model: "local",
+  };
+  harness.dispatch(message, { source: {} });
+  harness.dispatch(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  const replies = harness.messages.filter(({ data }) => data.requestId === message.requestId);
+  assert.deepEqual(replies.map(({ data }) => data.type), [
+    "local-model-test-started", "local-model-test-result",
+  ]);
+  assert.equal(replies[1].data.ok, true);
+});

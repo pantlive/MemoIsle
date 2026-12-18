@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from uuid import uuid4
 
 import httpx
 import pytest
+from alembic import command
 from app.config import Settings
+from app.migrations.runner import build_config
 from app.model_settings_service import (
     resolve_model_settings,
     verify_model_connection,
@@ -337,3 +340,105 @@ def test_model_provider_setting_migrates_min_confidence(
         assert saved is not None
         assert saved.credential_cipher == old_cipher
         assert saved.min_confidence is None
+
+
+def test_local_model_preserves_remote_configuration(client: TestClient) -> None:
+    """仅改本机地址不要求远程密钥，旧客户端更新也不会清空本机配置。"""
+
+    path = "/api/v1/model-settings/deepseek"
+    key = uuid4().hex
+    remote = "https://example.com/v1"
+    client.put(
+        path, json={"model": "remote", "base_url": remote, "api_key": key},
+    ).raise_for_status()
+    local = {
+        "local_enabled": True,
+        "local_base_url": "http://127.0.0.1:11434/v1/chat/completions/",
+        "local_model": " local ",
+    }
+    response = client.put(path, json=local)
+    assert response.status_code == 200
+    assert key not in response.text
+    assert response.json()["local_base_url"] == "http://127.0.0.1:11434/v1"
+    client.put(path, json={"model": "updated"}).raise_for_status()
+    saved = client.get("/api/v1/model-settings").json()[0]
+    assert saved["local_enabled"] is True
+    assert saved["local_model"] == "local"
+    assert saved["local_base_url"] == response.json()["local_base_url"]
+    settings = client.app.state.settings
+    with client.app.state.database.session_factory() as session:
+        resolved = resolve_model_settings(session, settings.local_user_id, settings)
+    assert resolved.deepseek_base_url == remote
+    assert resolved.deepseek_api_key == key
+    assert resolved.deepseek_model == "updated"
+
+    def remote_response(request: httpx.Request) -> httpx.Response:
+        """已启用本机翻译时，服务端连接测试仍然只请求远程服务。"""
+
+        assert str(request.url) == f"{remote}/chat/completions"
+        assert request.headers["Authorization"] == f"Bearer {key}"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    with (
+        client.app.state.database.session_factory() as session,
+        httpx.Client(transport=httpx.MockTransport(remote_response)) as http,
+    ):
+        verify_model_connection(
+            session, settings.local_user_id, settings, ModelProvider.DEEPSEEK,
+            client=http,
+        )
+    changed = client.put(path, json={**local, "model": "remote", "base_url": None})
+    assert changed.status_code == 400
+    assert "对应服务的 API Key" in changed.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://example.com",
+        "http://192.0.2.1",
+        "http://[2001:db8::1]",
+        "ftp://localhost",
+        "http://localhost@example.com",
+        "http://localhost/?query=1",
+    ],
+)
+def test_local_model_rejects_non_local_urls(client: TestClient, address: str) -> None:
+    """本机配置不接收公网域名、保留地址和异常 URL。"""
+
+    result = client.put(
+        "/api/v1/model-settings/deepseek",
+        json={"model": "remote", "local_base_url": address},
+    )
+    assert result.status_code == 422
+
+
+def test_invalid_local_update_keeps_saved_settings(client: TestClient) -> None:
+    """拒绝显式空模型或不完整的本机配置，不留下半条设置。"""
+
+    path = "/api/v1/model-settings/deepseek"
+    assert client.put(path, json={"model": None}).status_code == 422
+    assert client.put(path, json={"local_enabled": True}).status_code == 400
+    saved = client.get("/api/v1/model-settings").json()[0]
+    assert saved["has_custom_settings"] is False
+
+
+def test_local_model_migration_preserves_remote_key(client: TestClient) -> None:
+    """降到 0005 再升级，原远程密钥仍可用，旧账号默认关闭本机配置。"""
+
+    path = "/api/v1/model-settings/deepseek"
+    client.put(
+        path, json={"model": "remote", "api_key": uuid4().hex},
+    ).raise_for_status()
+    database = client.app.state.database
+    with database.engine.begin() as connection:
+        command.downgrade(build_config(connection), "0005")
+    columns = inspect(database.engine).get_columns("model_provider_setting")
+    assert not any(column["name"].startswith("local_") for column in columns)
+    database.create_schema()
+    saved = client.get("/api/v1/model-settings").json()[0]
+    assert saved["has_api_key"] is True
+    assert saved["model"] == "remote"
+    assert saved["local_enabled"] is False
+    assert saved["local_base_url"] is None
+    assert saved["local_model"] is None

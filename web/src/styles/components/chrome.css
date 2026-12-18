@@ -368,6 +368,20 @@
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+.local-model-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+}
+.local-model-settings legend {
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .cloud-bind-form .model-settings-enable {
   display: flex;
   align-items: center;

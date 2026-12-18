@@ -41,6 +41,7 @@ test("商店版保留划词脚本的全部网站匹配，并打进新文件", ()
   assert.equal(translateScript.all_frames, true);
   assert.equal(translateScript.match_about_blank, true);
   assert.ok(RUNTIME_FILES.includes("translate-content.js"));
+  assert.ok(RUNTIME_FILES.includes("lib/local-model.js"));
   assert.ok(RUNTIME_FILES.includes("lib/translate.js"));
 });
 

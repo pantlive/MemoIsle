@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from ipaddress import IPv4Address, ip_address
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -40,6 +41,34 @@ def normalize_model_base_url(value: str | None) -> str | None:
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
+def normalize_local_model_base_url(value: str | None) -> str | None:
+    """仅允许回环、IPv4 私网及 IPv6 唯一本地地址，禁止凭据和域名解析。"""
+
+    base = normalize_model_base_url(value)
+    if not base:
+        return None
+    host = urlsplit(base).hostname or ""
+    if host == "localhost":
+        return base
+    address = ip_address(host)
+    if "%" in host:
+        raise ValueError("本机地址不能包含区域标识")
+    if address.is_loopback:
+        return base
+    # is_private 还包含文档、链路本地等保留地址，按网段前缀明确限制。
+    first, second = address.packed[:2]
+    if isinstance(address, IPv4Address):
+        if (
+            first == 10
+            or (first == 172 and 16 <= second <= 31)
+            or (first == 192 and second == 168)
+        ):
+            return base
+    elif first in {0xFC, 0xFD}:
+        return base
+    raise ValueError("请填写本机或私网模型地址")
+
+
 class ModelProvider(StrEnum):
     """设置页支持的分类模型服务。"""
 
@@ -50,12 +79,25 @@ class ModelProvider(StrEnum):
 class ModelSettingUpdate(BaseModel):
     """保存模型配置；空密钥保留原有凭据。"""
 
-    model: str = Field(min_length=1, max_length=200)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    local_enabled: bool = False
+    local_base_url: str | None = Field(default=None, max_length=2_048)
+    local_model: str | None = Field(default=None, max_length=200)
     enabled: bool = True
     api_key: SecretStr | None = None
     base_url: str | None = Field(default=None, max_length=2_048)
     # 低于该置信度的分类结果进人工确认中心；留空沿用原值。
     min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("local_base_url")
+    @classmethod
+    def validate_local_base_url(cls, value: str | None) -> str | None:
+        return normalize_local_model_base_url(value)
+
+    @field_validator("local_model")
+    @classmethod
+    def validate_local_model(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
     @field_validator("base_url")
     @classmethod
@@ -66,10 +108,10 @@ class ModelSettingUpdate(BaseModel):
 
     @field_validator("model")
     @classmethod
-    def validate_model(cls, value: str) -> str:
+    def validate_model(cls, value: str | None) -> str:
         """去除模型名称两端空白并拒绝空名称。"""
 
-        cleaned = value.strip()
+        cleaned = (value or "").strip()
         if not cleaned:
             raise ValueError("请填写模型名称")
         return cleaned
@@ -84,6 +126,9 @@ class ModelSettingRead(BaseModel):
     default_base_url: str
     custom_base_url: str | None = None
     enabled: bool
+    local_enabled: bool = False
+    local_base_url: str | None = None
+    local_model: str | None = None
     has_api_key: bool
     key_hint: str
     credential_source: Literal["account", "environment", "none"]
@@ -122,6 +167,16 @@ class TranslationSettingRead(BaseModel):
 
     word_provider: WordTranslationProvider
     text_provider: TextTranslationProvider
+
+
+class LocalTranslationConfig(TranslationSettingRead):
+    """扩展需要的最小配置，不包含远程地址或密钥。"""
+
+    enabled: bool
+    base_url: str | None
+    model: str | None
+    word_system_prompt: str
+    text_system_prompt: str
 
 
 class TranslationSettingUpdate(BaseModel):

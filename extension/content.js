@@ -91,6 +91,26 @@ window.addEventListener("message", (event) => {
   ) {
     return;
   }
+  if (event.data.type === "local-config-changed") {
+    void chrome.runtime.sendMessage({ type: "local-config-changed" }).catch(() => {});
+    return;
+  }
+  if (event.data.type === "test-local-model") {
+    const { requestId, base_url, model } = event.data;
+    if (typeof requestId !== "string" || !requestId) return;
+    // 先确认扩展存在，给实际模型推理单独预留等待时间。
+    const reply = { source: EXTENSION_MESSAGE_SOURCE, requestId };
+    notifyPage({ ...reply, type: "local-model-test-started" });
+    void (async () => {
+      const result = await chrome.runtime.sendMessage({ type: "test-local-model", base_url, model });
+      notifyPage({
+        ...reply, type: "local-model-test-result", ok: result?.ok === true, message: result?.message,
+      });
+    })().catch(() => {
+      notifyPage({ ...reply, type: "local-model-test-result", ok: false });
+    });
+    return;
+  }
   if (event.data.type === WEB_CONTEXT_MESSAGE) {
     // 页面回答「你部署在哪、API 在哪」，扩展据此打开正确的地址。
     reportWebContext(event.data.webOrigin, event.data.apiBaseUrl);

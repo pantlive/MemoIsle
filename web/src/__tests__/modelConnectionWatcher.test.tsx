@@ -104,6 +104,15 @@ describe("模型服务连接提醒", () => {
     expect(container.textContent).toBe("");
   });
 
+  it("单独启用本机翻译不会触发远程连接提醒", async () => {
+    listSettings.mockResolvedValue([
+      setting("deepseek", { enabled: false, local_enabled: true }),
+    ]);
+    await render();
+    expect(testConnection).not.toHaveBeenCalled();
+    expect(container.textContent).toBe("");
+  });
+
   it("服务端返回 400 时提醒，并带上后端整理过的文案", async () => {
     listSettings.mockResolvedValue([setting("deepseek")]);
     testConnection.mockRejectedValueOnce(
