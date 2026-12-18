@@ -236,6 +236,52 @@ export function testLocalModelViaExtension(
   });
 }
 
+export function listLocalModelsViaExtension(
+  baseUrl: string,
+): Promise<{ ok: boolean; models: string[]; message: string }> {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    let started = false;
+    const finish = (ok: boolean, models: string[], message: string): void => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      resolve({ ok, models, message });
+    };
+    const receive = (event: MessageEvent): void => {
+      const data = event.data;
+      if (
+        event.source !== window || event.origin !== window.location.origin ||
+        data?.source !== EXTENSION_RESPONSE_SOURCE || data.requestId !== requestId
+      ) return;
+      if (data.type === "local-models-started" && !started) {
+        started = true;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => finish(false, [], t("获取本机模型列表超时")), 8_000);
+      } else if (data.type === "local-models-result") {
+        if (data.ok === true) {
+          const models = Array.isArray(data.models)
+            ? data.models.filter((item: unknown): item is string => typeof item === "string")
+            : [];
+          finish(true, models, "");
+        } else {
+          const key = data.message;
+          finish(false, [], typeof key === "string" && Object.hasOwn(en, key)
+            ? t(key as MessageKey) : t("获取本机模型列表失败，请检查地址"));
+        }
+      }
+    };
+    let timer = window.setTimeout(
+      () => finish(false, [], t("需要安装 MemoIsle 扩展，已安装请更新并刷新页面。")),
+      EXTENSION_INFO_TIMEOUT_MS,
+    );
+    window.addEventListener("message", receive);
+    window.postMessage(
+      { source: EXTENSION_MESSAGE_SOURCE, type: "list-local-models", requestId, base_url: baseUrl },
+      window.location.origin,
+    );
+  });
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;

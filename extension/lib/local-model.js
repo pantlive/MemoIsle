@@ -1,6 +1,7 @@
 // 同一浏览器可能切换账号或服务端，配置只在当前后台进程内短暂复用。
 const LOCAL_CONFIG_TTL_MS = 5 * 60_000;
 const LOCAL_CHAT_TIMEOUT_MS = 20_000;
+const LOCAL_LIST_TIMEOUT_MS = 5_000;
 let localModelCache = null;
 
 function invalidateLocalModelConfig() {
@@ -37,7 +38,7 @@ async function readLocalModelConfig(apiBaseUrl, headers) {
 }
 
 // 配置和未保存的测试地址都在扩展中复核，避免页面借用扩展权限访问公网。
-function localChatEndpoint(value) {
+function localModelBase(value) {
   if (
     typeof value !== "string" || value.length > 2048 ||
     !/^https?:\/\//i.test(value) || /[\s\\?#\x00-\x1f]/.test(value)
@@ -58,8 +59,12 @@ function localChatEndpoint(value) {
   );
   const privateV6 = host === "[::1]" || /^\[f[cd][0-9a-f]{2}:/.test(host);
   if (host !== "localhost" && !privateV4 && !privateV6) return null;
-  const base = url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
-  return `${base}/chat/completions`;
+  return url.href.replace(/\/+$/, "").replace(/\/(?:chat\/completions|models)$/, "");
+}
+
+function localChatEndpoint(value) {
+  const base = localModelBase(value);
+  return base && `${base}/chat/completions`;
 }
 
 class LocalModelError extends Error {}
@@ -98,6 +103,36 @@ async function callLocalChat(baseUrl, model, messages, word = false) {
     throw new LocalModelError("本机模型未返回有效内容");
   }
   return content.trim();
+}
+
+function parseLocalModelNames(data) {
+  const items = Array.isArray(data?.data) ? data.data.map((item) => item?.id)
+    : Array.isArray(data?.models) ? data.models.map((item) => item?.name ?? item?.model)
+      : [];
+  const names = [];
+  for (const name of items) {
+    if (typeof name !== "string" || !name.trim() || name.length > 200) continue;
+    if (!names.includes(name)) names.push(name);
+    if (names.length === 200) break;
+  }
+  return names;
+}
+
+async function listLocalModels(baseUrl) {
+  const base = localModelBase(baseUrl);
+  if (!base) throw new LocalModelError("请检查本机或私网地址");
+  return fetchWithTimeout(
+    `${base}/models`,
+    { method: "GET", credentials: "omit", redirect: "error" },
+    LOCAL_LIST_TIMEOUT_MS,
+    async (response) => {
+      if (response.status === 403) {
+        throw new LocalModelError("本机服务拒绝访问（403），使用 Ollama 时请检查 OLLAMA_ORIGINS 设置");
+      }
+      if (!response.ok) throw new LocalModelError("获取本机模型列表失败，请检查地址");
+      return parseLocalModelNames(await response.json());
+    },
+  );
 }
 
 function unfenceLocalContent(content) {

@@ -762,7 +762,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender?.id !== chrome.runtime.id || !sender?.tab) {
     return false;
   }
-  if (message?.type === "test-local-model" || message?.type === "local-config-changed") {
+  if (message?.type === "test-local-model" || message?.type === "list-local-models" ||
+      message?.type === "local-config-changed") {
     void (async () => {
       // 划词脚本会在任意站点运行，只有受信任的设置页主框架可以发起本机测试。
       const config = await readConfig();
@@ -774,6 +775,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if (message.type === "local-config-changed") {
         invalidateLocalModelConfig();
+      } else if (message.type === "list-local-models") {
+        sendResponse({ ok: true, models: await listLocalModels(message.base_url) });
+        return;
       } else {
         await callLocalChat(message.base_url, message.model, [
           { role: "user", content: "Reply OK." },

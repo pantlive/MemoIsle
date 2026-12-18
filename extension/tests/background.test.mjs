@@ -561,7 +561,7 @@ test("安装或更新后给已打开的网页注入划词脚本并跳过不支�
 });
 
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.5");
+  assert.equal(manifest.version, "0.5.6");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -3086,6 +3086,40 @@ for (const patch of [
     assert.equal(harness.calls.fetches.length, 2);
   });
 }
+
+test("获取本机模型列表只接受可信设置页和私网地址，请求 /models 且不带凭据", async () => {
+  const bodies = [
+    { data: [{ id: "a" }, { id: "a" }, { id: "" }, { id: 1 }, { id: "b" }] },
+    { models: [{ name: "llama3:8b" }, { name: "qwen" }, { name: "qwen" }] },
+  ];
+  const harness = localHarness(() => Response.json(bodies.shift()));
+  const message = { type: "list-local-models", base_url: "http://localhost:11434/v1/chat/completions" };
+  assert.equal((await sendBackgroundMessage(harness, message)).ok, false);
+  const invalid = await sendBackgroundMessage(harness, {
+    ...message, base_url: "https://example.com/v1",
+  }, SETTINGS_SENDER);
+  assert.equal(invalid.ok, false);
+  assert.equal(harness.calls.fetches.length, 0);
+  const openai = await sendBackgroundMessage(harness, message, SETTINGS_SENDER);
+  assert.equal(openai.ok, true);
+  assert.equal(JSON.stringify(openai.models), '["a","b"]');
+  const { url, options } = harness.calls.fetches[0];
+  assert.equal(url, "http://localhost:11434/v1/models");
+  assert.equal(options.method, "GET");
+  assert.equal(options.credentials, "omit");
+  assert.equal(options.headers, undefined);
+  const ollama = await sendBackgroundMessage(harness, message, SETTINGS_SENDER);
+  assert.equal(JSON.stringify(ollama.models), '["llama3:8b","qwen"]');
+});
+
+test("获取本机模型列表遇到 403 提示 OLLAMA_ORIGINS", async () => {
+  const harness = localHarness(() => new Response(null, { status: 403 }));
+  const result = await sendBackgroundMessage(harness, {
+    type: "list-local-models", base_url: LOCAL_CONFIG.base_url,
+  }, SETTINGS_SENDER);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /OLLAMA_ORIGINS/);
+});
 
 test("本机连接测试只接受可信设置页，拒绝公网地址并提示 Ollama 的 403", async () => {
   const harness = localHarness(() => new Response(null, { status: 403 }));

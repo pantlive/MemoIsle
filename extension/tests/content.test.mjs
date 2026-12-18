@@ -145,3 +145,18 @@ test("本机测试仅转发同源消息，用同一请求编号确认接收和�
   ]);
   assert.equal(replies[1].data.ok, true);
 });
+
+test("获取本机模型列表按同一请求编号先确认再返回", async () => {
+  const harness = createHarness();
+  const message = {
+    source: "memoisle-web", type: "list-local-models", requestId: "local-list",
+    base_url: "http://localhost:11434/v1",
+  };
+  harness.dispatch(message, { source: {} });
+  harness.dispatch(message);
+  await new Promise((resolve) => setImmediate(resolve));
+  const replies = harness.messages.filter(({ data }) => data.requestId === message.requestId);
+  assert.deepEqual(replies.map(({ data }) => data.type), [
+    "local-models-started", "local-models-result",
+  ]);
+});
