@@ -16,7 +16,7 @@ import {
   testLocalModelViaExtension,
   saveTranslationSettings,
 } from "../api";
-import ModelSettingsDialog from "../ModelSettingsDialog";
+import ModelSettingsDialog, { type SettingsTab } from "../ModelSettingsDialog";
 import { previewOpenAIEndpoint } from "../TranslationOpenAISettings";
 import type {
   ModelSetting,
@@ -108,10 +108,11 @@ afterEach(() => {
 });
 
 describe("ModelSettingsDialog 划词翻译", () => {
-  async function renderSettings(): Promise<void> {
+  async function renderSettings(initialTab?: SettingsTab): Promise<void> {
     act(() => {
       root.render(
         <ModelSettingsDialog
+          initialTab={initialTab}
           themePreference="system"
           onThemeChange={vi.fn()}
           languagePreference="zh"
@@ -199,10 +200,68 @@ describe("ModelSettingsDialog 划词翻译", () => {
     expect(url.value).toBe(local.local_base_url);
   });
 
+  function panel(id: string): HTMLElement {
+    return container.querySelector<HTMLElement>(`#settings-panel-${id}`)!;
+  }
+
+  function tabButton(label: string): HTMLButtonElement {
+    return Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((button) => button.textContent === label)!;
+  }
+
+  it("默认只显示「通用」面板，其余面板保持挂载但隐藏", async () => {
+    await renderSettings();
+    expect(tabButton("通用").getAttribute("aria-selected")).toBe("true");
+    expect(panel("general").hidden).toBe(false);
+    for (const id of ["account", "models", "translation", "data"]) {
+      expect(panel(id)).not.toBeNull();
+      expect(panel(id).hidden).toBe(true);
+    }
+  });
+
+  it("点击页签后切换到对应面板", async () => {
+    await renderSettings();
+    await act(async () => { tabButton("模型服务").click(); });
+    expect(tabButton("模型服务").getAttribute("aria-selected")).toBe("true");
+    expect(tabButton("通用").getAttribute("aria-selected")).toBe("false");
+    expect(panel("models").hidden).toBe(false);
+    expect(panel("general").hidden).toBe(true);
+    expect(tabButton("模型服务").getAttribute("aria-controls")).toBe("settings-panel-models");
+  });
+
+  it("initialTab 决定打开时的页签", async () => {
+    await renderSettings("translation");
+    expect(panel("translation").hidden).toBe(false);
+    expect(panel("general").hidden).toBe(true);
+    expect(tabButton("划词翻译").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("切换页签后未提交的密码输入不会丢失", async () => {
+    await renderSettings();
+    await act(async () => { tabButton("账号").click(); });
+    const input = panel("account").querySelector<HTMLInputElement>('input[type="password"]')!;
+    act(() => setValue(input, "typed-secret"));
+    await act(async () => { tabButton("通用").click(); });
+    await act(async () => { tabButton("账号").click(); });
+    expect(panel("account").hidden).toBe(false);
+    expect(
+      panel("account").querySelector<HTMLInputElement>('input[type="password"]')!.value,
+    ).toBe("typed-secret");
+  });
+
+  it("方向键在页签间切换", async () => {
+    await renderSettings();
+    const list = container.querySelector('[role="tablist"]')!;
+    await act(async () => {
+      list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(tabButton("账号").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("展示单词和句子渠道，并在切换后立即保存", async () => {
     await renderSettings();
     expect(container.textContent).toContain("划词翻译");
-    expect(container.textContent).toContain("DeepSeek 或 Jev 需要先在上方启用");
+    expect(container.textContent).toContain("DeepSeek 或 Jev 需要先在「模型服务」中启用");
     const wordSelect = container.querySelector<HTMLSelectElement>(
       'select[aria-label="单词渠道"]',
     );
