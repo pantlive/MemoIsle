@@ -42,6 +42,7 @@ export {
   recordResourceOpen,
   restoreAllTrash,
   restoreMemo,
+  listRecentResourceTags,
   setQuickAccessHidden,
   trashMemo,
   updateMemo,

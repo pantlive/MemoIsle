@@ -48,6 +48,7 @@ export default function ResourcePreviewDialog({
   onTagSearch,
   onOpenSource,
   onQuickAccessHiddenChange,
+  recentTags = [],
   initialEditing = false,
 }: {
   memo: Memo;
@@ -66,6 +67,8 @@ export default function ResourcePreviewDialog({
   onOpenSource: () => void;
   onQuickAccessHiddenChange: (hidden: boolean) => void;
   // 从列表按 E 打开时直接进入编辑。
+  /** 最近保存的网页资料用过的关键词，排在自动关键词之后。 */
+  recentTags?: string[];
   initialEditing?: boolean;
 }) {
   const { t } = useI18n();
@@ -82,6 +85,7 @@ export default function ResourcePreviewDialog({
   const titleRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const savedNote = resourceNote(memo);
+  const tagSuggestions = [...memo.resource_auto_tags, ...recentTags];
 
   const startEditing = () => {
     setTitle(memo.title);
@@ -257,7 +261,7 @@ export default function ResourcePreviewDialog({
               <TagInput
                 value={tags}
                 onChange={setTags}
-                suggestions={memo.resource_auto_tags}
+                suggestions={tagSuggestions}
                 placeholder={t("输入后按回车添加，例如：React")}
                 disabled={saving}
               />
@@ -303,7 +307,7 @@ export default function ResourcePreviewDialog({
                   <TagInput
                     value={quickTags}
                     onChange={setQuickTags}
-                    suggestions={memo.resource_auto_tags}
+                    suggestions={tagSuggestions}
                     placeholder={t("输入后按回车添加，例如：React")}
                     disabled={saving}
                     autoFocus

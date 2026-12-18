@@ -730,6 +730,35 @@ def list_quick_access(session: Session, user_id: str, limit: int) -> list[Memo]:
     return list(session.scalars(query))
 
 
+def list_recent_resource_tags(
+    session: Session, user_id: str, limit: int
+) -> list[str]:
+    """最近保存的网页资料用过的关键词，新的在前、去重，只含用户自己打的。"""
+
+    rows = session.scalars(
+        select(Memo.tags)
+        .where(
+            Memo.user_id == user_id,
+            Memo.type == MemoType.RESOURCE,
+            Memo.status != MemoStatus.TRASHED,
+        )
+        .order_by(Memo.created_at.desc(), Memo.id.desc())
+        .limit(50)
+    )
+    seen: set[str] = set()
+    result: list[str] = []
+    for tags in rows:
+        for raw in tags or []:
+            tag = str(raw).strip().lstrip("#").strip()
+            if not tag or tag in seen:
+                continue
+            seen.add(tag)
+            result.append(tag)
+            if len(result) >= limit:
+                return result
+    return result
+
+
 def set_resource_quick_access_hidden(
     session: Session,
     user_id: str,

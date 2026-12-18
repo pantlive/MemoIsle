@@ -115,6 +115,10 @@ export async function listQuickAccess(limit = 8): Promise<Memo[]> {
   return request<Memo[]>(`/resources/quick-access?limit=${limit}`);
 }
 
+export async function listRecentResourceTags(limit = 12): Promise<string[]> {
+  return request<string[]>(`/resources/recent-tags?limit=${limit}`);
+}
+
 export async function setQuickAccessHidden(
   memoId: string,
   hidden: boolean,

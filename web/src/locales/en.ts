@@ -1478,6 +1478,7 @@ export const en = {
   "编辑关键词": "Edit keywords",
   "+ 关键词": "+ Keyword",
   "最多 {MAX_TAGS} 个。": "Up to {MAX_TAGS}.",
+  "最近用过": "Recent",
   "用途": "Purpose",
   "个人备注": "Personal notes",
   "在网页资料中搜索「{tag}」": "Search web resources for \"{tag}\"",

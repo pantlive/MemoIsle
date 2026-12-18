@@ -180,6 +180,7 @@ export function AppWorkspace() {
     pageSize,
     queueImageFiles,
     quickAccessItems,
+    recentResourceTags,
     quickAccessLoaded,
     quickAccessUndo,
     refreshCategorySettings,
@@ -708,6 +709,8 @@ export function AppWorkspace() {
                   className="capture-extra"
                   value={newTags}
                   onChange={setNewTags}
+                  suggestions={recentResourceTags}
+                  suggestionLabel={t("最近用过")}
                   placeholder={t("关键词（可选，回车添加）")}
                   disabled={creating}
                 />

@@ -146,6 +146,7 @@ EXPECTED_PATHS: dict[str, tuple[str, ...]] = {
     "/api/v1/resources/link-health/settings": ("patch",),
     "/api/v1/resources/link-health/site-pauses": ("post",),
     "/api/v1/resources/quick-access": ("get",),
+    "/api/v1/resources/recent-tags": ("get",),
     "/api/v1/resources/{memo_id}/enrich": ("post",),
     "/api/v1/resources/{memo_id}/link-checks": ("post",),
     "/api/v1/resources/{memo_id}/link-health-actions": ("post",),

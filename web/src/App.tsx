@@ -27,6 +27,7 @@ import {
   importLibraryData,
   importWords,
   listQuickAccess,
+  listRecentResourceTags,
   listVehicles,
   recordResourceOpen,
   setQuickAccessHidden,
@@ -129,6 +130,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
   const [imageCategoryFilter, setImageCategoryFilter] = useState("");
   const [memoCounts, setMemoCounts] = useState<MemoCounts | null>(null);
   const [quickAccessItems, setQuickAccessItems] = useState<Memo[]>([]);
+  const [recentResourceTags, setRecentResourceTags] = useState<string[]>([]);
   const [quickAccessLoaded, setQuickAccessLoaded] = useState(false);
   const [quickAccessUndo, setQuickAccessUndo] = useState<{ memo: Memo; message: string } | null>(null);
   const [imageDuplicateNotice, setImageDuplicateNotice] = useState<
@@ -275,6 +277,14 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       setQuickAccessLoaded(true);
     } catch {
       // 快速访问只是入口，读取失败时保留上次结果。
+    }
+  }, []);
+
+  const loadRecentResourceTags = useCallback(async () => {
+    try {
+      setRecentResourceTags(await listRecentResourceTags(12));
+    } catch {
+      // 最近关键词只是输入辅助，读取失败时保留上次结果。
     }
   }, []);
 
@@ -529,6 +539,12 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
       void loadQuickAccess();
     }
   }, [activeType, memoCounts, loadQuickAccess]);
+
+  useEffect(() => {
+    if (activeType === "all" || activeType === "resource") {
+      void loadRecentResourceTags();
+    }
+  }, [activeType, memoCounts, loadRecentResourceTags]);
 
   // 管理员白名单由服务端决定；读取失败时按非管理员处理。
   useEffect(() => {
@@ -1016,6 +1032,7 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     message,
     setMessage,
     quickAccessItems,
+    recentResourceTags,
     quickAccessLoaded,
     quickAccessUndo,
     changeQuickAccessHidden,
@@ -1070,6 +1087,11 @@ export default function App({ authUser, onLogout, onPasswordChanged }: AppProps)
     ...capture,
     ...editor,
     ...mutations,
+    saveResourceEdits: async (...args: Parameters<typeof mutations.saveResourceEdits>) => {
+      const result = await mutations.saveResourceEdits(...args);
+      if (result === null) void loadRecentResourceTags();
+      return result;
+    },
     ...imageUpload,
     ...voice,
     selectMemo,
