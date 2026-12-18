@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLanguagePreference } from "../i18n";
-import { formatNavCount, navigation } from "../workspaceViews";
+import { formatNavCount, groupNavigation, navigation } from "../workspaceViews";
 
 afterEach(() => {
   // setup.ts 固定为中文，这里切换英文后要恢复。
@@ -67,6 +67,27 @@ describe("侧栏导航分组", () => {
     expect(groupOf("relay")).toBe("工具");
     expect(groupOfView("trash")).toBe("系统");
     expect(groupOf("settings")).toBe("系统");
+  });
+
+  it("groupId 不随语言变化，按用途分配", () => {
+    const idOf = (key: string) =>
+      navigation.find((item) => item.action === key || item.view === key)?.groupId;
+
+    for (const key of ["resource", "word", "idea", "image"]) expect(idOf(key)).toBe("collect");
+    for (const key of ["vault", "ledger", "forget", "vehicle"]) expect(idOf(key)).toBe("life");
+    for (const key of ["health", "history", "relay"]) expect(idOf(key)).toBe("tools");
+    for (const key of ["trash", "settings"]) expect(idOf(key)).toBe("system");
+    for (const key of ["all", "inbox", "review"]) expect(idOf(key)).toBeUndefined();
+  });
+
+  it("groupNavigation 返回未分组项和按顺序聚合的分组", () => {
+    const { ungrouped, groups } = groupNavigation(navigation);
+
+    expect(ungrouped.map((item) => item.view)).toEqual(["all", "inbox", "review"]);
+    expect(groups.map((group) => group.id)).toEqual(["collect", "life", "tools", "system"]);
+    expect(groups.map((group) => group.title)).toEqual(["收藏", "生活", "工具", "系统"]);
+    expect(groups.map((group) => group.items.length)).toEqual([4, 4, 3, 2]);
+    expect(groups.flatMap((group) => group.items).length + ungrouped.length).toBe(navigation.length);
   });
 });
 
