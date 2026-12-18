@@ -12,6 +12,7 @@ import {
   listTranslationOpenAIModels,
   saveModelSetting,
   saveTranslationOpenAISetting,
+  listLocalModelsViaExtension,
   testLocalModelViaExtension,
   saveTranslationSettings,
 } from "../api";
@@ -28,6 +29,7 @@ vi.mock("../api", async (importOriginal) => ({
   listModelSettings: vi.fn(),
   saveModelSetting: vi.fn(),
   testLocalModelViaExtension: vi.fn(),
+  listLocalModelsViaExtension: vi.fn(),
   getInvitations: vi.fn(),
   getBrowserHistorySettings: vi.fn(),
   getTranslationSettings: vi.fn(),
@@ -123,6 +125,38 @@ describe("ModelSettingsDialog 划词翻译", () => {
     await flush();
   }
 
+  it("本机模型可获取列表并填入候选，地址为空时不请求", async () => {
+    const saved: ModelSetting = {
+      provider: "deepseek", model: "remote", enabled: true,
+      base_url: "https://example.com/v1", default_base_url: "https://example.com/v1",
+      custom_base_url: null, has_api_key: true, key_hint: "", credential_source: "account",
+      has_custom_settings: true, error: null, min_confidence: 0.7, default_min_confidence: 0.7,
+    };
+    vi.mocked(listModelSettings).mockResolvedValue([saved, { ...saved, provider: "jev" }]);
+    vi.mocked(listLocalModelsViaExtension).mockResolvedValue({
+      ok: true, models: ["llama3", "qwen"], message: "",
+    });
+    await renderSettings();
+    const section = container.querySelector(".local-model-settings")!;
+    const fetchButton = [...section.querySelectorAll("button")]
+      .find((button) => button.textContent === "获取模型")!;
+    await act(async () => fetchButton.click());
+    expect(listLocalModelsViaExtension).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("请填写本机模型地址");
+    const url = section.querySelectorAll("input")[1];
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(url, "http://localhost:11434/v1");
+      url.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => fetchButton.click());
+    expect(listLocalModelsViaExtension).toHaveBeenCalledWith("http://localhost:11434/v1");
+    const options = [...container.querySelectorAll("#local-model-options option")]
+      .map((option) => (option as HTMLOptionElement).value);
+    expect(options).toEqual(["llama3", "qwen"]);
+    expect(container.textContent).toContain("已获取 2 个模型");
+  });
+
   it("本机测试只使用未保存的本机输入，保存后保留两套设置", async () => {
     const saved: ModelSetting = {
       provider: "deepseek", model: "remote", enabled: true,
@@ -148,7 +182,9 @@ describe("ModelSettingsDialog 划词翻译", () => {
       setValue.call(model, local.local_model);
       model.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => section.querySelector("button")!.click());
+    const testButton = [...section.querySelectorAll("button")]
+      .find((button) => button.textContent === "测试本机连接")!;
+    await act(async () => testButton.click());
     expect(testLocalModelViaExtension).toHaveBeenCalledWith(local.local_base_url, local.local_model);
     expect(container.textContent).toContain("本机测试成功");
     expect(saveModelSetting).not.toHaveBeenCalled();

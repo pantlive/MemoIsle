@@ -111,6 +111,25 @@ window.addEventListener("message", (event) => {
     });
     return;
   }
+  if (event.data.type === "list-local-models") {
+    const { requestId, base_url } = event.data;
+    if (typeof requestId !== "string" || !requestId) return;
+    const reply = { source: EXTENSION_MESSAGE_SOURCE, requestId };
+    notifyPage({ ...reply, type: "local-models-started" });
+    void (async () => {
+      const result = await chrome.runtime.sendMessage({ type: "list-local-models", base_url });
+      notifyPage({
+        ...reply,
+        type: "local-models-result",
+        ok: result?.ok === true,
+        models: result?.models,
+        message: result?.message,
+      });
+    })().catch(() => {
+      notifyPage({ ...reply, type: "local-models-result", ok: false });
+    });
+    return;
+  }
   if (event.data.type === WEB_CONTEXT_MESSAGE) {
     // 页面回答「你部署在哪、API 在哪」，扩展据此打开正确的地址。
     reportWebContext(event.data.webOrigin, event.data.apiBaseUrl);

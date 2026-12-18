@@ -21,6 +21,7 @@ import {
   resetModelSetting,
   saveModelSetting,
   saveTranslationSettings,
+  listLocalModelsViaExtension,
   testLocalModelViaExtension,
   testModelConnection,
   updateBrowserHistorySettings,
@@ -112,6 +113,7 @@ export default function ModelSettingsDialog({
 }: ModelSettingsDialogProps) {
   const { t } = useI18n();
   const [forms, setForms] = useState<ModelSettingForm[]>([]);
+  const [localModels, setLocalModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState<ModelProvider | null>(null);
@@ -328,6 +330,38 @@ export default function ModelSettingsDialog({
     setForms((current) => current.map((form) =>
       form.saved.provider === provider ? { ...form, ...patch } : form,
     ));
+  }
+
+  async function fetchLocalModels(form: ModelSettingForm): Promise<void> {
+    if (busy !== null) return;
+    const address = form.localBaseUrl.trim();
+    if (!address) {
+      updateForm("deepseek", { message: t("请填写本机模型地址") });
+      return;
+    }
+    setBusy("deepseek");
+    updateForm("deepseek", { message: "" });
+    try {
+      // 只由扩展访问本机 /models，不提交或测试远程表单。
+      const result = await listLocalModelsViaExtension(address);
+      if (!result.ok) {
+        updateForm("deepseek", { message: result.message });
+      } else if (result.models.length === 0) {
+        setLocalModels([]);
+        updateForm("deepseek", { message: t("本机服务未返回模型") });
+      } else {
+        setLocalModels(result.models);
+        updateForm("deepseek", {
+          message: t("已获取 {count} 个模型，可在模型输入框中选择。", {
+            count: String(result.models.length),
+          }),
+        });
+      }
+    } catch {
+      updateForm("deepseek", { message: t("获取本机模型列表失败，请检查地址") });
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function testLocalModel(form: ModelSettingForm): Promise<void> {
@@ -790,19 +824,33 @@ export default function ModelSettingsDialog({
                         </label>
                         <label>
                           <span>{t("本机模型名称")}</span>
-                          <input
-                            value={form.localModel}
-                            maxLength={200}
-                            autoComplete="off"
-                            spellCheck={false}
-                            required={form.localEnabled}
-                            onChange={(event) => updateForm(provider, {
-                              localModel: event.target.value, message: "",
-                            })}
-                          />
+                          <div className="translation-openai-row">
+                            <input
+                              value={form.localModel}
+                              list="local-model-options"
+                              maxLength={200}
+                              autoComplete="off"
+                              spellCheck={false}
+                              required={form.localEnabled}
+                              onChange={(event) => updateForm(provider, {
+                                localModel: event.target.value, message: "",
+                              })}
+                            />
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={busy !== null}
+                              onClick={() => void fetchLocalModels(form)}
+                            >
+                              {t("获取模型")}
+                            </button>
+                          </div>
+                          <datalist id="local-model-options">
+                            {localModels.map((model) => <option key={model} value={model} />)}
+                          </datalist>
                         </label>
                         <p className="cloud-dialog-hint">
-                          {t("请填写兼容 Chat Completions 的本机或私网地址。地址和模型名按账号保存，扩展不会向本机发送 API Key。")}
+                          {t("请填写兼容 Chat Completions 的本机或私网地址，可通过兼容 /models 的服务（如 Ollama、LM Studio）获取模型。地址和模型名按账号保存，扩展不会向本机发送 API Key。")}
                         </p>
                         <div className="model-settings-actions">
                           <button type="button" onClick={() => void testLocalModel(form)}>

@@ -100,7 +100,7 @@ def test_download_uses_configured_deployment_origin(
         installer = archive.read("memoisle-extension/install.ps1").decode()
     assert "memoisle-extension/translate-content.js" in names
     assert "memoisle-extension/lib/translate.js" in names
-    assert manifest["version"] == "0.5.5"
+    assert manifest["version"] == "0.5.6"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
     translate_script = next(
         script
