@@ -282,7 +282,9 @@ def test_upstream_failure_returns_502(
         json={"text": "This is a longer sentence."},
     )
     assert response.status_code == 502
-    assert "模型服务" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "模型服务" in detail
+    assert "500" in detail
 
 
 def test_text_too_long_returns_422(client: TestClient) -> None:
@@ -895,7 +897,9 @@ def test_openai_test_uses_custom_prompt(
             "model": "draft-model",
         },
     ).raise_for_status()
-    prompts = [json.loads(request.content)["messages"][0]["content"] for request in seen]
+    prompts = [
+        json.loads(request.content)["messages"][0]["content"] for request in seen
+    ]
     assert prompts == ["译成正式书面语。", translation_api.TEXT_SYSTEM_PROMPT]
 
 
@@ -983,10 +987,88 @@ def test_openai_without_api_key(
     assert response.status_code == 200, response.text
     assert response.json()["translation"] == "译文"
     for request in seen:
+        assert request.headers["User-Agent"] == "MemoIsle/0.1"
         assert "Authorization" not in request.headers
         # 有请求体的 POST 带 JSON 头；GET /models 没有请求体，不需要。
         if request.method == "POST":
             assert request.headers["Content-Type"] == "application/json"
+
+
+def test_openai_gateway_blocks_default_user_agent(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """网关拦截 HTTP 库默认标识返回 412 时，带产品标识的请求仍可测试和翻译。"""
+
+    configure_openai(client)
+    use_openai_channels(client)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["User-Agent"].startswith("python-httpx"):
+            return httpx.Response(
+                412,
+                text="<!DOCTYPE html><html><body>Request blocked</body></html>",
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "译文"}}]},
+        )
+
+    patch_test_http(monkeypatch, handler)
+    patch_http(monkeypatch, handler)
+    tested = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "model": "translate-test",
+        },
+    )
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["translation"] == "译文"
+    response = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["translation"] == "译文"
+
+
+def test_openai_upstream_block_page_shows_status(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上游固定返回拦截页时映射为 502，提示带状态码且不含 HTML 正文和密钥。"""
+
+    configure_openai(client)
+    use_openai_channels(client)
+    block_page = "<!DOCTYPE html><html><body>Request blocked</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(412, text=block_page)
+
+    patch_test_http(monkeypatch, handler)
+    patch_http(monkeypatch, handler)
+    tested = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "api_key": "draft-key",
+            "model": "translate-test",
+        },
+    )
+    assert tested.status_code == 502
+    detail = tested.json()["detail"]
+    assert "412" in detail
+    assert "blocked" not in detail
+    assert "draft-key" not in tested.text
+    response = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert response.status_code == 502
+    assert "412" in response.json()["detail"]
 
 
 def test_openai_without_api_key_upstream_401(
