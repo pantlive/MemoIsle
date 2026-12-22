@@ -213,6 +213,8 @@ class TranslationSetting(Base):
     openai_model: Mapped[str | None] = mapped_column(String(200))
     openai_credential_cipher: Mapped[str | None] = mapped_column(Text)
     openai_text_prompt: Mapped[str | None] = mapped_column(Text)
+    # MyMemory 免密钥渠道的可选邮箱；留空按匿名方式请求。
+    mymemory_email: Mapped[str | None] = mapped_column(String(320))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,

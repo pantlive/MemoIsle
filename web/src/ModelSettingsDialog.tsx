@@ -38,6 +38,7 @@ import { languageOptions, type LanguagePreference, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
 import { MODEL_PROVIDER_NAMES } from "./modelProviders";
 import ServerCapabilitiesSection from "./ServerCapabilitiesSection";
+import TranslationMyMemorySettings from "./TranslationMyMemorySettings";
 import TranslationOpenAISettings from "./TranslationOpenAISettings";
 
 export type SettingsTab = "general" | "account" | "models" | "translation" | "data";
@@ -965,7 +966,7 @@ export default function ModelSettingsDialog({
               <div>
                 <h3 id="settings-translation-title">{t("划词翻译")}</h3>
                 <p>
-                  {t("选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在「模型服务」中启用，OpenAI 兼容服务在下方单独配置。")}
+                  {t("选中文字后出现图标，点击才翻译。DeepSeek 或 Jev 需要先在「模型服务」中启用，OpenAI 兼容服务在下方单独配置，MyMemory 无需密钥、邮箱选填，同样在下方配置。")}
                 </p>
               </div>
             </div>
@@ -984,6 +985,7 @@ export default function ModelSettingsDialog({
                   <option value="deepseek">DeepSeek</option>
                   <option value="jev">Jev</option>
                   <option value="openai">{t("OpenAI 兼容")}</option>
+                  <option value="mymemory">MyMemory</option>
                 </select>
               </label>
               <label>
@@ -999,6 +1001,7 @@ export default function ModelSettingsDialog({
                   <option value="deepseek">DeepSeek</option>
                   <option value="jev">Jev</option>
                   <option value="openai">{t("OpenAI 兼容")}</option>
+                  <option value="mymemory">MyMemory</option>
                 </select>
               </label>
             </div>
@@ -1006,6 +1009,7 @@ export default function ModelSettingsDialog({
             {translationMessage && (
               <p className="model-settings-message" role="status">{translationMessage}</p>
             )}
+            <TranslationMyMemorySettings />
             <TranslationOpenAISettings />
           </section>
           </div>

@@ -6,21 +6,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getBrowserHistorySettings,
   getInvitations,
+  getTranslationMyMemorySetting,
   getTranslationOpenAISetting,
   getTranslationSettings,
   listModelSettings,
   listTranslationOpenAIModels,
   saveModelSetting,
+  saveTranslationMyMemorySetting,
   saveTranslationOpenAISetting,
   listLocalModelsViaExtension,
   testLocalModelViaExtension,
   saveTranslationSettings,
+  testTranslationMyMemoryConnection,
   testTranslationOpenAIConnection,
 } from "../api";
 import ModelSettingsDialog, { type SettingsTab } from "../ModelSettingsDialog";
 import { previewOpenAIEndpoint } from "../TranslationOpenAISettings";
 import type {
   ModelSetting,
+  TranslationMyMemorySetting,
+  TranslationMyMemoryTestResult,
   TranslationOpenAISetting,
   TranslationOpenAITestResult,
   TranslationSetting,
@@ -36,6 +41,9 @@ vi.mock("../api", async (importOriginal) => ({
   getBrowserHistorySettings: vi.fn(),
   getTranslationSettings: vi.fn(),
   saveTranslationSettings: vi.fn(),
+  getTranslationMyMemorySetting: vi.fn(),
+  saveTranslationMyMemorySetting: vi.fn(),
+  testTranslationMyMemoryConnection: vi.fn(),
   getTranslationOpenAISetting: vi.fn(),
   saveTranslationOpenAISetting: vi.fn(),
   listTranslationOpenAIModels: vi.fn(),
@@ -87,6 +95,9 @@ beforeEach(() => {
   vi.mocked(saveTranslationSettings).mockImplementation(
     async (payload: TranslationSetting) => payload,
   );
+  vi.mocked(getTranslationMyMemorySetting).mockResolvedValue({ email: null });
+  vi.mocked(saveTranslationMyMemorySetting).mockReset();
+  vi.mocked(testTranslationMyMemoryConnection).mockReset();
   vi.mocked(getTranslationOpenAISetting).mockResolvedValue(emptyOpenAI);
   vi.mocked(saveTranslationOpenAISetting).mockReset();
   vi.mocked(listTranslationOpenAIModels).mockReset();
@@ -314,6 +325,101 @@ describe("ModelSettingsDialog 划词翻译", () => {
       word_provider: "openai",
       text_provider: "deepseek",
     });
+  });
+
+  it("两个渠道都提供 MyMemory 选项并立即保存", async () => {
+    await renderSettings();
+    for (const label of ["单词渠道", "句子渠道"]) {
+      const select = container.querySelector<HTMLSelectElement>(
+        `select[aria-label="${label}"]`,
+      );
+      const values = Array.from(select!.options).map((option) => option.value);
+      expect(values).toContain("mymemory");
+    }
+    expect(container.textContent).toContain("MyMemory 无需密钥");
+    const textSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="句子渠道"]',
+    )!;
+    await act(async () => setValue(textSelect, "mymemory"));
+    await flush();
+    expect(saveTranslationSettings).toHaveBeenCalledWith({
+      word_provider: "youdao",
+      text_provider: "mymemory",
+    });
+  });
+
+  it("MyMemory 邮箱按表单保存，清空后提交 null", async () => {
+    vi.mocked(getTranslationMyMemorySetting).mockResolvedValue({
+      email: "user@example.com",
+    });
+    vi.mocked(saveTranslationMyMemorySetting).mockImplementation(
+      async (payload: TranslationMyMemorySetting) => payload,
+    );
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="MyMemory 翻译服务"]',
+    )!;
+    expect(form).not.toBeNull();
+    const emailInput = form.querySelector<HTMLInputElement>(
+      'input[aria-label="邮箱（可选）"]',
+    )!;
+    expect(emailInput.value).toBe("user@example.com");
+    expect(form.textContent).toContain("5,000");
+    expect(form.textContent).toContain("50,000");
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(saveTranslationMyMemorySetting).toHaveBeenCalledWith({
+      email: "user@example.com",
+    });
+    expect(container.textContent).toContain("MyMemory 设置已保存。");
+
+    await act(async () => setValue(emailInput, "   "));
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(saveTranslationMyMemorySetting).toHaveBeenCalledWith({ email: null });
+  });
+
+  it("MyMemory 测试连接用表单邮箱，不保存，成功失败都有提示", async () => {
+    vi.mocked(testTranslationMyMemoryConnection).mockResolvedValue({
+      translation: "这是一个连接测试",
+      message: "连接成功，MyMemory 翻译服务可用",
+    } satisfies TranslationMyMemoryTestResult);
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="MyMemory 翻译服务"]',
+    )!;
+    const emailInput = form.querySelector<HTMLInputElement>(
+      'input[aria-label="邮箱（可选）"]',
+    )!;
+    await act(async () => setValue(emailInput, "draft@example.com"));
+    const testButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "测试连接")!;
+    expect(testButton.type).toBe("button");
+
+    await act(async () => testButton.click());
+    expect(testTranslationMyMemoryConnection).toHaveBeenCalledWith({
+      email: "draft@example.com",
+    });
+    expect(container.textContent).toContain("这是一个连接测试");
+    expect(container.textContent).toContain("测试不会保存修改");
+    expect(saveTranslationMyMemorySetting).not.toHaveBeenCalled();
+    // 测试后表单内容原样保留。
+    expect(emailInput.value).toBe("draft@example.com");
+    for (const button of form.querySelectorAll("button")) expect(button.disabled).toBe(false);
+
+    vi.mocked(testTranslationMyMemoryConnection).mockRejectedValue(
+      new Error("MyMemory 今日免费额度已用完，可在设置中填写邮箱提升额度，或更换网络出口后重试"),
+    );
+    await act(async () => testButton.click());
+    await flush();
+    expect(container.textContent).toContain("MyMemory 今日免费额度已用完");
+    expect(emailInput.value).toBe("draft@example.com");
+    expect(saveTranslationMyMemorySetting).not.toHaveBeenCalled();
   });
 
   it("OpenAI 兼容服务按表单保存，预览实际请求地址，空密钥不提交", async () => {

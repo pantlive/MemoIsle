@@ -7,6 +7,8 @@ import type {
   ModelProvider,
   ModelSetting,
   ModelSettingUpdate,
+  TranslationMyMemorySetting,
+  TranslationMyMemoryTestResult,
   TranslationOpenAIModelsRequest,
   TranslationOpenAISetting,
   TranslationOpenAITestResult,
@@ -97,6 +99,30 @@ export async function testTranslationOpenAIConnection(
 ): Promise<TranslationOpenAITestResult> {
   return request<TranslationOpenAITestResult>(
     "/translation-settings/openai/test",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export async function getTranslationMyMemorySetting(): Promise<TranslationMyMemorySetting> {
+  return request<TranslationMyMemorySetting>("/translation-settings/mymemory");
+}
+
+/** 保存 MyMemory 渠道邮箱；留空按匿名方式请求。 */
+export async function saveTranslationMyMemorySetting(
+  payload: TranslationMyMemorySetting,
+): Promise<TranslationMyMemorySetting> {
+  return request<TranslationMyMemorySetting>("/translation-settings/mymemory", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 按表单邮箱测试 MyMemory 连接，不保存修改。 */
+export async function testTranslationMyMemoryConnection(
+  payload: TranslationMyMemorySetting,
+): Promise<TranslationMyMemoryTestResult> {
+  return request<TranslationMyMemoryTestResult>(
+    "/translation-settings/mymemory/test",
     { method: "POST", body: JSON.stringify(payload) },
   );
 }

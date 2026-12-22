@@ -15,6 +15,9 @@ from app.schemas import (
     ModelProvider,
     TranslateRequest,
     TranslateResponse,
+    TranslationMyMemoryRead,
+    TranslationMyMemoryTestResult,
+    TranslationMyMemoryUpdate,
     TranslationOpenAIModels,
     TranslationOpenAIModelsRequest,
     TranslationOpenAIRead,
@@ -29,11 +32,14 @@ from app.translation_service import (
     TranslationUnavailableError,
     TranslationUpstreamError,
     list_openai_models,
+    read_mymemory_setting,
     read_openai_setting,
     read_translation_setting,
+    save_mymemory_setting,
     save_openai_setting,
     save_translation_setting,
     translate_selection,
+    verify_mymemory_connection,
     verify_openai_connection,
 )
 
@@ -141,6 +147,55 @@ def test_translation_openai_route(
         return verify_openai_connection(session, user_id, settings, payload)
     except ModelSettingError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except TranslationUpstreamError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+
+
+@router.get(
+    "/translation-settings/mymemory",
+    response_model=TranslationMyMemoryRead,
+)
+def read_translation_mymemory_route(
+    session: SessionDependency,
+    user_id: UserDependency,
+) -> TranslationMyMemoryRead:
+    """读取 MyMemory 渠道的邮箱；留空表示匿名调用。"""
+
+    return read_mymemory_setting(session, user_id)
+
+
+@router.put(
+    "/translation-settings/mymemory",
+    response_model=TranslationMyMemoryRead,
+)
+def save_translation_mymemory_route(
+    payload: TranslationMyMemoryUpdate,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> TranslationMyMemoryRead:
+    """保存 MyMemory 渠道邮箱，立即生效。"""
+
+    return save_mymemory_setting(session, user_id, settings, payload)
+
+
+@router.post(
+    "/translation-settings/mymemory/test",
+    response_model=TranslationMyMemoryTestResult,
+)
+def test_translation_mymemory_route(
+    payload: TranslationMyMemoryUpdate,
+    settings: SettingsDependency,
+    # 测试不读库，但必须登录：避免匿名用户借服务器请求 MyMemory。
+    user_id: UserDependency,
+) -> TranslationMyMemoryTestResult:
+    """按表单邮箱测试 MyMemory 连接，不写入数据库。"""
+
+    try:
+        return verify_mymemory_connection(settings, payload)
     except TranslationUpstreamError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

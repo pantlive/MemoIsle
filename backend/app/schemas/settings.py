@@ -154,6 +154,7 @@ class WordTranslationProvider(StrEnum):
     DEEPSEEK = "deepseek"
     JEV = "jev"
     OPENAI = "openai"
+    MYMEMORY = "mymemory"
 
 
 class TextTranslationProvider(StrEnum):
@@ -162,6 +163,7 @@ class TextTranslationProvider(StrEnum):
     DEEPSEEK = "deepseek"
     JEV = "jev"
     OPENAI = "openai"
+    MYMEMORY = "mymemory"
 
 
 class TranslationSettingRead(BaseModel):
@@ -278,6 +280,44 @@ class TranslationOpenAITestResult(BaseModel):
 
     model: str
     endpoint: str
+    translation: str
+    message: str
+
+
+class TranslationMyMemoryUpdate(BaseModel):
+    """保存 MyMemory 渠道的邮箱；留空按匿名方式请求。
+
+    MyMemory 无需注册和 API Key，邮箱只用于提升每日免费额度，
+    会随翻译请求原样发给上游，因此不保存登录邮箱，由用户自行填写。
+    """
+
+    email: str | None = Field(default=None, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        """去空白并统一小写；空值转 None，格式校验与注册邮箱一致。"""
+
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            return None
+        if "@" not in cleaned or cleaned.startswith("@") or cleaned.endswith("@"):
+            raise ValueError("请输入有效的邮箱地址")
+        local, domain = cleaned.rsplit("@", 1)
+        if not local or not domain or "." not in domain or " " in cleaned:
+            raise ValueError("请输入有效的邮箱地址")
+        return cleaned
+
+
+class TranslationMyMemoryRead(BaseModel):
+    """MyMemory 渠道配置摘要；邮箱按账号保存且会发给上游。"""
+
+    email: str | None = None
+
+
+class TranslationMyMemoryTestResult(BaseModel):
+    """MyMemory 连接测试结果，不包含邮箱。"""
+
     translation: str
     message: str
 
