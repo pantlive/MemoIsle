@@ -186,7 +186,8 @@ def _translate_word(
         return TranslateResponse(
             mode="word",
             source_text=text,
-            translation=translation[:5_000],
+            # 单词选区很短，译文不会触发 MyMemory 上限。
+            translation=translation,
             phonetic=None,
             senses=[],
             provider=provider.value,
@@ -227,7 +228,8 @@ def _translate_text(
         return TranslateResponse(
             mode="text",
             source_text=text,
-            translation=translation[:5_000],
+            # 长度由 mymemory_service 的上限约束，这里不截断译文。
+            translation=translation,
             phonetic=None,
             senses=[],
             provider=provider.value,

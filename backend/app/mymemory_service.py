@@ -21,6 +21,9 @@ MYMEMORY_CHUNK_LIMIT_BYTES = 450
 MYMEMORY_REQUEST_TIMEOUT_SECONDS = 10.0
 MYMEMORY_TOTAL_TIMEOUT_SECONDS = 25.0
 MYMEMORY_TEST_TEXT = "This is a connection test."
+# 选区上限 2000 字，中文译成英文后约为原文 3~4 倍；上限取明显高于该
+# 合理译文长度的值，超限说明上游响应异常，报错而不是静默截断。
+MYMEMORY_MAX_TRANSLATION_CHARS = 12_000
 
 # 含假名按日语处理；其余含汉字按中文处理，法语、韩语等会按英语翻译。
 _KANA = re.compile(r"[\u3040-\u30ff]")
@@ -33,6 +36,7 @@ _QUOTA_MESSAGE = (
 )
 _CONNECTION_MESSAGE = "MyMemory 连接失败或响应无效，请稍后重试"
 _TIMEOUT_MESSAGE = "MyMemory 响应超时，请稍后重试"
+_TOO_LONG_MESSAGE = "MyMemory 译文超出长度限制，请缩短选区后重试"
 
 
 def mymemory_langpair(text: str) -> str:
@@ -59,6 +63,24 @@ def split_mymemory_chunks(text: str) -> list[str]:
     return chunks
 
 
+def _is_sentence_break(text: str, index: int) -> bool:
+    """判断 ``index`` 处字符是否为句末断点。
+
+    半角 ``.``、``!``、``?`` 只有在后面是空白或位于文本结尾时才算句末，
+    避免把 ``3.14``、``Node.js``、``example.com`` 从中间切开；判断查看
+    完整文本的下一个字符，覆盖切点正好落在字节边界的情况。全角标点
+    和换行保持原规则。
+    """
+
+    char = text[index]
+    if char not in _SENTENCE_BREAKS:
+        return False
+    if char in ".!?":
+        following = text[index + 1 : index + 2]
+        return not following or following[0].isspace()
+    return True
+
+
 def _break_point(text: str) -> int:
     """返回不超过字节上限的最佳切点，单位是字符数。"""
 
@@ -72,7 +94,7 @@ def _break_point(text: str) -> int:
             break
         used += size
         fitted = index + 1
-        if char in _SENTENCE_BREAKS:
+        if _is_sentence_break(text, index):
             sentence_cut = index + 1
         elif char.isspace():
             space_cut = index + 1
@@ -112,7 +134,11 @@ def translate_mymemory(
                 timeout=min(MYMEMORY_REQUEST_TIMEOUT_SECONDS, remaining),
             ),
         )
-    return joiner.join(part.strip() for part in translations)
+    translation = joiner.join(part.strip() for part in translations)
+    # 超限说明上游响应异常；报错而不是返回半截译文。
+    if len(translation) > MYMEMORY_MAX_TRANSLATION_CHARS:
+        raise TranslationUpstreamError(_TOO_LONG_MESSAGE)
+    return translation
 
 
 def _request_chunk(

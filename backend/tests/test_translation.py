@@ -9,6 +9,7 @@ from dataclasses import replace
 import httpx
 import pytest
 from app import translation_api
+from app.mymemory_service import MYMEMORY_MAX_TRANSLATION_CHARS
 from app.translation_service import is_word_selection
 from app.translation_service import translate_selection as real_translate
 from fastapi.testclient import TestClient
@@ -1313,6 +1314,43 @@ def test_mymemory_long_english_text_joined_in_order(
     )
 
 
+def test_mymemory_break_point_keeps_decimals_domains_and_versions_whole() -> None:
+    """半角点号只在后接空白或结尾才算句末，不在小数、域名、版本号中间断开。"""
+
+    from app.mymemory_service import split_mymemory_chunks
+
+    text = (
+        "The quick brown fox jumps over the lazy dog and keeps running far away "
+        "while the value of pi is 3.14159 and the site is example.com plus the "
+        "runtime Node.js and version v2.7.18 in the document. "
+    ) * 4
+    chunks = split_mymemory_chunks(text)
+    assert len(chunks) > 1
+    # 各段拼接后等于原文。
+    assert "".join(chunks) == text
+    assert all(len(chunk.encode("utf-8")) <= 500 for chunk in chunks)
+    # 切点规则：前一段以空白结尾，或以「后接空白的句末点号」结尾；
+    # 3.14159 / example.com / Node.js / v2.7.18 中的点号不允许成为切点。
+    for current, following in zip(chunks, chunks[1:], strict=False):
+        if current.endswith("."):
+            assert following.startswith((" ", "\n"))
+        else:
+            assert current.endswith(" ")
+    # 关键内容完整保留在某一段中。
+    assert any("3.14159" in chunk for chunk in chunks)
+    assert any("example.com" in chunk for chunk in chunks)
+    assert any("Node.js" in chunk for chunk in chunks)
+    assert any("v2.7.18" in chunk for chunk in chunks)
+
+    # 切点正好落在 450 字节边界、边界字符是点号时，同样查看下一个字符。
+    head = "a" * (450 - len(" 3.14159"))
+    edge = f"{head} 3.14159 tail"
+    edge_chunks = split_mymemory_chunks(edge)
+    assert "".join(edge_chunks) == edge
+    assert all(len(chunk.encode("utf-8")) <= 500 for chunk in edge_chunks)
+    assert any("3.14159" in chunk for chunk in edge_chunks)
+
+
 def test_mymemory_string_response_status(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -1499,6 +1537,50 @@ def test_mymemory_requires_authentication(client: TestClient) -> None:
     assert client.post(MYMEMORY_TEST_PATH, json={"email": None}).status_code == 401
 
 
+def test_mymemory_long_translation_keeps_tail_beyond_5000_chars(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2000 字中文分段译成英文后超过 5000 字符，末段译文完整保留不截断。"""
+
+    use_mymemory_channels(client)
+    text = ("今天天气很好，我们出门散步，路上看到了很多花。" * 200)[:2000]
+    captured: list[dict[str, str]] = []
+    # 每段返回接近真实长度的英文（约 575 字符），总长远超 5000 且低于上限。
+    segment = (
+        "The weather was lovely today, so we went out for a walk and saw "
+        "many beautiful flowers along the way, which made everyone feel "
+        "extremely happy and relaxed throughout the whole afternoon. "
+    )
+    counter = {"index": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append({k: v for k, v in request.url.params.items()})
+        counter["index"] += 1
+        return mymemory_ok(f"{segment * 3}TAIL-{counter['index']}.")
+
+    patch_http(monkeypatch, handler)
+    response = client.post("/api/v1/translate", json={"text": text})
+    assert response.status_code == 200, response.text
+    translation = response.json()["translation"]
+    assert len(captured) > 1
+    assert len(translation) > 5_000
+    assert len(translation) < MYMEMORY_MAX_TRANSLATION_CHARS
+    # 最后一段的译文完整出现在末尾，没有被 5000 字符上限截断。
+    assert translation.endswith(f"TAIL-{len(captured)}.")
+
+
+def test_mymemory_translation_over_limit_returns_502(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """译文超过合理长度上限时报错，而不是返回半截译文。"""
+
+    use_mymemory_channels(client)
+    patch_http(monkeypatch, lambda request: mymemory_ok("word " * 5_000))
+    response = client.post("/api/v1/translate", json={"text": "hello"})
+    assert response.status_code == 502
+    assert "长度" in response.json()["detail"]
 def test_mymemory_upstream_failure_returns_502(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
