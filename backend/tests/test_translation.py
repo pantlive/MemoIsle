@@ -369,7 +369,7 @@ def use_openai_channels(client: TestClient) -> None:
 
 
 def test_openai_setting_hides_key_and_keeps_saved_key(client: TestClient) -> None:
-    """密钥只返回掩码；空密钥保留原密钥，换服务时必须重填。"""
+    """密钥只返回掩码；同源留空保留原密钥，更换服务地址且留空时清空密钥。"""
 
     default = client.get(OPENAI_PATH).json()
     assert default["has_api_key"] is False
@@ -398,8 +398,24 @@ def test_openai_setting_hides_key_and_keeps_saved_key(client: TestClient) -> Non
             "model": "other-model",
         },
     )
-    assert moved.status_code == 400
-    assert "API Key" in moved.json()["detail"]
+    assert moved.status_code == 200, moved.text
+    # 旧密钥不会留给新的服务地址。
+    assert moved.json()["has_api_key"] is False
+    assert moved.json()["key_hint"] == ""
+
+    cleared = configure_openai(client, base_url="https://elsewhere.example/v1")
+    assert cleared["has_api_key"] is True
+    explicit = client.put(
+        OPENAI_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://elsewhere.example/v1",
+            "model": "other-model",
+            "clear_api_key": True,
+        },
+    )
+    assert explicit.status_code == 200, explicit.text
+    assert explicit.json()["has_api_key"] is False
 
 
 def test_openai_base_url_hash_and_validation(client: TestClient) -> None:
@@ -642,10 +658,17 @@ def test_openai_list_models(
     assert str(seen[-1].url) == "https://translate.example/v1/models"
     assert seen[-1].headers["Authorization"] == "Bearer openai-translation-key"
 
-    # 已保存的密钥不会发给另一个服务。
+    # 已保存的密钥不会发给另一个服务：换源留空按免鉴权请求。
     other = client.post(path, json={"base_url": "https://other.example/v1"})
-    assert other.status_code == 400
+    assert other.status_code == 200, other.text
+    assert str(seen[-1].url) == "https://other.example/v1/models"
+    assert "Authorization" not in seen[-1].headers
+
+    # 同源勾选清除后也不再携带已保存的密钥。
+    cleared = client.post(path, json={"clear_api_key": True})
+    assert cleared.status_code == 200, cleared.text
     assert str(seen[-1].url) == "https://translate.example/v1/models"
+    assert "Authorization" not in seen[-1].headers
 
 
 def test_openai_list_models_upstream_error(
@@ -719,11 +742,11 @@ def test_openai_test_connection_does_not_save(
     assert client.get(OPENAI_PATH).json() == before
 
 
-def test_openai_test_uses_saved_key_and_rejects_new_service(
+def test_openai_test_uses_saved_key_and_drops_it_for_new_service(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """密钥留空时使用已保存的密钥；更换服务且未填密钥时拒绝，且不发请求。"""
+    """密钥留空时同源使用已保存的密钥；更换服务且未填密钥时不带密钥请求。"""
 
     configure_openai(client)
     requests_seen: list[httpx.Request] = []
@@ -756,13 +779,27 @@ def test_openai_test_uses_saved_key_and_rejects_new_service(
             "model": "translate-test",
         },
     )
-    assert other_service.status_code == 400
-    assert "API Key" in other_service.json()["detail"]
-    assert len(requests_seen) == 1
+    assert other_service.status_code == 200, other_service.text
+    assert len(requests_seen) == 2
+    assert "Authorization" not in requests_seen[1].headers
+    assert str(requests_seen[1].url) == "https://other.example/v1/chat/completions"
+
+    cleared = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "model": "translate-test",
+            "clear_api_key": True,
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert len(requests_seen) == 3
+    assert "Authorization" not in requests_seen[2].headers
 
 
-def test_openai_test_requires_address_key_and_model(client: TestClient) -> None:
-    """缺少地址、密钥或模型时分别返回 400。"""
+def test_openai_test_requires_address_and_model(client: TestClient) -> None:
+    """缺少地址或模型时返回 400；密钥可为空。"""
 
     missing_address = client.post(
         TEST_PATH,
@@ -770,17 +807,6 @@ def test_openai_test_requires_address_key_and_model(client: TestClient) -> None:
     )
     assert missing_address.status_code == 400
     assert "接口地址" in missing_address.json()["detail"]
-
-    missing_key = client.post(
-        TEST_PATH,
-        json={
-            "api_mode": "chat",
-            "base_url": "https://translate.example/v1",
-            "model": "draft-model",
-        },
-    )
-    assert missing_key.status_code == 400
-    assert "API Key" in missing_key.json()["detail"]
 
     missing_model = client.post(
         TEST_PATH,
@@ -909,3 +935,85 @@ def test_openai_test_upstream_errors(
     empty = client.post(TEST_PATH, json=request_body)
     assert empty.status_code == 502
     assert "draft-key" not in empty.text
+
+
+def test_openai_without_api_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """免鉴权的 OpenAI 兼容服务：不填密钥即可保存、获取模型、测试和翻译。"""
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "local-model"}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "译文"}}]},
+        )
+
+    patch_models_http(monkeypatch, handler)
+    patch_test_http(monkeypatch, handler)
+    patch_http(monkeypatch, handler)
+
+    draft = {
+        "api_mode": "chat",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "local-model",
+    }
+    models = client.post(
+        f"{OPENAI_PATH}/models", json={"base_url": draft["base_url"]}
+    )
+    assert models.status_code == 200, models.text
+    assert models.json() == {"models": ["local-model"]}
+    assert "Authorization" not in seen[-1].headers
+
+    tested = client.post(TEST_PATH, json=draft)
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["translation"] == "译文"
+    assert "Authorization" not in seen[-1].headers
+
+    saved = client.put(OPENAI_PATH, json=draft)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["has_api_key"] is False
+    use_openai_channels(client)
+    response = client.post("/api/v1/translate", json={"text": "Hello there."})
+    assert response.status_code == 200, response.text
+    assert response.json()["translation"] == "译文"
+    for request in seen:
+        assert "Authorization" not in request.headers
+        # 有请求体的 POST 带 JSON 头；GET /models 没有请求体，不需要。
+        if request.method == "POST":
+            assert request.headers["Content-Type"] == "application/json"
+
+
+def test_openai_without_api_key_upstream_401(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """免鉴权请求被上游拒绝时仍返回 502。"""
+
+    patch_test_http(
+        monkeypatch,
+        lambda request: httpx.Response(401, json={"error": {"message": "denied"}}),
+    )
+    response = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "model": "draft-model",
+        },
+    )
+    assert response.status_code == 502
+
+    patch_models_http(
+        monkeypatch,
+        lambda request: httpx.Response(401, json={"error": {"message": "denied"}}),
+    )
+    models = client.post(
+        f"{OPENAI_PATH}/models", json={"base_url": "https://translate.example/v1"}
+    )
+    assert models.status_code == 502

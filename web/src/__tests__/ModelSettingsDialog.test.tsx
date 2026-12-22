@@ -478,6 +478,141 @@ describe("ModelSettingsDialog 划词翻译", () => {
     expect(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!.value).toBe("draft-key");
     expect(saveTranslationOpenAISetting).not.toHaveBeenCalled();
   });
+
+  it("未保存密钥时提示可留空，空密钥可直接获取模型、测试连接和保存", async () => {
+    vi.mocked(listTranslationOpenAIModels).mockResolvedValue(["local-model"]);
+    vi.mocked(testTranslationOpenAIConnection).mockResolvedValue({
+      model: "local-model",
+      endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+      translation: "译文",
+      message: "连接成功，翻译服务可用",
+    });
+    vi.mocked(saveTranslationOpenAISetting).mockImplementation(async (payload) => ({
+      ...emptyOpenAI,
+      api_mode: payload.api_mode,
+      base_url: payload.base_url,
+      model: payload.model,
+      text_prompt: payload.text_prompt,
+    }));
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    const keyInput = form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!;
+    expect(keyInput.placeholder).toContain("留空");
+    // 未保存密钥时不显示「清除已保存密钥」。
+    expect(form.querySelector('input[aria-label="清除已保存密钥"]')).toBeNull();
+    await act(async () => {
+      setValue(
+        form.querySelector<HTMLInputElement>('input[aria-label="接口"]')!,
+        "http://127.0.0.1:11434/v1",
+      );
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="模型"]')!, "local-model");
+    });
+    const fetchButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "获取模型")!;
+    await act(async () => fetchButton.click());
+    await flush();
+    expect(listTranslationOpenAIModels).toHaveBeenCalledWith({
+      base_url: "http://127.0.0.1:11434/v1",
+    });
+    const options = Array.from(
+      form.querySelectorAll<HTMLOptionElement>("#translation-openai-models option"),
+    ).map((option) => option.value);
+    expect(options).toEqual(["local-model"]);
+    const testButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "测试连接")!;
+    await act(async () => testButton.click());
+    await flush();
+    expect(testTranslationOpenAIConnection).toHaveBeenCalledWith({
+      api_mode: "chat",
+      base_url: "http://127.0.0.1:11434/v1",
+      model: "local-model",
+      text_prompt: null,
+    });
+    expect(container.textContent).toContain("连接成功");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(saveTranslationOpenAISetting).toHaveBeenCalledWith({
+      api_mode: "chat",
+      base_url: "http://127.0.0.1:11434/v1",
+      model: "local-model",
+      text_prompt: null,
+    });
+    expect(container.textContent).toContain("OpenAI 兼容服务已保存。");
+  });
+
+  it("已保存密钥时可勾选清除，保存和获取模型都不携带旧密钥", async () => {
+    vi.mocked(getTranslationOpenAISetting).mockResolvedValue({
+      ...emptyOpenAI,
+      base_url: "https://translate.example/v1",
+      model: "old-model",
+      has_api_key: true,
+      key_hint: "••••abcd",
+    });
+    vi.mocked(listTranslationOpenAIModels).mockResolvedValue(["model-a"]);
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    const clearBox = form.querySelector<HTMLInputElement>(
+      'input[aria-label="清除已保存密钥"]',
+    )!;
+    expect(clearBox).not.toBeNull();
+    expect(clearBox.checked).toBe(false);
+    await act(async () => {
+      clearBox.click();
+    });
+    expect(clearBox.checked).toBe(true);
+    expect(container.textContent).toContain("不使用已保存的密钥");
+    const fetchButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "获取模型")!;
+    await act(async () => fetchButton.click());
+    await flush();
+    expect(listTranslationOpenAIModels).toHaveBeenCalledWith({
+      base_url: "https://translate.example/v1",
+      clear_api_key: true,
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(saveTranslationOpenAISetting).toHaveBeenCalledWith({
+      api_mode: "chat",
+      base_url: "https://translate.example/v1",
+      model: "old-model",
+      text_prompt: null,
+      clear_api_key: true,
+    });
+  });
+
+  it("输入新密钥后清除勾选自动复位", async () => {
+    vi.mocked(getTranslationOpenAISetting).mockResolvedValue({
+      ...emptyOpenAI,
+      base_url: "https://translate.example/v1",
+      has_api_key: true,
+      key_hint: "••••abcd",
+    });
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    const clearBox = form.querySelector<HTMLInputElement>(
+      'input[aria-label="清除已保存密钥"]',
+    )!;
+    await act(async () => {
+      clearBox.click();
+    });
+    expect(clearBox.checked).toBe(true);
+    await act(async () => {
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!, "new-key");
+    });
+    expect(
+      form.querySelector<HTMLInputElement>('input[aria-label="清除已保存密钥"]')!.checked,
+    ).toBe(false);
+  });
 });
 
 describe("previewOpenAIEndpoint", () => {
