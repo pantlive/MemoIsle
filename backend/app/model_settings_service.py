@@ -83,7 +83,7 @@ def describe_model_http_error(error: httpx.HTTPStatusError) -> str:
         return "模型名称不受该服务支持，请对照服务商的模型列表修改"
     if status == 400:
         return "模型服务拒绝请求，请检查模型名称、请求地址和接口格式"
-    return "模型服务请求失败，请检查模型名称和服务状态"
+    return f"模型服务请求失败（HTTP {status}），请检查模型名称和服务状态"
 
 
 def _message_text(content: object) -> str:

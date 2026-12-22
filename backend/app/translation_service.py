@@ -64,6 +64,9 @@ OPENAI_UNAVAILABLE_MESSAGE = (
 )
 OPENAI_PROVIDER = "openai"
 OPENAI_TIMEOUT_SECONDS = 30.0
+# 部分公开网关会拦截 HTTP 库的默认 User-Agent（python-httpx），返回 412 拦截页；
+# 每次请求带上产品标识即可正常访问。不要伪装成浏览器。
+PRODUCT_USER_AGENT = "MemoIsle/0.1"
 _INVALID_RESPONSE = "连接失败或响应无效，请检查模型名称和服务状态"
 
 
@@ -313,7 +316,10 @@ def _post_json(
     ``api_key`` 为空表示服务免鉴权，此时不发送 ``Authorization`` 头。
     """
 
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": PRODUCT_USER_AGENT,
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     try:
@@ -622,9 +628,12 @@ def list_openai_models(
         trust_env=settings.word_dictionary_trust_env,
     )
     try:
+        headers: dict[str, str] = {"User-Agent": PRODUCT_USER_AGENT}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
         response = http_client.get(
             openai_models_endpoint(base_url),
-            headers={"Authorization": f"Bearer {key}"} if key else {},
+            headers=headers,
             timeout=OPENAI_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
