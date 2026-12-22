@@ -26,6 +26,9 @@ from app.resource_classification_quality import completion_content
 from app.schemas import (
     TextTranslationProvider,
     TranslateResponse,
+    TranslationMyMemoryRead,
+    TranslationMyMemoryTestResult,
+    TranslationMyMemoryUpdate,
     TranslationOpenAIModels,
     TranslationOpenAIModelsRequest,
     TranslationOpenAIRead,
@@ -178,6 +181,16 @@ def _translate_word(
 ) -> TranslateResponse:
     """单词走有道词典或模型词典提示词。"""
 
+    if provider == WordTranslationProvider.MYMEMORY:
+        translation = _translate_via_mymemory(session, user_id, text, client)
+        return TranslateResponse(
+            mode="word",
+            source_text=text,
+            translation=translation[:5_000],
+            phonetic=None,
+            senses=[],
+            provider=provider.value,
+        )
     if provider == WordTranslationProvider.YOUDAO:
         try:
             entry = lookup_word_preview(text, settings, client=client)
@@ -209,6 +222,16 @@ def _translate_text(
 ) -> TranslateResponse:
     """句子：中文译成英文，其他语言译成中文。"""
 
+    if provider == TextTranslationProvider.MYMEMORY:
+        translation = _translate_via_mymemory(session, user_id, text, client)
+        return TranslateResponse(
+            mode="text",
+            source_text=text,
+            translation=translation[:5_000],
+            phonetic=None,
+            senses=[],
+            provider=provider.value,
+        )
     target = "英文" if _CJK.search(text) else "简体中文"
     system_prompt = TEXT_SYSTEM_PROMPT
     if provider == TextTranslationProvider.OPENAI:
@@ -237,6 +260,24 @@ def _translate_text(
         phonetic=None,
         senses=[],
         provider=provider.value,
+    )
+
+
+def _translate_via_mymemory(
+    session: Session,
+    user_id: str,
+    text: str,
+    client: httpx.Client,
+) -> str:
+    """按账号邮箱请求 MyMemory；局部导入避免与 mymemory_service 循环导入。"""
+
+    from app.mymemory_service import translate_mymemory
+
+    saved = session.get(TranslationSetting, user_id)
+    return translate_mymemory(
+        text,
+        saved.mymemory_email if saved else None,
+        client,
     )
 
 
@@ -724,6 +765,81 @@ def verify_openai_connection(
         endpoint=endpoint,
         translation=translation[:5_000],
         message="连接成功，翻译服务可用",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 划词翻译专用的 MyMemory 免密钥渠道
+# ---------------------------------------------------------------------------
+
+
+def read_mymemory_setting(
+    session: Session,
+    user_id: str,
+) -> TranslationMyMemoryRead:
+    """读取 MyMemory 渠道的邮箱；尚未保存时返回空。"""
+
+    saved = session.get(TranslationSetting, user_id)
+    return TranslationMyMemoryRead(email=saved.mymemory_email if saved else None)
+
+
+def save_mymemory_setting(
+    session: Session,
+    user_id: str,
+    settings: Settings,
+    payload: TranslationMyMemoryUpdate,
+) -> TranslationMyMemoryRead:
+    """保存 MyMemory 渠道邮箱，立即生效；留空按匿名方式请求。"""
+
+    if settings.auth_dev_mode and user_id == settings.local_user_id:
+        if session.get(User, user_id) is None:
+            session.add(User(id=user_id, display_name="本地开发用户"))
+            session.flush()
+    saved = session.get(TranslationSetting, user_id)
+    if saved is None:
+        saved = TranslationSetting(
+            user_id=user_id,
+            word_provider=WordTranslationProvider.YOUDAO.value,
+            text_provider=TextTranslationProvider.DEEPSEEK.value,
+        )
+        session.add(saved)
+    saved.mymemory_email = payload.email
+    saved.updated_at = utc_now()
+    session.commit()
+    return read_mymemory_setting(session, user_id)
+
+
+def verify_mymemory_connection(
+    settings: Settings,
+    payload: TranslationMyMemoryUpdate,
+    client: httpx.Client | None = None,
+) -> TranslationMyMemoryTestResult:
+    """按表单邮箱测试 MyMemory 连接；不保存修改，与正式翻译共用请求函数。"""
+
+    from app.mymemory_service import (
+        MYMEMORY_TEST_TEXT,
+        MYMEMORY_TOTAL_TIMEOUT_SECONDS,
+        translate_mymemory,
+    )
+
+    owned = client is None
+    http_client = client or httpx.Client(
+        timeout=MYMEMORY_TOTAL_TIMEOUT_SECONDS,
+        follow_redirects=True,
+        trust_env=settings.word_dictionary_trust_env,
+    )
+    try:
+        translation = translate_mymemory(
+            MYMEMORY_TEST_TEXT,
+            payload.email,
+            http_client,
+        )
+    finally:
+        if owned:
+            http_client.close()
+    return TranslationMyMemoryTestResult(
+        translation=translation[:5_000],
+        message="连接成功，MyMemory 翻译服务可用",
     )
 
 

@@ -1099,3 +1099,423 @@ def test_openai_without_api_key_upstream_401(
         f"{OPENAI_PATH}/models", json={"base_url": "https://translate.example/v1"}
     )
     assert models.status_code == 502
+
+
+# ---------------------------------------------------------------------------
+# MyMemory 免密钥渠道
+# ---------------------------------------------------------------------------
+
+MYMEMORY_ENDPOINT = "https://api.mymemory.translated.net/get"
+MYMEMORY_PATH = "/api/v1/translation-settings/mymemory"
+MYMEMORY_TEST_PATH = f"{MYMEMORY_PATH}/test"
+
+
+def mymemory_ok(text: str, status: object = 200) -> httpx.Response:
+    """构造 MyMemory 成功响应；状态码兼容数字和字符串。"""
+
+    return httpx.Response(
+        200,
+        json={
+            "responseData": {"translatedText": text, "match": 0.9},
+            "responseStatus": status,
+        },
+    )
+
+
+def capture_chunks(
+    captured: list[dict[str, str]],
+    translations: list[str],
+) -> Callable[[httpx.Request], httpx.Response]:
+    """记录每段请求参数，并按顺序返回构造好的译文。"""
+
+    counter = {"index": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = {key: value for key, value in request.url.params.items()}
+        captured.append(params)
+        text = translations[min(counter["index"], len(translations) - 1)]
+        counter["index"] += 1
+        return mymemory_ok(text)
+
+    return handler
+
+
+def patch_mymemory_test_http(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    """把测试连接请求的 HTTP 客户端换成 MockTransport。"""
+
+    from app.translation_service import verify_mymemory_connection as real_verify
+
+    def wrapped(settings, payload, client=None):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+            return real_verify(settings, payload, client=http)
+
+    monkeypatch.setattr(translation_api, "verify_mymemory_connection", wrapped)
+
+
+def use_mymemory_channels(client: TestClient) -> None:
+    """单词和句子都切到 MyMemory 渠道。"""
+
+    client.put(
+        "/api/v1/translation-settings",
+        json={"word_provider": "mymemory", "text_provider": "mymemory"},
+    ).raise_for_status()
+
+
+def test_mymemory_word_and_sentence_translation(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MyMemory 渠道免 Key 可用；单词保持 word 模式且无音标和释义。"""
+
+    use_mymemory_channels(client)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert str(request.url).startswith(MYMEMORY_ENDPOINT)
+        assert request.headers["User-Agent"] == "MemoIsle/0.1"
+        params = request.url.params
+        assert params["langpair"] == "en|zh-CN"
+        assert "de" not in params
+        if "q=hello" in str(request.url):
+            return mymemory_ok("你好")
+        return mymemory_ok("这是一个连接测试")
+
+    patch_http(monkeypatch, handler)
+    word = client.post("/api/v1/translate", json={"text": "hello"})
+    assert word.status_code == 200, word.text
+    payload = word.json()
+    assert payload["mode"] == "word"
+    assert payload["provider"] == "mymemory"
+    assert payload["translation"] == "你好"
+    assert payload["phonetic"] is None
+    assert payload["senses"] == []
+
+    sentence = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert sentence.status_code == 200, sentence.text
+    payload = sentence.json()
+    assert payload["mode"] == "text"
+    assert payload["provider"] == "mymemory"
+    assert payload["translation"] == "这是一个连接测试"
+
+
+def test_mymemory_language_directions(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """含假名按日译中，其余含汉字按中译英，其他英译中。"""
+
+    use_mymemory_channels(client)
+    pairs: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        pairs.append(request.url.params["langpair"])
+        if request.url.params["langpair"] == "zh-CN|en":
+            return mymemory_ok("Hello")
+        return mymemory_ok("你好")
+
+    patch_http(monkeypatch, handler)
+    client.post("/api/v1/translate", json={"text": "こんにちは、今日はいい天気です。"})
+    client.post("/api/v1/translate", json={"text": "今天天气很好。"})
+    client.post("/api/v1/translate", json={"text": "This is a longer sentence."})
+    assert pairs == ["ja|zh-CN", "zh-CN|en", "en|zh-CN"]
+
+
+def test_mymemory_email_sent_only_when_saved(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """保存邮箱后请求带 de，清空后不再携带。"""
+
+    use_mymemory_channels(client)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return mymemory_ok("你好")
+
+    patch_http(monkeypatch, handler)
+    client.post("/api/v1/translate", json={"text": "This is a longer sentence."})
+    assert "de" not in seen[-1].url.params
+
+    client.put(
+        MYMEMORY_PATH,
+        json={"email": "  User@Example.COM  "},
+    ).raise_for_status()
+    client.post("/api/v1/translate", json={"text": "This is a longer sentence."})
+    assert seen[-1].url.params["de"] == "user@example.com"
+
+    client.put(MYMEMORY_PATH, json={"email": None}).raise_for_status()
+    client.post("/api/v1/translate", json={"text": "This is a longer sentence."})
+    assert "de" not in seen[-1].url.params
+
+
+def test_mymemory_long_chinese_text_chunked_in_order(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """长中文按字节分段，每段不超过 500 字节且顺序拼接。"""
+
+    use_mymemory_channels(client)
+    text = ("今天天气很好，我们出门散步。" * 100)[:2000]
+    captured: list[dict[str, str]] = []
+    handler = capture_chunks(
+        captured,
+        [f"part-{index}" for index in range(50)],
+    )
+    patch_http(monkeypatch, handler)
+    response = client.post("/api/v1/translate", json={"text": text})
+    assert response.status_code == 200, response.text
+    assert len(captured) > 1
+    # 官方限制单次 500 字节；切段后每段不超过官方上限。
+    assert all(len(params["q"].encode("utf-8")) <= 500 for params in captured)
+    # 中文源按 zh-CN|en 译成英文。
+    assert all(params["langpair"] == "zh-CN|en" for params in captured)
+    assert "".join(params["q"] for params in captured) == text
+    # 译成英文的各段按原文顺序用空格拼接。
+    assert response.json()["translation"] == " ".join(
+        f"part-{index}" for index in range(len(captured))
+    )
+
+
+def test_mymemory_long_english_text_joined_in_order(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """长英文在空格处断开，译成中文的各段按原文顺序直接拼接。"""
+
+    use_mymemory_channels(client)
+    text = "The quick brown fox jumps over the lazy dog. " * 12
+    captured: list[dict[str, str]] = []
+    handler = capture_chunks(
+        captured,
+        [f"第{index}段" for index in range(50)],
+    )
+    patch_http(monkeypatch, handler)
+    response = client.post("/api/v1/translate", json={"text": text.strip()})
+    assert response.status_code == 200, response.text
+    assert all(len(params["q"].encode("utf-8")) <= 500 for params in captured)
+    # 英文源按 en|zh-CN 译成中文。
+    assert all(params["langpair"] == "en|zh-CN" for params in captured)
+    # 每段都在空格或句末标点处断开，不出现半个单词。
+    assert all(
+        params["q"].endswith((".", " ")) or params["q"].rstrip().endswith(".")
+        for params in captured[:-1]
+    )
+    assert response.json()["translation"] == "".join(
+        f"第{index}段" for index in range(len(captured))
+    )
+
+
+def test_mymemory_string_response_status(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """responseStatus 为字符串时同样解析；非 200 视为失败。"""
+
+    use_mymemory_channels(client)
+    patch_http(monkeypatch, lambda request: mymemory_ok("你好", status="200"))
+    ok = client.post("/api/v1/translate", json={"text": "This is a longer sentence."})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["translation"] == "你好"
+
+    patch_http(monkeypatch, lambda request: mymemory_ok("你好", status="403"))
+    denied = client.post(
+        "/api/v1/translate",
+        json={"text": "This is a longer sentence."},
+    )
+    assert denied.status_code == 502
+
+
+def test_mymemory_quota_signals_show_quota_message(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP 429、正文状态 429 和 MYMEMORY WARNING 译文都提示额度用完。"""
+
+    use_mymemory_channels(client)
+    text = {"text": "This is a longer sentence."}
+
+    patch_http(monkeypatch, lambda request: httpx.Response(429, json={}))
+    http_quota = client.post("/api/v1/translate", json=text)
+    assert http_quota.status_code == 502
+    assert "额度" in http_quota.json()["detail"]
+    assert "邮箱" in http_quota.json()["detail"]
+
+    patch_http(monkeypatch, lambda request: mymemory_ok("你好", status=429))
+    body_quota = client.post("/api/v1/translate", json=text)
+    assert body_quota.status_code == 502
+    assert "额度" in body_quota.json()["detail"]
+
+    patch_http(
+        monkeypatch,
+        lambda request: mymemory_ok(
+            "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE QUOTA FOR TODAY",
+        ),
+    )
+    warning = client.post("/api/v1/translate", json=text)
+    assert warning.status_code == 502
+    detail = warning.json()["detail"]
+    assert "额度" in detail
+    # 上游警告内容不透传给前端。
+    assert "MYMEMORY" not in detail
+
+
+def test_mymemory_timeout_and_empty_translation(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """超时和空译文都映射为 502。"""
+
+    use_mymemory_channels(client)
+    text = {"text": "This is a longer sentence."}
+
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.TimeoutException("slow", request=request)
+
+    patch_http(monkeypatch, timeout)
+    timed_out = client.post("/api/v1/translate", json=text)
+    assert timed_out.status_code == 502
+    assert "超时" in timed_out.json()["detail"]
+
+    patch_http(monkeypatch, lambda request: mymemory_ok("   "))
+    empty = client.post("/api/v1/translate", json=text)
+    assert empty.status_code == 502
+    assert "无效" in empty.json()["detail"]
+
+    patch_http(monkeypatch, lambda request: mymemory_ok("&quot;你好&quot;&#39;s"))
+    escaped = client.post("/api/v1/translate", json=text)
+    assert escaped.status_code == 200, escaped.text
+    assert escaped.json()["translation"] == "\"你好\"'s"
+
+
+def test_mymemory_errors_hide_email_and_source(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上游失败时错误提示不包含邮箱、原文或完整请求地址。"""
+
+    use_mymemory_channels(client)
+    client.put(MYMEMORY_PATH, json={"email": "user@example.com"}).raise_for_status()
+    secret_source = "The hidden quotation is private-secret-text"
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "upstream exploded"})
+
+    patch_http(monkeypatch, broken)
+    response = client.post("/api/v1/translate", json={"text": secret_source})
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "user@example.com" not in detail
+    assert "private-secret-text" not in detail
+    assert MYMEMORY_ENDPOINT not in detail
+    assert "upstream exploded" not in detail
+
+
+def test_mymemory_setting_save_read_and_validation(client: TestClient) -> None:
+    """邮箱去空白转小写，空值转 None，非法格式被拒绝。"""
+
+    assert client.get(MYMEMORY_PATH).json() == {"email": None}
+
+    saved = client.put(MYMEMORY_PATH, json={"email": "  User@Example.COM  "})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"email": "user@example.com"}
+    assert client.get(MYMEMORY_PATH).json() == {"email": "user@example.com"}
+
+    cleared = client.put(MYMEMORY_PATH, json={"email": "   "})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"email": None}
+
+    for bad in [
+        "plain-address",
+        "@example.com",
+        "user@",
+        "user@example",
+        "a b@example.com",
+    ]:
+        invalid = client.put(MYMEMORY_PATH, json={"email": bad})
+        assert invalid.status_code == 422, bad
+
+    # 保存邮箱会建行，渠道设置互不影响。
+    client.put(MYMEMORY_PATH, json={"email": "user@example.com"}).raise_for_status()
+    client.put(
+        "/api/v1/translation-settings",
+        json={"word_provider": "openai", "text_provider": "jev"},
+    ).raise_for_status()
+    assert client.get("/api/v1/translation-settings").json() == {
+        "word_provider": "openai",
+        "text_provider": "jev",
+    }
+    assert client.get(MYMEMORY_PATH).json() == {"email": "user@example.com"}
+
+
+def test_mymemory_test_connection_uses_form_email_without_save(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """测试连接使用表单邮箱，不写库；读回的配置保持不变。"""
+
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        assert request.url.params["q"] == "This is a connection test."
+        return mymemory_ok("这是一个连接测试")
+
+    patch_mymemory_test_http(monkeypatch, handler)
+    before = client.get(MYMEMORY_PATH).json()
+    response = client.post(MYMEMORY_TEST_PATH, json={"email": "draft@example.com"})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["translation"] == "这是一个连接测试"
+    assert "连接成功" in payload["message"]
+    assert captured[0].url.params["de"] == "draft@example.com"
+    # 测试不保存邮箱，正式翻译仍按匿名方式请求。
+    assert client.get(MYMEMORY_PATH).json() == before
+
+    patch_mymemory_test_http(monkeypatch, lambda request: httpx.Response(429, json={}))
+    quota = client.post(MYMEMORY_TEST_PATH, json={"email": "draft@example.com"})
+    assert quota.status_code == 502
+    assert "额度" in quota.json()["detail"]
+    assert "draft@example.com" not in quota.json()["detail"]
+    assert client.get(MYMEMORY_PATH).json() == before
+
+
+def test_mymemory_requires_authentication(client: TestClient) -> None:
+    """正常模式下匿名请求不能读取、保存或测试 MyMemory 配置。"""
+
+    client.app.state.settings = replace(
+        client.app.state.settings,
+        auth_dev_mode=False,
+    )
+    assert client.get(MYMEMORY_PATH).status_code == 401
+    assert client.put(MYMEMORY_PATH, json={"email": None}).status_code == 401
+    assert client.post(MYMEMORY_TEST_PATH, json={"email": None}).status_code == 401
+
+
+def test_mymemory_upstream_failure_returns_502(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """任一段失败整体失败，不返回半截译文。"""
+
+    use_mymemory_channels(client)
+    text = "今天天气很好，我们出门散步。" * 40
+    state = {"calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["calls"] += 1
+        if state["calls"] == 2:
+            return httpx.Response(500, text="broken")
+        return mymemory_ok(f"第{state['calls']}段")
+
+    patch_http(monkeypatch, handler)
+    response = client.post("/api/v1/translate", json={"text": text})
+    assert response.status_code == 502
+    assert state["calls"] >= 2

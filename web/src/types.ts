@@ -821,12 +821,22 @@ export interface ModelConnectionResult {
   message: string;
 }
 
-export type WordTranslationProvider = "youdao" | "deepseek" | "jev" | "openai";
-export type TextTranslationProvider = "deepseek" | "jev" | "openai";
+export type WordTranslationProvider = "youdao" | "deepseek" | "jev" | "openai" | "mymemory";
+export type TextTranslationProvider = "deepseek" | "jev" | "openai" | "mymemory";
 
 export interface TranslationSetting {
   word_provider: WordTranslationProvider;
   text_provider: TextTranslationProvider;
+}
+
+/** MyMemory 免密钥翻译渠道；邮箱选填，会随翻译请求发给上游。 */
+export interface TranslationMyMemorySetting {
+  email: string | null;
+}
+
+export interface TranslationMyMemoryTestResult {
+  translation: string;
+  message: string;
 }
 
 export type OpenAIApiMode = "chat" | "responses";

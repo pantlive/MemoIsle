@@ -657,3 +657,57 @@ def test_translation_openai_columns_upgrade_and_downgrade(tmp_path: Path) -> Non
         assert _schema_differences(database) == []
     finally:
         database.dispose()
+
+
+def test_translation_mymemory_column_upgrade_and_downgrade(tmp_path: Path) -> None:
+    """0008 为翻译设置增加 MyMemory 邮箱列，降级保留渠道和 OpenAI 配置。"""
+
+    database_path = tmp_path / "data.db"
+    database = Database(_url(database_path))
+
+    def existing() -> set[str]:
+        with sqlite3.connect(database_path) as connection:
+            return {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(translation_setting)",
+                )
+            }
+
+    def saved_row() -> tuple[str, str, str | None]:
+        with sqlite3.connect(database_path) as connection:
+            row = connection.execute(
+                "SELECT word_provider, text_provider, openai_model "
+                "FROM translation_setting WHERE user_id = 'u-keep'",
+            ).fetchone()
+        assert row is not None
+        return row
+
+    try:
+        database.create_schema()
+        assert _revision(database_path) == head_revision()
+        assert "mymemory_email" in existing()
+        with sqlite3.connect(database_path) as connection:
+            connection.execute(
+                "INSERT INTO translation_setting (user_id, word_provider, "
+                "text_provider, openai_base_url, openai_model, mymemory_email, "
+                "updated_at) VALUES ('u-keep', 'mymemory', 'mymemory', "
+                "'https://translate.example/v1', 'keep-model', "
+                "'keep@example.com', '2026-12-01T00:00:00Z')",
+            )
+            connection.commit()
+
+        with database.engine.begin() as connection:
+            command.downgrade(build_config(connection), "0007")
+        assert _revision(database_path) == "0007"
+        assert "mymemory_email" not in existing()
+        # 渠道选择和 OpenAI 兼容服务配置都保留。
+        assert saved_row() == ("mymemory", "mymemory", "keep-model")
+
+        upgrade_database(database.engine)
+        assert _revision(database_path) == head_revision()
+        assert "mymemory_email" in existing()
+        assert saved_row() == ("mymemory", "mymemory", "keep-model")
+        assert _schema_differences(database) == []
+    finally:
+        database.dispose()
