@@ -212,11 +212,17 @@ def normalize_openai_base_url(value: str | None) -> str | None:
 
 
 class TranslationOpenAIUpdate(BaseModel):
-    """保存划词翻译专用的 OpenAI 兼容服务；空密钥保留原有凭据。"""
+    """保存划词翻译专用的 OpenAI 兼容服务。
+
+    密钥可选：留空且服务地址未更换时保留原有凭据；更换地址或勾选
+    ``clear_api_key`` 时清空已保存的密钥，适配免鉴权的本地或内网服务。
+    """
 
     api_mode: OpenAIApiMode = "chat"
     base_url: str | None = Field(default=None, max_length=2_048)
     api_key: SecretStr | None = None
+    # 未填新密钥时丢弃已保存的密钥，用于从有密钥切换到免鉴权服务。
+    clear_api_key: bool = False
     model: str | None = Field(default=None, max_length=200)
     # 句子翻译的系统提示词；留空使用内置提示词。
     text_prompt: str | None = Field(default=None, max_length=4_000)
@@ -248,10 +254,12 @@ class TranslationOpenAIRead(BaseModel):
 
 
 class TranslationOpenAIModelsRequest(BaseModel):
-    """拉取模型列表；地址和密钥留空时使用已保存的配置。"""
+    """拉取模型列表；地址和密钥留空时使用已保存的配置，密钥本身可为空。"""
 
     base_url: str | None = Field(default=None, max_length=2_048)
     api_key: SecretStr | None = None
+    # 忽略已保存的密钥，按免鉴权方式请求。
+    clear_api_key: bool = False
 
     @field_validator("base_url")
     @classmethod

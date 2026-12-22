@@ -848,8 +848,10 @@ export interface TranslationOpenAISetting {
 export interface TranslationOpenAIUpdate {
   api_mode: OpenAIApiMode;
   base_url: string | null;
-  /** 留空保留已保存的密钥。 */
+  /** 留空保留已保存的密钥（更换服务地址时除外）。 */
   api_key?: string;
+  /** 未填新密钥时清除已保存的密钥，用于免鉴权服务。 */
+  clear_api_key?: boolean;
   model: string | null;
   text_prompt: string | null;
 }
@@ -857,6 +859,8 @@ export interface TranslationOpenAIUpdate {
 export interface TranslationOpenAIModelsRequest {
   base_url?: string | null;
   api_key?: string;
+  /** 忽略已保存的密钥，按免鉴权方式请求。 */
+  clear_api_key?: boolean;
 }
 
 export interface TranslationOpenAITestResult {

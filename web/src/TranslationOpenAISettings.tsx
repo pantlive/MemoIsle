@@ -18,6 +18,8 @@ interface OpenAIForm {
   apiMode: OpenAIApiMode;
   baseUrl: string;
   apiKey: string;
+  /** 勾选后保存、测试和拉取模型都不使用已保存的密钥。 */
+  clearApiKey: boolean;
   model: string;
   promptMode: PromptMode;
   prompt: string;
@@ -28,6 +30,7 @@ function toForm(saved: TranslationOpenAISetting): OpenAIForm {
     apiMode: saved.api_mode,
     baseUrl: saved.base_url ?? "",
     apiKey: "",
+    clearApiKey: false,
     model: saved.model ?? "",
     promptMode: saved.text_prompt ? "custom" : "default",
     prompt: saved.text_prompt ?? saved.default_text_prompt,
@@ -111,6 +114,7 @@ export default function TranslationOpenAISettings() {
       const list = await listTranslationOpenAIModels({
         base_url: form.baseUrl.trim() || null,
         ...(key ? { api_key: key } : {}),
+        ...(!key && form.clearApiKey ? { clear_api_key: true } : {}),
       });
       setModels(list);
       setMessage(t("已获取 {count} 个模型，可在模型输入框中选择。", { count: String(list.length) }));
@@ -121,7 +125,7 @@ export default function TranslationOpenAISettings() {
     }
   }
 
-  /** 保存和测试共用同一套表单取值规则：空密钥不提交，保留已保存的凭据。 */
+  /** 保存和测试共用同一套表单取值规则：空密钥不提交，保留已保存的凭据，除非勾选了清除。 */
   function buildPayload(current: OpenAIForm): TranslationOpenAIUpdate {
     const key = current.apiKey.trim();
     return {
@@ -130,6 +134,7 @@ export default function TranslationOpenAISettings() {
       model: current.model.trim() || null,
       text_prompt: current.promptMode === "custom" ? current.prompt.trim() || null : null,
       ...(key ? { api_key: key } : {}),
+      ...(!key && current.clearApiKey ? { clear_api_key: true } : {}),
     };
   }
 
@@ -230,10 +235,30 @@ export default function TranslationOpenAISettings() {
           disabled={busy !== null}
           placeholder={saved.has_api_key
             ? t("已配置 {key_hint}，留空保留", { key_hint: saved.key_hint })
-            : t("请输入密钥")}
-          onChange={(event) => update({ apiKey: event.target.value })}
+            : t("可选，无鉴权服务可留空")}
+          // 输入新密钥即恢复使用新密钥，不再处于「清除」状态。
+          onChange={(event) => update({ apiKey: event.target.value, clearApiKey: false })}
         />
       </label>
+      {saved.has_api_key && (
+        <label className="model-settings-enable">
+          <input
+            type="checkbox"
+            aria-label={t("清除已保存密钥")}
+            checked={form.clearApiKey}
+            disabled={busy !== null}
+            onChange={(event) =>
+              update({ clearApiKey: event.target.checked, ...(event.target.checked ? { apiKey: "" } : {}) })
+            }
+          />
+          <span>{t("清除已保存密钥")}</span>
+        </label>
+      )}
+      {form.clearApiKey && (
+        <p className="cloud-dialog-hint">
+          {t("保存、测试连接和获取模型时将不使用已保存的密钥；点击「保存设置」后清除。")}
+        </p>
+      )}
       <label>
         <span>{t("模型")}</span>
         <div className="translation-openai-row">

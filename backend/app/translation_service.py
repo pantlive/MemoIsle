@@ -60,7 +60,7 @@ TEXT_SYSTEM_PROMPT = (
 )
 UNAVAILABLE_MESSAGE = "该翻译渠道尚未配置，请到 MemoIsle 设置中启用并填写 API Key"
 OPENAI_UNAVAILABLE_MESSAGE = (
-    "OpenAI 兼容翻译服务尚未配置，请到 MemoIsle 设置中填写接口、密钥和模型"
+    "OpenAI 兼容翻译服务尚未配置，请到 MemoIsle 设置中填写接口和模型"
 )
 OPENAI_PROVIDER = "openai"
 OPENAI_TIMEOUT_SECONDS = 30.0
@@ -305,19 +305,22 @@ def _post_json(
     client: httpx.Client,
     url: str,
     body: dict[str, object],
-    api_key: str,
+    api_key: str | None,
     timeout: float,
 ) -> object:
-    """发送模型请求，并把上游错误统一成用户可读的提示。"""
+    """发送模型请求，并把上游错误统一成用户可读的提示。
 
+    ``api_key`` 为空表示服务免鉴权，此时不发送 ``Authorization`` 头。
+    """
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     try:
         response = client.post(
             url,
             json=body,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             timeout=timeout,
         )
         response.raise_for_status()
@@ -433,19 +436,17 @@ def save_openai_setting(
     settings: Settings,
     payload: TranslationOpenAIUpdate,
 ) -> TranslationOpenAIRead:
-    """加密保存翻译服务配置；空密钥保留原凭据，换服务时必须重填密钥。"""
+    """加密保存翻译服务配置。
+
+    填了新密钥则加密写入；未填时，同源保留原凭据，更换服务地址或
+    勾选 ``clear_api_key`` 则清空已保存的密钥，避免旧密钥发给新主机。
+    """
 
     key = clean_api_key(payload.api_key)
     saved = session.get(TranslationSetting, user_id)
-    has_saved_key = saved is not None and bool(saved.openai_credential_cipher)
-    # 已保存的密钥只发给原来的服务，避免换地址后泄露给其他主机。
-    if (
-        not key
-        and has_saved_key
-        and saved is not None
-        and _origin_changed(saved.openai_base_url, payload.base_url)
-    ):
-        raise ModelSettingError("更换服务地址时，请填写对应服务的 API Key")
+    origin_changed = saved is not None and _origin_changed(
+        saved.openai_base_url, payload.base_url
+    )
     encrypted = (
         credential_cipher(settings).encrypt(key.encode()).decode("ascii")
         if key
@@ -468,6 +469,9 @@ def save_openai_setting(
     saved.openai_text_prompt = payload.text_prompt
     if encrypted is not None:
         saved.openai_credential_cipher = encrypted
+    elif origin_changed or payload.clear_api_key:
+        # 已保存的密钥只发给原来的服务；换地址或显式清除时丢弃。
+        saved.openai_credential_cipher = None
     saved.updated_at = utc_now()
     session.commit()
     return read_openai_setting(session, user_id, settings)
@@ -478,7 +482,7 @@ def _request_openai_completion(
     endpoint: str,
     api_mode: str,
     model: str,
-    api_key: str,
+    api_key: str | None,
     messages: list[dict[str, str]],
     timeout: float,
 ) -> str:
@@ -517,13 +521,13 @@ def _call_openai(
     messages: list[dict[str, str]],
     client: httpx.Client,
 ) -> str:
-    """按保存的 API 模式请求 Chat Completions 或 Responses。"""
+    """按保存的 API 模式请求 Chat Completions 或 Responses；密钥可为空。"""
 
     saved = session.get(TranslationSetting, user_id)
     key, error = _openai_key(saved, settings)
     if error:
         raise TranslationUnavailableError(error)
-    if saved is None or not key or not saved.openai_model:
+    if saved is None or not saved.openai_model:
         raise TranslationUnavailableError(OPENAI_UNAVAILABLE_MESSAGE)
     api_mode = saved.openai_api_mode or "chat"
     endpoint = openai_endpoint(saved.openai_base_url, api_mode)
@@ -574,21 +578,25 @@ def _resolve_openai_key(
     settings: Settings,
     base_url: str | None,
     payload_key: SecretStr | None,
-) -> str:
-    """优先用新填的密钥；留空且服务地址未更换时使用已保存的密钥。"""
+    clear_api_key: bool = False,
+) -> str | None:
+    """优先用新填的密钥；留空且服务地址未更换时使用已保存的密钥。
+
+    ``clear_api_key`` 为真或更换了服务地址时不使用已保存的密钥；最终
+    没有密钥时返回 ``None``，表示按免鉴权服务请求。
+    """
 
     key = clean_api_key(payload_key)
     if (
         not key
+        and not clear_api_key
         and saved is not None
         and not _origin_changed(saved.openai_base_url, base_url)
     ):
         key, error = _openai_key(saved, settings)
         if error:
             raise ModelSettingError(error)
-    if not key:
-        raise ModelSettingError("请先填写 API Key")
-    return key
+    return key or None
 
 
 def list_openai_models(
@@ -598,13 +606,15 @@ def list_openai_models(
     payload: TranslationOpenAIModelsRequest,
     client: httpx.Client | None = None,
 ) -> TranslationOpenAIModels:
-    """请求 {base}/models；未填写的地址和密钥使用已保存的配置。"""
+    """请求 {base}/models；未填写的地址和密钥使用已保存的配置，密钥可为空。"""
 
     saved = session.get(TranslationSetting, user_id)
     base_url = payload.base_url or (saved.openai_base_url if saved else None)
     if not base_url:
         raise ModelSettingError("请先填写接口地址")
-    key = _resolve_openai_key(saved, settings, base_url, payload.api_key)
+    key = _resolve_openai_key(
+        saved, settings, base_url, payload.api_key, payload.clear_api_key
+    )
     owned = client is None
     http_client = client or httpx.Client(
         timeout=OPENAI_TIMEOUT_SECONDS,
@@ -614,7 +624,7 @@ def list_openai_models(
     try:
         response = http_client.get(
             openai_models_endpoint(base_url),
-            headers={"Authorization": f"Bearer {key}"},
+            headers={"Authorization": f"Bearer {key}"} if key else {},
             timeout=OPENAI_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
@@ -659,7 +669,13 @@ def verify_openai_connection(
     if not base_url:
         raise ModelSettingError("请先填写接口地址")
     saved = session.get(TranslationSetting, user_id)
-    key = _resolve_openai_key(saved, settings, base_url, payload.api_key)
+    key = _resolve_openai_key(
+        saved,
+        settings,
+        base_url,
+        payload.api_key,
+        payload.clear_api_key,
+    )
     model = payload.model
     if not model:
         raise ModelSettingError("请先填写模型名称")
