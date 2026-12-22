@@ -15,12 +15,14 @@ import {
   listLocalModelsViaExtension,
   testLocalModelViaExtension,
   saveTranslationSettings,
+  testTranslationOpenAIConnection,
 } from "../api";
 import ModelSettingsDialog, { type SettingsTab } from "../ModelSettingsDialog";
 import { previewOpenAIEndpoint } from "../TranslationOpenAISettings";
 import type {
   ModelSetting,
   TranslationOpenAISetting,
+  TranslationOpenAITestResult,
   TranslationSetting,
 } from "../types";
 
@@ -37,6 +39,7 @@ vi.mock("../api", async (importOriginal) => ({
   getTranslationOpenAISetting: vi.fn(),
   saveTranslationOpenAISetting: vi.fn(),
   listTranslationOpenAIModels: vi.fn(),
+  testTranslationOpenAIConnection: vi.fn(),
   getServerCapabilities: vi.fn().mockResolvedValue([]),
 }));
 
@@ -87,6 +90,7 @@ beforeEach(() => {
   vi.mocked(getTranslationOpenAISetting).mockResolvedValue(emptyOpenAI);
   vi.mocked(saveTranslationOpenAISetting).mockReset();
   vi.mocked(listTranslationOpenAIModels).mockReset();
+  vi.mocked(testTranslationOpenAIConnection).mockReset();
 });
 
 function setValue(
@@ -405,6 +409,74 @@ describe("ModelSettingsDialog 划词翻译", () => {
       form.querySelectorAll<HTMLOptionElement>("#translation-openai-models option"),
     ).map((option) => option.value);
     expect(options).toEqual(["model-a", "model-b"]);
+  });
+
+  it("测试连接提交未保存的表单值，不保存，成功后显示示例译文并保留密钥", async () => {
+    let finishTest: ((value: TranslationOpenAITestResult) => void) | undefined;
+    vi.mocked(testTranslationOpenAIConnection).mockImplementation(
+      () => new Promise((resolve) => { finishTest = resolve; }),
+    );
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    await act(async () => {
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="接口"]')!, "https://draft.example/v1");
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!, "draft-key");
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="模型"]')!, "draft-model");
+    });
+    const testButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "测试连接")!;
+    expect(testButton).not.toBeNull();
+    expect(testButton.type).toBe("button");
+
+    await act(async () => testButton.click());
+    // 请求进行中：所有按钮禁用并显示进度。
+    expect(testTranslationOpenAIConnection).toHaveBeenCalledWith({
+      api_mode: "chat",
+      base_url: "https://draft.example/v1",
+      api_key: "draft-key",
+      model: "draft-model",
+      text_prompt: null,
+    });
+    expect(container.textContent).toContain("正在测试连接…");
+    for (const button of form.querySelectorAll("button")) expect(button.disabled).toBe(true);
+    expect(container.textContent).toContain("可能产生少量 API 费用");
+
+    await act(async () => {
+      finishTest!({
+        model: "draft-model",
+        endpoint: "https://draft.example/v1/chat/completions",
+        translation: "这是一个连接测试。",
+        message: "连接成功，翻译服务可用",
+      });
+    });
+    await flush();
+    expect(saveTranslationOpenAISetting).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("这是一个连接测试。");
+    expect(container.textContent).toContain("测试不会保存修改");
+    // 测试后表单内容原样保留，包括未保存的密钥。
+    expect(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!.value).toBe("draft-key");
+    expect(form.querySelector<HTMLInputElement>('input[aria-label="模型"]')!.value).toBe("draft-model");
+    for (const button of form.querySelectorAll("button")) expect(button.disabled).toBe(false);
+  });
+
+  it("测试连接失败时显示后端错误，表单保持不变", async () => {
+    vi.mocked(testTranslationOpenAIConnection).mockRejectedValue(new Error("认证失败，请检查 API Key"));
+    await renderSettings();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="OpenAI 兼容翻译服务"]',
+    )!;
+    await act(async () => {
+      setValue(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!, "draft-key");
+    });
+    const testButton = Array.from(form.querySelectorAll("button"))
+      .find((button) => button.textContent === "测试连接")!;
+    await act(async () => testButton.click());
+    await flush();
+    expect(container.textContent).toContain("认证失败，请检查 API Key");
+    expect(form.querySelector<HTMLInputElement>('input[aria-label="密钥"]')!.value).toBe("draft-key");
+    expect(saveTranslationOpenAISetting).not.toHaveBeenCalled();
   });
 });
 

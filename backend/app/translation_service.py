@@ -7,6 +7,7 @@ import re
 
 import httpx
 from cryptography.fernet import InvalidToken
+from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -28,6 +29,7 @@ from app.schemas import (
     TranslationOpenAIModels,
     TranslationOpenAIModelsRequest,
     TranslationOpenAIRead,
+    TranslationOpenAITestResult,
     TranslationOpenAIUpdate,
     TranslationSenseRead,
     TranslationSettingRead,
@@ -471,6 +473,43 @@ def save_openai_setting(
     return read_openai_setting(session, user_id, settings)
 
 
+def _request_openai_completion(
+    client: httpx.Client,
+    endpoint: str,
+    api_mode: str,
+    model: str,
+    api_key: str,
+    messages: list[dict[str, str]],
+    timeout: float,
+) -> str:
+    """发送 Chat Completions 或 Responses 请求并解析正文；正式翻译与测试共用。"""
+
+    # 兼容服务对 response_format 支持不一，词典 JSON 由提示词约束、解析时容错。
+    if api_mode == "responses":
+        instructions = "\n\n".join(
+            item["content"] for item in messages if item["role"] == "system"
+        )
+        user_input = "\n\n".join(
+            item["content"] for item in messages if item["role"] != "system"
+        )
+        body: dict[str, object] = {
+            "model": model,
+            "instructions": instructions,
+            "input": user_input,
+            "max_output_tokens": 1_024,
+        }
+        payload = _post_json(client, endpoint, body, api_key, timeout)
+        return _require_text(responses_output_text(payload))
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0,
+        "max_tokens": 1_024,
+    }
+    payload = _post_json(client, endpoint, body, api_key, timeout)
+    return _require_text(completion_content(payload))
+
+
 def _call_openai(
     session: Session,
     user_id: str,
@@ -490,30 +529,15 @@ def _call_openai(
     endpoint = openai_endpoint(saved.openai_base_url, api_mode)
     if not endpoint:
         raise TranslationUnavailableError(OPENAI_UNAVAILABLE_MESSAGE)
-    # 兼容服务对 response_format 支持不一，词典 JSON 由提示词约束、解析时容错。
-    if api_mode == "responses":
-        instructions = "\n\n".join(
-            item["content"] for item in messages if item["role"] == "system"
-        )
-        user_input = "\n\n".join(
-            item["content"] for item in messages if item["role"] != "system"
-        )
-        body: dict[str, object] = {
-            "model": saved.openai_model,
-            "instructions": instructions,
-            "input": user_input,
-            "max_output_tokens": 1_024,
-        }
-        payload = _post_json(client, endpoint, body, key, OPENAI_TIMEOUT_SECONDS)
-        return _require_text(responses_output_text(payload))
-    body = {
-        "model": saved.openai_model,
-        "messages": messages,
-        "temperature": 0,
-        "max_tokens": 1_024,
-    }
-    payload = _post_json(client, endpoint, body, key, OPENAI_TIMEOUT_SECONDS)
-    return _require_text(completion_content(payload))
+    return _request_openai_completion(
+        client,
+        endpoint,
+        api_mode,
+        saved.openai_model,
+        key,
+        messages,
+        OPENAI_TIMEOUT_SECONDS,
+    )
 
 
 def responses_output_text(payload: object) -> str | None:
@@ -545,6 +569,28 @@ def responses_output_text(payload: object) -> str | None:
     return "".join(parts) or None
 
 
+def _resolve_openai_key(
+    saved: TranslationSetting | None,
+    settings: Settings,
+    base_url: str | None,
+    payload_key: SecretStr | None,
+) -> str:
+    """优先用新填的密钥；留空且服务地址未更换时使用已保存的密钥。"""
+
+    key = clean_api_key(payload_key)
+    if (
+        not key
+        and saved is not None
+        and not _origin_changed(saved.openai_base_url, base_url)
+    ):
+        key, error = _openai_key(saved, settings)
+        if error:
+            raise ModelSettingError(error)
+    if not key:
+        raise ModelSettingError("请先填写 API Key")
+    return key
+
+
 def list_openai_models(
     session: Session,
     user_id: str,
@@ -558,17 +604,7 @@ def list_openai_models(
     base_url = payload.base_url or (saved.openai_base_url if saved else None)
     if not base_url:
         raise ModelSettingError("请先填写接口地址")
-    key = clean_api_key(payload.api_key)
-    if (
-        not key
-        and saved is not None
-        and not _origin_changed(saved.openai_base_url, base_url)
-    ):
-        key, error = _openai_key(saved, settings)
-        if error:
-            raise ModelSettingError(error)
-    if not key:
-        raise ModelSettingError("请先填写 API Key")
+    key = _resolve_openai_key(saved, settings, base_url, payload.api_key)
     owned = client is None
     http_client = client or httpx.Client(
         timeout=OPENAI_TIMEOUT_SECONDS,
@@ -608,6 +644,62 @@ def list_openai_models(
     if not models:
         raise TranslationUpstreamError("服务没有返回可用模型")
     return TranslationOpenAIModels(models=models)
+
+
+def verify_openai_connection(
+    session: Session,
+    user_id: str,
+    settings: Settings,
+    payload: TranslationOpenAIUpdate,
+    client: httpx.Client | None = None,
+) -> TranslationOpenAITestResult:
+    """按表单值测试翻译服务连接；不保存修改，与正式翻译共用同一请求路径。"""
+
+    base_url = payload.base_url
+    if not base_url:
+        raise ModelSettingError("请先填写接口地址")
+    saved = session.get(TranslationSetting, user_id)
+    key = _resolve_openai_key(saved, settings, base_url, payload.api_key)
+    model = payload.model
+    if not model:
+        raise ModelSettingError("请先填写模型名称")
+    endpoint = openai_endpoint(base_url, payload.api_mode)
+    if not endpoint:
+        raise ModelSettingError("请先填写接口地址")
+    prompt = (payload.text_prompt or "").strip() or TEXT_SYSTEM_PROMPT
+    test_text = "This is a connection test."
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": f"请将下列文本译成简体中文：\n{test_text}"},
+    ]
+    owned = client is None
+    http_client = client or httpx.Client(
+        timeout=OPENAI_TIMEOUT_SECONDS,
+        follow_redirects=True,
+        trust_env=settings.word_dictionary_trust_env,
+    )
+    try:
+        content = _request_openai_completion(
+            http_client,
+            endpoint,
+            payload.api_mode,
+            model,
+            key,
+            messages,
+            OPENAI_TIMEOUT_SECONDS,
+        )
+    finally:
+        if owned:
+            http_client.close()
+    translation = _clean_translation(content)
+    if not translation:
+        raise TranslationUpstreamError(_INVALID_RESPONSE)
+    return TranslationOpenAITestResult(
+        model=model,
+        endpoint=endpoint,
+        translation=translation[:5_000],
+        message="连接成功，翻译服务可用",
+    )
 
 
 def _entry_to_response(

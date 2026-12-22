@@ -663,3 +663,249 @@ def test_openai_list_models_upstream_error(
         json={"base_url": "https://draft.example/v1", "api_key": "draft-key"},
     )
     assert response.status_code == 502
+
+
+TEST_PATH = f"{OPENAI_PATH}/test"
+
+
+def patch_test_http(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    """把测试连接请求的 HTTP 客户端换成 MockTransport。"""
+
+    from app.translation_service import verify_openai_connection as real_verify
+
+    def wrapped(session, user_id, settings, payload, client=None):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+            return real_verify(session, user_id, settings, payload, client=http)
+
+    monkeypatch.setattr(translation_api, "verify_openai_connection", wrapped)
+
+
+def test_openai_test_connection_does_not_save(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未保存的配置可以直接测试；测试后读回的设置不变。"""
+
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "这是一个连接测试。"}}]},
+        )
+
+    patch_test_http(monkeypatch, handler)
+    before = client.get(OPENAI_PATH).json()
+    response = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "api_key": "draft-key",
+            "model": "draft-model",
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["model"] == "draft-model"
+    assert payload["endpoint"] == "https://translate.example/v1/chat/completions"
+    assert payload["translation"] == "这是一个连接测试。"
+    assert "draft-key" not in response.text
+    assert captured[0].headers["Authorization"] == "Bearer draft-key"
+    assert client.get(OPENAI_PATH).json() == before
+
+
+def test_openai_test_uses_saved_key_and_rejects_new_service(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """密钥留空时使用已保存的密钥；更换服务且未填密钥时拒绝，且不发请求。"""
+
+    configure_openai(client)
+    requests_seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "译文"}}]},
+        )
+
+    patch_test_http(monkeypatch, handler)
+    same_service = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "model": "translate-test",
+        },
+    )
+    assert same_service.status_code == 200, same_service.text
+    assert len(requests_seen) == 1
+    assert requests_seen[0].headers["Authorization"] == "Bearer openai-translation-key"
+
+    other_service = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://other.example/v1",
+            "model": "translate-test",
+        },
+    )
+    assert other_service.status_code == 400
+    assert "API Key" in other_service.json()["detail"]
+    assert len(requests_seen) == 1
+
+
+def test_openai_test_requires_address_key_and_model(client: TestClient) -> None:
+    """缺少地址、密钥或模型时分别返回 400。"""
+
+    missing_address = client.post(
+        TEST_PATH,
+        json={"api_mode": "chat", "model": "draft-model", "api_key": "draft-key"},
+    )
+    assert missing_address.status_code == 400
+    assert "接口地址" in missing_address.json()["detail"]
+
+    missing_key = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "model": "draft-model",
+        },
+    )
+    assert missing_key.status_code == 400
+    assert "API Key" in missing_key.json()["detail"]
+
+    missing_model = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "api_key": "draft-key",
+        },
+    )
+    assert missing_model.status_code == 400
+    assert "模型名称" in missing_model.json()["detail"]
+
+
+def test_openai_test_responses_mode_and_hash_url(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Responses 模式和「#」强制地址同样可用于测试。"""
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "译文"}],
+                    },
+                ],
+            },
+        )
+
+    patch_test_http(monkeypatch, handler)
+    response = client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "responses",
+            "base_url": "https://translate.example/custom#",
+            "api_key": "draft-key",
+            "model": "draft-model",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["endpoint"] == "https://translate.example/custom"
+    assert str(seen[0].url) == "https://translate.example/custom"
+    body = json.loads(seen[0].content)
+    assert "messages" not in body
+    assert "instructions" in body
+
+
+def test_openai_test_uses_custom_prompt(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """表单自定义提示词用于测试；留空时使用内置提示词。"""
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "译文"}}]},
+        )
+
+    patch_test_http(monkeypatch, handler)
+    client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "api_key": "draft-key",
+            "model": "draft-model",
+            "text_prompt": "译成正式书面语。",
+        },
+    ).raise_for_status()
+    client.post(
+        TEST_PATH,
+        json={
+            "api_mode": "chat",
+            "base_url": "https://translate.example/v1",
+            "api_key": "draft-key",
+            "model": "draft-model",
+        },
+    ).raise_for_status()
+    prompts = [json.loads(request.content)["messages"][0]["content"] for request in seen]
+    assert prompts == ["译成正式书面语。", translation_api.TEXT_SYSTEM_PROMPT]
+
+
+def test_openai_test_upstream_errors(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上游认证失败、超时和空正文均映射为 502，响应不含密钥。"""
+
+    request_body = {
+        "api_mode": "chat",
+        "base_url": "https://translate.example/v1",
+        "api_key": "draft-key",
+        "model": "draft-model",
+    }
+
+    def unauthorized(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+    patch_test_http(monkeypatch, unauthorized)
+    response = client.post(TEST_PATH, json=request_body)
+    assert response.status_code == 502
+    assert "draft-key" not in response.text
+
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.TimeoutException("slow", request=request)
+
+    patch_test_http(monkeypatch, timeout)
+    timed_out = client.post(TEST_PATH, json=request_body)
+    assert timed_out.status_code == 502
+    assert "draft-key" not in timed_out.text
+
+    def empty_body(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": ""}}]})
+
+    patch_test_http(monkeypatch, empty_body)
+    empty = client.post(TEST_PATH, json=request_body)
+    assert empty.status_code == 502
+    assert "draft-key" not in empty.text

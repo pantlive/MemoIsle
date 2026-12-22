@@ -9,6 +9,7 @@ import type {
   ModelSettingUpdate,
   TranslationOpenAIModelsRequest,
   TranslationOpenAISetting,
+  TranslationOpenAITestResult,
   TranslationOpenAIUpdate,
   TranslationSetting,
 } from "../types";
@@ -88,6 +89,16 @@ export async function listTranslationOpenAIModels(
     { method: "POST", body: JSON.stringify(payload) },
   );
   return result.models;
+}
+
+/** 按表单值测试连接，不保存修改；请求路径与正式翻译一致。 */
+export async function testTranslationOpenAIConnection(
+  payload: TranslationOpenAIUpdate,
+): Promise<TranslationOpenAITestResult> {
+  return request<TranslationOpenAITestResult>(
+    "/translation-settings/openai/test",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 }
 
 export async function listCloudAccounts(): Promise<CloudAccount[]> {

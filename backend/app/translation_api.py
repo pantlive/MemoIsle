@@ -18,6 +18,7 @@ from app.schemas import (
     TranslationOpenAIModels,
     TranslationOpenAIModelsRequest,
     TranslationOpenAIRead,
+    TranslationOpenAITestResult,
     TranslationOpenAIUpdate,
     TranslationSettingRead,
     TranslationSettingUpdate,
@@ -33,6 +34,7 @@ from app.translation_service import (
     save_openai_setting,
     save_translation_setting,
     translate_selection,
+    verify_openai_connection,
 )
 
 router = APIRouter(tags=["settings"])
@@ -114,6 +116,29 @@ def list_translation_openai_models_route(
             settings,
             payload or TranslationOpenAIModelsRequest(),
         )
+    except ModelSettingError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except TranslationUpstreamError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+
+
+@router.post(
+    "/translation-settings/openai/test",
+    response_model=TranslationOpenAITestResult,
+)
+def test_translation_openai_route(
+    payload: TranslationOpenAIUpdate,
+    session: SessionDependency,
+    user_id: UserDependency,
+    settings: SettingsDependency,
+) -> TranslationOpenAITestResult:
+    """测试当前填写的翻译服务配置，不写入数据库。"""
+
+    try:
+        return verify_openai_connection(session, user_id, settings, payload)
     except ModelSettingError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except TranslationUpstreamError as error:
