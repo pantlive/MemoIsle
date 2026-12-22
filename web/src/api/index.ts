@@ -219,6 +219,7 @@ export {
   saveTranslationOpenAISetting,
   saveTranslationSettings,
   testModelConnection,
+  testTranslationOpenAIConnection,
   verifyCloudAccount,
 } from "./settings";
 

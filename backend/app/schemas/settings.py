@@ -265,6 +265,15 @@ class TranslationOpenAIModels(BaseModel):
     models: list[str]
 
 
+class TranslationOpenAITestResult(BaseModel):
+    """翻译服务连接测试结果，不包含密钥。"""
+
+    model: str
+    endpoint: str
+    translation: str
+    message: str
+
+
 class TranslateRequest(BaseModel):
     """划词翻译请求；去掉首尾空白后限制在 1–2000 字。"""
 

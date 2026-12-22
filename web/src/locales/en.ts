@@ -1283,6 +1283,9 @@ export const en = {
   "自定义提示词": "Custom prompt",
   "OpenAI 兼容服务已保存。": "OpenAI-compatible service saved.",
   "保存 OpenAI 兼容服务失败": "Couldn't save the OpenAI-compatible service",
+  "正在测试连接…": "Testing connection…",
+  "测试 OpenAI 兼容服务失败": "Couldn't test the OpenAI-compatible service",
+  "{message}，示例译文：{translation}。测试不会保存修改。": "{message}; example translation: {translation}. Testing doesn't save changes.",
   // QuickAccess.tsx
   "快速访问": "Quick access",
   "按打开次数排列": "Sorted by opens",

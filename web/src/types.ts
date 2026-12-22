@@ -859,6 +859,13 @@ export interface TranslationOpenAIModelsRequest {
   api_key?: string;
 }
 
+export interface TranslationOpenAITestResult {
+  model: string;
+  endpoint: string;
+  translation: string;
+  message: string;
+}
+
 
 export interface ResourceClassificationJob {
   id: string;

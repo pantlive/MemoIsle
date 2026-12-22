@@ -3,6 +3,7 @@ import {
   getTranslationOpenAISetting,
   listTranslationOpenAIModels,
   saveTranslationOpenAISetting,
+  testTranslationOpenAIConnection,
 } from "./api";
 import { t } from "./i18n";
 import type {
@@ -54,7 +55,7 @@ export default function TranslationOpenAISettings() {
   const [form, setForm] = useState<OpenAIForm | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [editingPrompt, setEditingPrompt] = useState(false);
-  const [busy, setBusy] = useState<"save" | "models" | null>(null);
+  const [busy, setBusy] = useState<"save" | "models" | "test" | null>(null);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
@@ -120,27 +121,50 @@ export default function TranslationOpenAISettings() {
     }
   }
 
+  /** 保存和测试共用同一套表单取值规则：空密钥不提交，保留已保存的凭据。 */
+  function buildPayload(current: OpenAIForm): TranslationOpenAIUpdate {
+    const key = current.apiKey.trim();
+    return {
+      api_mode: current.apiMode,
+      base_url: current.baseUrl.trim() || null,
+      model: current.model.trim() || null,
+      text_prompt: current.promptMode === "custom" ? current.prompt.trim() || null : null,
+      ...(key ? { api_key: key } : {}),
+    };
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!form || busy) return;
     setBusy("save");
     setMessage("");
-    const key = form.apiKey.trim();
-    const payload: TranslationOpenAIUpdate = {
-      api_mode: form.apiMode,
-      base_url: form.baseUrl.trim() || null,
-      model: form.model.trim() || null,
-      text_prompt: form.promptMode === "custom" ? form.prompt.trim() || null : null,
-      ...(key ? { api_key: key } : {}),
-    };
     try {
-      const next = await saveTranslationOpenAISetting(payload);
+      const next = await saveTranslationOpenAISetting(buildPayload(form));
       setSaved(next);
       setForm(toForm(next));
       setEditingPrompt(false);
       setMessage(t("OpenAI 兼容服务已保存。"));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : t("保存 OpenAI 兼容服务失败"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleTest(): Promise<void> {
+    if (!form || busy) return;
+    setBusy("test");
+    setMessage("");
+    try {
+      const result = await testTranslationOpenAIConnection(buildPayload(form));
+      setMessage(
+        t("{message}，示例译文：{translation}。测试不会保存修改。", {
+          message: result.message,
+          translation: result.translation,
+        }),
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t("测试 OpenAI 兼容服务失败"));
     } finally {
       setBusy(null);
     }
@@ -280,9 +304,21 @@ export default function TranslationOpenAISettings() {
         <button type="submit" className="primary" disabled={busy !== null}>
           {t("保存设置")}
         </button>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy !== null}
+          onClick={() => void handleTest()}
+        >
+          {t("测试连接")}
+        </button>
       </div>
+      <p className="cloud-dialog-hint">
+        {t("连接测试会发送一条固定短文本，可能产生少量 API 费用。")}
+      </p>
       {busy === "save" && <p role="status">{t("正在保存…")}</p>}
       {busy === "models" && <p role="status">{t("正在获取模型…")}</p>}
+      {busy === "test" && <p role="status">{t("正在测试连接…")}</p>}
       {message && <p className="model-settings-message" role="status">{message}</p>}
     </form>
   );
