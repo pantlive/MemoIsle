@@ -1406,3 +1406,11 @@ summary:focus-visible {
     margin-top: 10px;
   }
 }
+.local-speech-progress {
+  display: grid;
+  gap: 8px;
+}
+.local-speech-progress progress {
+  width: 100%;
+  accent-color: var(--primary);
+}

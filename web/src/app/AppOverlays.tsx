@@ -148,12 +148,14 @@ export function AppOverlays() {
     vaultOpen,
     voiceCloseRef,
     voiceDiscardConfirmOpen,
+    voiceEngineNotice,
     voiceLevel,
     voicePanelOpen,
     voiceSeconds,
     voiceState,
     voiceText,
-    voiceTranscriptionMessage
+    voiceTranscriptionMessage,
+    voiceUsesLocalSpeech
   } = useAppView();
 
   return (
@@ -282,7 +284,9 @@ export function AppOverlays() {
                     ? t("正在录音")
                     : voiceState === "paused"
                       ? t("已暂停")
-                    : voiceState === "ready" ? t("录音已就绪") : t("等待开始")}
+                    : voiceState === "ready"
+                      ? t("录音已就绪")
+                    : voiceState === "finalizing" ? t("正在整理文字…") : t("等待开始")}
                 </small>
               </div>
 
@@ -312,6 +316,11 @@ export function AppOverlays() {
                   disabled={voiceState === "saving"}
                 />
               </label>
+              {voiceEngineNotice && (
+                <p className="voice-transcription-status" role="status">
+                  {voiceEngineNotice}
+                </p>
+              )}
               {voiceTranscriptionMessage && (
                 <p className="voice-transcription-status" aria-live="polite">
                   {voiceTranscriptionMessage}
@@ -345,7 +354,9 @@ export function AppOverlays() {
               )}
 
               <p className="voice-privacy">
-                {t("Android 使用设备端 SenseVoice；Web 端使用浏览器语音识别（可能由浏览器服务处理）。 原始录音始终只保存到你的私人资料库。")}
+                {voiceUsesLocalSpeech
+                  ? t("已启用本地识别，语音只在这台电脑上转成文字；无法使用时会改用浏览器识别并提示。原始录音始终只保存到你的私人资料库。")
+                  : t("Android 使用设备端 SenseVoice；Web 端使用浏览器语音识别（可能由浏览器服务处理）。 原始录音始终只保存到你的私人资料库。")}
               </p>
             </div>
             <div className="dialog-actions voice-actions">
@@ -369,6 +380,12 @@ export function AppOverlays() {
                   <button type="button" className="primary" onClick={stopVoiceCapture}>
                     {t("结束录音")}
                   </button>
+                </>
+              )}
+              {voiceState === "finalizing" && (
+                <>
+                  <button type="button" onClick={downloadVoiceCapture}>{t("下载录音")}</button>
+                  <button type="button" className="primary" disabled>{t("正在整理文字…")}</button>
                 </>
               )}
               {voiceState === "ready" && (

@@ -297,7 +297,9 @@ Android 本地录音完成
   → 原始录音独立保存并按原流程上传
 
 Web 浏览器录音完成
-  → 浏览器支持时用 SpeechRecognition 实时转写
+  → 默认：浏览器支持时用 SpeechRecognition 实时转写
+  → 启用本地识别：正在录制的音轨（会议模式为混音）→ AudioWorklet → Worker 内重采样到 16 kHz → tinyasr WebAssembly 实时转写
+  → 录音结束先生成录音，再等本地识别收尾，最多 10 秒
   → 转写结果填入可编辑草稿
   → MediaRecorder 原始 Blob 按原流程上传
 
@@ -313,6 +315,9 @@ Web 浏览器录音完成
 - 录音与转写是两个独立状态，转写失败不能影响录音保存和播放。
 - Android sherpa-onnx 只使用 CPU provider，应用层不硬编码具体硬件；Release 首次使用时按需下载固定版本模型，校验 SHA-256 后原子安装到 `noBackupFilesDir`，模型文件不提交到 Git。
 - Web SpeechRecognition 为可选浏览器能力，可能由浏览器语音服务处理，界面必须告知用户并保留手工输入。
+- Web 本地识别（`web/src/localSpeech/`）默认关闭，只支持中文及夹杂的英文。用户在「设置 → 通用」点击下载后，才从固定版本获取单线程程序、中文模型和 VAD（共约 40 MB），校验 SHA-256 后写入 Cache Storage；录音时不自动下载。模型缺失、环境不支持或加载失败时改用浏览器识别并明确提示；识别中途出错或积压超过 120 秒时停止转写，不把语音转交浏览器服务。
+- 构建变量 `VITE_LOCAL_SPEECH_BASE_URL` 可把下载地址改成自托管目录，目录内需有 `tinyasr.wasm`、`silero_vad.onnx.gz`、`zh.tzf.gz`，内容与固定版本一致；跨域目录需允许 CORS，且不能给 `.gz` 文件加 `Content-Encoding: gzip`，否则校验不通过。
+- tinyasr 程序和模型采用 GPL-3.0（另有应用商店分发的附加许可），仓库不收录其代码、程序或模型。这不等于免除 GPL 义务，自托管这些文件或对外发布前需单独审查。
 - sanoTTS 依赖与音色包按其 GPL-3.0-or-later 许可单独审核；服务端合成结果使用内容哈希缓存，避免重复推理。
 - 日志只记录任务标识、时长、模型版本、错误码和耗时，不记录音频或转写正文。
 
