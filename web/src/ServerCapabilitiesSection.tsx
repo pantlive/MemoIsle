@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getServerCapabilities } from "./api";
 import { isBrowserSpeechRecognitionSupported } from "./browserSpeechRecognition";
 import { msg, t } from "./i18n";
+import { readLocalSpeechEnabled } from "./localSpeech/preference";
 import { describeError } from "./memoListHelpers";
 import type {
   ServerCapability,
@@ -102,7 +103,9 @@ export default function ServerCapabilitiesSection() {
                 )}
                 {item.key === "speech_transcription" && (
                   <p className="server-capability-browser">
-                    {browserTranscription
+                    {readLocalSpeechEnabled()
+                      ? t("已启用本地识别，录音时优先在本机转写。")
+                      : browserTranscription
                       ? t("当前浏览器支持自动转写，录音时会在本机识别。")
                       : t("当前浏览器也不支持自动转写，录音后需手动填写文字。")}
                   </p>

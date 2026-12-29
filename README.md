@@ -21,7 +21,7 @@ MemoIsle 是一个面向 Web 与 Android 的统一收藏、记录与回顾工具
 - 服务端可对图片做 OCR 并生成自动标签（本地引擎 / 视觉大模型 / 本地优先回退，默认关闭），识别文字与标签参与搜索；Web 可查看并重新识别，Android 只读展示。
 - Web 支持浏览器录音与会议录音（麦克风 + 系统声音混音）；Android 支持原生 AAC/M4A 录音、离线草稿和失败重试。
 - 服务端支持受限音频上传、私有读取和跨端播放；普通语音灵感与会议录音都可以下载为带真实扩展名（webm/m4a/mp3/ogg）的原始音频。
-- Android 使用 sherpa-onnx SenseVoiceSmall INT8 做设备端 STT；Web 在浏览器支持时实时转写，均保留可编辑文字和原始录音。
+- Android 使用 sherpa-onnx SenseVoiceSmall INT8 做设备端 STT；Web 在浏览器支持时实时转写，也可在设置中启用本地识别（中文），均保留可编辑文字和原始录音。
 - Web 与 Android 的单词、例句和灵感正文支持服务端 sanoTTS，服务不可用时回退到词典音频与系统/浏览器 TTS。
 - Web 提供「首页」内容总览和服务端跨类型搜索，Android 提供统一资料库与本地即时搜索。
 - Web 与 Android 提供今日回顾：混合到期单词、未读资料和待整理灵感，可跳过或按类型处理。

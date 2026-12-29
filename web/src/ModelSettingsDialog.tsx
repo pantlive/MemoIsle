@@ -37,6 +37,7 @@ import type {
 import { languageOptions, type LanguagePreference, t } from "./i18n";
 import { useI18n } from "./I18nProvider";
 import { MODEL_PROVIDER_NAMES } from "./modelProviders";
+import LocalSpeechSection from "./LocalSpeechSection";
 import ServerCapabilitiesSection from "./ServerCapabilitiesSection";
 import TranslationMyMemorySettings from "./TranslationMyMemorySettings";
 import TranslationOpenAISettings from "./TranslationOpenAISettings";
@@ -586,6 +587,7 @@ export default function ModelSettingsDialog({
               ))}
             </div>
           </section>
+          <LocalSpeechSection />
           </div>
           <div {...panelProps("account")}>
           <section className="settings-section" aria-labelledby="settings-password-title">

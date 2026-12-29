@@ -7,6 +7,8 @@ export type VoiceState =
   | "requesting"
   | "recording"
   | "paused"
+  // 录音已结束，本地识别正在处理最后几句；此时还不能保存。
+  | "finalizing"
   | "ready"
   | "saving";
 
