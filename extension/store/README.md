@@ -10,7 +10,7 @@
    - Edge：在 [Microsoft 合作伙伴中心](https://partner.microsoft.com/dashboard/microsoftedge/overview) 注册，免费。
 3. **发布隐私政策**：把 [privacy-policy.md](privacy-policy.md) 改成你的联系方式后放到一个公开网址（例如正式站点的 `/privacy`），商店表单里要填这个网址。
 4. **截图**：至少 1 张 1280×800 或 640×400 的截图，建议拍「一键收藏后的通知」「Web 里直接导入书签」「`@` 选择打开的网页」三张。
-5. **提交审核**：申请了 `<all_urls>` 和 `tabs`、`bookmarks`、`history`、`idle`、`alarms`，审核通常会更久，需要在表单里逐项说明用途，见 [permissions.md](permissions.md)。
+5. **提交审核**：申请了 `<all_urls>` 和 `tabs`、`bookmarks`、`history`、`idle`、`alarms`、`clipboardRead`、`offscreen`，审核通常会更久，需要在表单里逐项说明用途，见 [permissions.md](permissions.md)。
 
 ## 生成上传用的 ZIP
 
@@ -23,7 +23,7 @@ npm run package:store -- --web https://memo.example.com --api https://api.exampl
 
 生成的 `extension/dist/memoisle-extension-store-<版本>.zip` 里 `manifest.json` 在根目录，只包含运行需要的文件，不含测试、安装脚本和说明文档，可直接上传。
 
-每次发新版前把 `manifest.json` 和 `package.json` 的 `version` 一起加一；商店不接受版本号相同的包。上架后用户会自动更新，不再需要「下载扩展 → 解压 → 加载已解压的扩展程序」。
+每次发新版前把 `manifest.json` 和 `package.json` 的 `version` 一起加一；商店不接受版本号相同的包。上架后用户会自动更新（新版本增加了权限时，浏览器会先停用扩展，等用户确认后才继续运行，例如 0.5.7 的 `clipboardRead`），不再需要「下载扩展 → 解压 → 加载已解压的扩展程序」。
 
 ## 商店文案
 
@@ -39,6 +39,7 @@ npm run package:store -- --web https://memo.example.com --api https://api.exampl
 > MemoIsle 是你自己部署的个人资料库。安装这个扩展后：
 >
 > - 点击扩展图标、右键菜单或按 Ctrl+Shift+M，把当前网页收藏到 MemoIsle；选中了文字时，文字会一起保存。
+> - 复制链接后按 Alt+Shift+V，直接把剪贴板里的链接收藏到 MemoIsle；只在按下快捷键时读取剪贴板。
 > - 在网页图片上右键，选择「收藏图片到 MemoIsle」。
 > - 在 MemoIsle 里直接读取浏览器书签并批量导入，保留原来的文件夹，不用先导出 HTML。
 > - 在 MemoIsle 里输入 @，从当前打开的网页中选一个收藏。

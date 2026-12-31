@@ -27,6 +27,41 @@ describe("capture type suggestion", () => {
     expect(extractCaptureUrl("纯文字")).toBeNull();
   });
 
+  it("stops at quotes around the link but keeps apostrophes in the path", () => {
+    for (const text of [
+      "<a href='https://a.test/x' title='说明'>",
+      "<a href='https://a.test/x'title='说明'>",
+      "<a href='https://a.test/x'/>",
+      '<a href="https://a.test/x">链接</a>',
+      "看'https://a.test/x'很好",
+      "https://a.test/x'",
+    ]) {
+      expect(extractCaptureUrl(text), text).toBe("https://a.test/x");
+    }
+    expect(extractCaptureUrl("'https://a.test/it's-here'")).toBe("https://a.test/it's-here");
+  });
+
+  it("takes only the first link when quoted links are glued to other text", () => {
+    for (const text of [
+      "'https://example.com/a'and'https://example.com/b'",
+      "'https://example.com/a'and https://example.com/b",
+      "'https://example.com/a'andhttps://example.com/b",
+      "'https://example.com/a'https://example.com/b",
+      "'https://example.com/a''https://example.com/b'",
+      "'https://example.com/a','https://example.com/b'",
+      "'https://example.com/a'and more",
+    ]) {
+      expect(extractCaptureUrl(text), text).toBe("https://example.com/a");
+    }
+    for (const [text, url] of [
+      ["'https://example.com/it's-here'and'https://example.com/b'", "https://example.com/it's-here"],
+      ["'https://example.com/it's-here'and", "https://example.com/it's-here"],
+      ["'https://example.com/r?u=https://example.com/b'", "https://example.com/r?u=https://example.com/b"],
+    ]) {
+      expect(extractCaptureUrl(text), text).toBe(url);
+    }
+  });
+
   it("suggests resource for text containing a url", () => {
     expect(suggestCaptureType({ title: "", body: "https://a.test", url: "" })?.type).toBe(
       "resource",

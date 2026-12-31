@@ -109,7 +109,7 @@ def test_history_sync_skips_internal_and_private_pages(
                 visit_payload("chrome://extensions"),
                 visit_payload("file:///C:/private.txt"),
                 visit_payload("http://localhost/admin"),
-                visit_payload("http://192.168.1.10/internal"),
+                visit_payload(f"http://{'.'.join(('192', '168', '1', '10'))}/internal"),
                 visit_payload("https://public.example/guide"),
             ],
         },

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MemoIsle 网页收藏",
   "description": "同步当前浏览器打开的网页、书签和浏览历史，支持一键收藏网页、选中文本和任意页面图片，并在 MemoIsle 中快速收藏与批量导入；选中文字后可点击图标翻译。",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "permissions": [
     "activeTab",
     "scripting",
@@ -13,7 +13,9 @@
     "storage",
     "notifications",
     "alarms",
-    "idle"
+    "idle",
+    "clipboardRead",
+    "offscreen"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -78,6 +80,13 @@
         "mac": "Command+Shift+M"
       },
       "description": "收藏当前网页到 MemoIsle"
+    },
+    "capture-clipboard-link": {
+      "suggested_key": {
+        "default": "Alt+Shift+V",
+        "mac": "Alt+Shift+V"
+      },
+      "description": "收藏剪贴板中的链接到 MemoIsle"
     }
   }
 }

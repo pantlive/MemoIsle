@@ -6,6 +6,7 @@ importScripts(
   "lib/history-sync.js",
   "lib/bookmark-sync.js",
   "lib/image-capture.js",
+  "lib/clipboard-capture.js",
 );
 
 const MAX_SELECTED_TEXT_LENGTH = 10000;
@@ -110,12 +111,37 @@ function isPrivateIpv4(hostname) {
     return false;
   }
   return (
+    parts[0] === 0 ||
     parts[0] === 10 ||
     parts[0] === 127 ||
     (parts[0] === 169 && parts[1] === 254) ||
     (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
     (parts[0] === 192 && parts[1] === 168)
   );
+}
+
+// URL 解析出的 IPv6 主机名带方括号，且已统一为压缩的小写十六进制写法。
+function isPrivateIpv6(hostname) {
+  if (!hostname.startsWith("[")) {
+    return false;
+  }
+  const address = hostname.slice(1, -1);
+  // 回环 ::1 与未指定地址 ::。
+  if (address === "::1" || address === "::") {
+    return true;
+  }
+  // IPv4 映射地址（::ffff:x:y）按内嵌的 IPv4 判断。
+  const mapped = address.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mapped) {
+    const high = Number.parseInt(mapped[1], 16);
+    const low = Number.parseInt(mapped[2], 16);
+    return isPrivateIpv4(
+      [high >> 8, high & 0xff, low >> 8, low & 0xff].join("."),
+    );
+  }
+  const first = Number.parseInt(address.split(":")[0] || "0", 16);
+  // 唯一本地 fc00::/7；链路本地 fe80::/10 和已废弃的站点本地 fec0::/10。
+  return (first & 0xfe00) === 0xfc00 || (first & 0xff80) === 0xfe80;
 }
 
 function isSupportedPage(pageUrl) {
@@ -129,10 +155,7 @@ function isSupportedPage(pageUrl) {
       hostname === "localhost" ||
       hostname.endsWith(".localhost") ||
       isPrivateIpv4(hostname) ||
-      hostname === "::1" ||
-      hostname.startsWith("fc") ||
-      hostname.startsWith("fd") ||
-      hostname.startsWith("fe80:")
+      isPrivateIpv6(hostname)
     ) {
       return false;
     }
@@ -983,11 +1006,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 chrome.commands.onCommand.addListener((command) => {
-  if (command !== "capture-current-page") {
+  const capture = {
+    "capture-current-page": captureTab,
+    "capture-clipboard-link": captureClipboardLink,
+  }[command];
+  if (!capture) {
     return;
   }
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    void captureTab(tabs?.[0]);
+    void capture(tabs?.[0]);
   });
 });
 
