@@ -34,6 +34,9 @@ def test_browser_extension_download_contains_runtime_files(
             "memoisle-extension/lib/config.js",
             "memoisle-extension/lib/history-sync.js",
             "memoisle-extension/lib/image-capture.js",
+            "memoisle-extension/lib/clipboard-capture.js",
+            "memoisle-extension/offscreen.html",
+            "memoisle-extension/offscreen.js",
             "memoisle-extension/lib/local-model.js",
             "memoisle-extension/lib/translate.js",
             "memoisle-extension/icons/icon16.png",
@@ -60,6 +63,8 @@ def test_browser_extension_download_contains_runtime_files(
     assert "scripting" in manifest["permissions"]
     assert "bookmarks" in manifest["permissions"]
     assert "notifications" in manifest["permissions"]
+    assert "clipboardRead" in manifest["permissions"]
+    assert "offscreen" in manifest["permissions"]
     assert manifest["icons"] == {
         "16": "icons/icon16.png",
         "32": "icons/icon32.png",
@@ -100,7 +105,7 @@ def test_download_uses_configured_deployment_origin(
         installer = archive.read("memoisle-extension/install.ps1").decode()
     assert "memoisle-extension/translate-content.js" in names
     assert "memoisle-extension/lib/translate.js" in names
-    assert manifest["version"] == "0.5.6"
+    assert manifest["version"] == "0.5.7"
     assert manifest["content_scripts"][0]["matches"] == [f"{origin}/*"]
     translate_script = next(
         script

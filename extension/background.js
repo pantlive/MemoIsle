@@ -6,6 +6,7 @@ importScripts(
   "lib/history-sync.js",
   "lib/bookmark-sync.js",
   "lib/image-capture.js",
+  "lib/clipboard-capture.js",
 );
 
 const MAX_SELECTED_TEXT_LENGTH = 10000;
@@ -983,11 +984,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 chrome.commands.onCommand.addListener((command) => {
-  if (command !== "capture-current-page") {
+  const capture = {
+    "capture-current-page": captureTab,
+    "capture-clipboard-link": captureClipboardLink,
+  }[command];
+  if (!capture) {
     return;
   }
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    void captureTab(tabs?.[0]);
+    void capture(tabs?.[0]);
   });
 });
 

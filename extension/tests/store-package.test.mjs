@@ -43,6 +43,9 @@ test("商店版保留划词脚本的全部网站匹配，并打进新文件", ()
   assert.ok(RUNTIME_FILES.includes("translate-content.js"));
   assert.ok(RUNTIME_FILES.includes("lib/local-model.js"));
   assert.ok(RUNTIME_FILES.includes("lib/translate.js"));
+  assert.ok(RUNTIME_FILES.includes("lib/clipboard-capture.js"));
+  assert.ok(RUNTIME_FILES.includes("offscreen.html"));
+  assert.ok(RUNTIME_FILES.includes("offscreen.js"));
 });
 
 test("商店版默认地址换成正式地址", () => {

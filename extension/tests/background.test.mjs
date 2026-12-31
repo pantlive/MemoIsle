@@ -63,6 +63,9 @@ function createHarness({
   selectedText = "",
   createImageBitmap,
   OffscreenCanvas,
+  // 剪贴板内容；传 Error 表示离屏文档读取失败。
+  clipboardText = "",
+  offscreenError = null,
 } = {}) {
   const listeners = {};
   const messageListeners = [];
@@ -96,7 +99,11 @@ function createHarness({
     notificationsCleared: [],
     badges: [],
     scriptExecutions: [],
+    offscreen: [],
+    runtimeMessages: [],
   };
+  // 测试中途可以换剪贴板内容；open 用来断言离屏文档没有残留。
+  const clipboard = { text: clipboardText, open: false };
   const resolvedFetch = fetchImpl ?? (async (url, options = {}) => {
     calls.fetches.push({ url, options });
     const requestUrl = String(url);
@@ -166,6 +173,13 @@ function createHarness({
       getURL(path) {
         return `chrome-extension://abcdefghijklmnopabcdefghijklmnop/${path}`;
       },
+      async sendMessage(message) {
+        calls.runtimeMessages.push(jsonValue(message));
+        assert.ok(clipboard.open, "离屏文档打开后才能读取剪贴板");
+        return clipboard.text instanceof Error
+          ? { ok: false }
+          : { ok: true, text: clipboard.text };
+      },
       async getPlatformInfo() {
         return { os: "mac", arch: "arm64", nacl_arch: "arm64" };
       },
@@ -193,6 +207,23 @@ function createHarness({
             return keepAlive;
           };
         },
+      },
+    },
+    offscreen: {
+      async createDocument(options) {
+        calls.offscreen.push({ action: "create", ...jsonValue(options) });
+        if (offscreenError) {
+          throw offscreenError;
+        }
+        assert.equal(clipboard.open, false, "同一时间只能有一个离屏文档");
+        clipboard.open = true;
+      },
+      async closeDocument() {
+        calls.offscreen.push({ action: "close" });
+        if (!clipboard.open) {
+          throw new Error("No current offscreen document.");
+        }
+        clipboard.open = false;
       },
     },
     scripting: {
@@ -485,7 +516,7 @@ function createHarness({
   context = vm.createContext(sandbox);
   vm.runInContext(backgroundScript, context, { filename: "background.js" });
 
-  return { calls, listeners, localStore, syncStore, alarms, idle };
+  return { calls, listeners, localStore, syncStore, alarms, idle, clipboard };
 }
 
 async function waitFor(
@@ -561,7 +592,7 @@ test("安装或更新后给已打开的网页注入划词脚本并跳过不支�
 });
 
 test("扩展清单声明图片收藏所需的任意站点权限", () => {
-  assert.equal(manifest.version, "0.5.6");
+  assert.equal(manifest.version, "0.5.7");
   assert.equal(manifest.host_permissions.includes("<all_urls>"), true);
   assert.equal(manifest.host_permissions.includes("http://127.0.0.1:8000/*"), true);
   assert.equal(manifest.host_permissions.includes("http://localhost:8000/*"), true);
@@ -3134,4 +3165,214 @@ test("本机连接测试只接受可信设置页，拒绝公网地址并提示 O
   assert.match(result.message, /OLLAMA_ORIGINS/);
   assert.equal(harness.calls.fetches.length, 1);
   assert.equal(JSON.parse(harness.calls.fetches[0].options.body).messages[0].content, "Reply OK.");
+});
+
+const CLIPBOARD_COMMAND = "capture-clipboard-link";
+
+// 当前页带上标签页 ID，页内提示和选区读取才会真正发生。
+const CURRENT_TAB = {
+  id: 5,
+  url: "https://example.org/current",
+  title: "当前页标题",
+};
+
+function createClipboardHarness(options) {
+  return createHarness({ activeTab: CURRENT_TAB, ...options });
+}
+
+function memoRequests(harness) {
+  return harness.calls.fetches.filter((item) => item.url.endsWith("/memos"));
+}
+
+test("扩展清单声明剪贴板收藏的权限和独立快捷键", () => {
+  assert.ok(manifest.permissions.includes("clipboardRead"));
+  assert.ok(manifest.permissions.includes("offscreen"));
+  assert.equal(
+    manifest.commands[CLIPBOARD_COMMAND].suggested_key.default,
+    "Alt+Shift+V",
+  );
+  assert.equal(
+    manifest.commands["capture-current-page"].suggested_key.default,
+    "Ctrl+Shift+M",
+  );
+});
+
+test("快捷键收藏剪贴板里的链接，而不是当前页", async (context) => {
+  const cases = [
+    ["https://example.com/post?id=1&x=a#part", "https://example.com/post?id=1&x=a#part"],
+    ["  【推荐】好文章 https://example.com/a/b。快看", "https://example.com/a/b"],
+    ["看这个：HTTPS://Example.com/Guide, 很好", "https://example.com/Guide"],
+    ["(见 https://example.com/wiki/Foo_(bar)).", "https://example.com/wiki/Foo_(bar)"],
+    ["[文档](https://example.com/docs)", "https://example.com/docs"],
+    ['<a href="https://example.com/q">链接</a>', "https://example.com/q"],
+    ["'https://example.com/it's-here'", "https://example.com/it's-here"],
+    ["https://example.com/中文 https://example.org/second", "https://example.com/%E4%B8%AD%E6%96%87"],
+  ];
+
+  for (const [clipboardText, expected] of cases) {
+    await context.test(clipboardText, async () => {
+      const harness = createClipboardHarness({ clipboardText, selectedText: "当前页的选区" });
+
+      harness.listeners.command(CLIPBOARD_COMMAND);
+      await waitFor(() => harness.calls.notificationsCreated.length === 1);
+
+      const [request] = memoRequests(harness);
+      const body = JSON.parse(request.options.body);
+      assert.equal(body.type, "resource");
+      assert.equal(body.source_url, expected);
+      assert.equal(body.body, expected);
+      assert.equal("source_title" in body, false);
+      assert.equal(
+        harness.calls.scriptExecutions.some((item) => item.kind === "selection"),
+        false,
+      );
+      assert.equal(harness.calls.notificationsCreated[0].options.title, "已收藏到 MemoIsle");
+      assert.deepEqual(
+        harness.calls.notificationsCreated[0].options.buttons,
+        [{ title: "撤销" }, { title: "查看资料" }],
+      );
+      assert.equal(harness.calls.tabsCreated.length, 0);
+      assert.equal(harness.clipboard.open, false);
+      const created = harness.calls.offscreen.find((item) => item.action === "create");
+      assert.equal(created.url, "offscreen.html");
+      assert.deepEqual(created.reasons, ["CLIPBOARD"]);
+    });
+  }
+});
+
+test("剪贴板链接收藏后可以撤销", async () => {
+  const harness = createClipboardHarness({ clipboardText: "https://example.com/undo" });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  harness.listeners.notificationButton(harness.calls.notificationsCreated[0].id, 0);
+  await waitFor(() =>
+    harness.calls.fetches.some((item) => item.options.method === "PATCH"),
+  );
+
+  const patch = harness.calls.fetches.find((item) => item.options.method === "PATCH");
+  assert.match(patch.url, /\/memos\/memo-created$/);
+});
+
+test("剪贴板没有可收藏的链接时只提示，不提交也不打开网页", async (context) => {
+  const longUrl = `https://example.com/${"a".repeat(2048)}`;
+  const cases = [
+    { name: "空剪贴板", clipboardText: "", title: "剪贴板里没有链接" },
+    { name: "无协议域名", clipboardText: "example.com/page", title: "剪贴板里没有链接" },
+    { name: "只有协议", clipboardText: "https://。", title: "剪贴板里没有链接" },
+    { name: "内网地址", clipboardText: "http://192.168.1.10/a", title: "该链接不支持收藏" },
+    { name: "超长链接", clipboardText: longUrl, title: "链接过长" },
+    { name: "粘贴失败", clipboardText: new Error("denied"), title: "无法读取剪贴板" },
+    {
+      name: "离屏文档创建失败",
+      clipboardText: "https://example.com/",
+      offscreenError: new Error("boom"),
+      title: "无法读取剪贴板",
+    },
+  ];
+
+  for (const { name, title, ...options } of cases) {
+    await context.test(name, async () => {
+      const harness = createClipboardHarness(options);
+
+      harness.listeners.command(CLIPBOARD_COMMAND);
+      await waitFor(() => harness.calls.notificationsCreated.length === 1);
+
+      const notice = harness.calls.notificationsCreated[0].options;
+      assert.equal(notice.title, title);
+      assert.equal(notice.buttons, undefined);
+      // 提示里不能带出剪贴板原文。
+      assert.doesNotMatch(notice.message, /example|192\.168/);
+      assert.ok(harness.calls.badges.some((badge) => badge.text === "!"));
+      assert.ok(harness.calls.scriptExecutions.some((item) => item.kind === "error"));
+      assert.equal(harness.calls.fetches.length, 0);
+      assert.equal(harness.calls.tabsCreated.length, 0);
+      assert.equal(harness.clipboard.open, false);
+      assert.deepEqual(harness.localStore, {
+        memoisle_access_token: "test-access-token",
+      });
+    });
+  }
+});
+
+test("读取失败后换好剪贴板内容可以直接重试", async () => {
+  const harness = createClipboardHarness({ clipboardText: new Error("denied") });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  harness.clipboard.text = "https://example.com/retry";
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => memoRequests(harness).length === 1);
+});
+
+test("当前页是 chrome:// 时仍可收藏剪贴板链接", async () => {
+  const harness = createClipboardHarness({
+    clipboardText: "https://example.com/from-settings",
+    activeTab: { id: 3, url: "chrome://extensions", title: "扩展" },
+    scriptInjectionFailures: [3],
+  });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+
+  assert.equal(memoRequests(harness).length, 1);
+  assert.equal(harness.calls.notificationsCreated[0].options.title, "已收藏到 MemoIsle");
+  assert.equal(harness.calls.tabsCreated.length, 0);
+});
+
+test("剪贴板链接已收藏过时提示已存在", async () => {
+  const harness = createClipboardHarness({
+    clipboardText: "https://example.com/dup",
+    fetchImpl: async (url) =>
+      String(url).endsWith("/memos")
+        ? {
+            ok: false,
+            status: 409,
+            async json() {
+              return {
+                detail: {
+                  code: "duplicate_resource",
+                  current: { id: "memo-existing", version: 2 },
+                },
+              };
+            },
+          }
+        : { ok: true, status: 200, async json() { return {}; } },
+  });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+
+  const notice = harness.calls.notificationsCreated[0].options;
+  assert.equal(notice.title, "网页已在资料库中");
+  assert.deepEqual(notice.buttons, [{ title: "查看资料" }]);
+});
+
+test("未登录时按剪贴板快捷键沿用登录引导", async () => {
+  const harness = createClipboardHarness({
+    clipboardText: "https://example.com/login",
+    storedAccessToken: null,
+  });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.tabsCreated.length === 1);
+
+  assert.equal(memoRequests(harness).length, 0);
+  assert.equal(
+    new URL(harness.calls.tabsCreated[0].url).searchParams.get("memoisle_capture_error"),
+    "not_authenticated",
+  );
+});
+
+test("连按剪贴板快捷键只提交一次", async () => {
+  const harness = createClipboardHarness({ clipboardText: "https://example.com/twice" });
+
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  harness.listeners.command(CLIPBOARD_COMMAND);
+  await waitFor(() => harness.calls.notificationsCreated.length === 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(memoRequests(harness).length, 1);
+  assert.equal(harness.calls.runtimeMessages.length, 1);
 });
