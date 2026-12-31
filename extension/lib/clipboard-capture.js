@@ -6,9 +6,11 @@ const MAX_CLIPBOARD_URL_LENGTH = 2048;
 // 半角单引号可能是路径本身的一部分（如 Schrödinger's），不在这里截断。
 const CLIPBOARD_URL_PATTERN =
   /https?:\/\/[^\s\u200b"`<>，。、；：！？（）【】《》〈〉「」『』〔〕［］｛｝“”‘’…｜]+/i;
-// 链接由单引号包裹时的闭合引号：后面是路径字符的视为撇号，紧跟 HTML 属性名的除外。
+// 一眼可辨的闭合单引号：后面不是路径字符，或紧跟 HTML 属性名。
 const CLOSING_SINGLE_QUOTE_PATTERN =
   /'(?=\/?$|[^A-Za-z0-9/_~%-]|[A-Za-z_:-]+=)/;
+// 紧挨着前文的下一个链接；写在路径或参数里的网址（如 ?u=https://）不算。
+const NEXT_URL_PATTERN = /(?<![=/?&#:])https?:\/\//i;
 let clipboardCaptureRunning = false;
 
 // 去掉链接末尾的英文标点和落单的右括号，保留路径里成对的括号。
@@ -30,6 +32,26 @@ function trimClipboardUrlTail(candidate) {
   return candidate.slice(0, end);
 }
 
+// 链接由单引号包裹时，在闭合引号处截断，同时尽量保留路径里的撇号。
+function cutAtClosingQuote(candidate) {
+  let quoted = candidate;
+  // 后面还粘着另一个链接时，只在它之前找闭合引号。
+  const next = candidate.slice(1).search(NEXT_URL_PATTERN) + 1;
+  if (next > 0 && candidate.slice(0, next).includes("'")) {
+    quoted = candidate.slice(0, next);
+    // 末尾的引号是下一个链接的开引号；只有这一个引号时它才是闭合引号。
+    if (quoted.indexOf("'") < quoted.length - 1 && quoted.endsWith("'")) {
+      quoted = quoted.slice(0, -1);
+    }
+  }
+  // 引号后面直接跟英文时无法按字符区分，取最后一个单引号。
+  let end = quoted.search(CLOSING_SINGLE_QUOTE_PATTERN);
+  if (end < 0) {
+    end = quoted.lastIndexOf("'");
+  }
+  return end < 0 ? quoted : quoted.slice(0, end);
+}
+
 // 从分享文本里取第一个 HTTP(S) 链接；没有时返回空串，不猜测无协议的域名。
 function extractClipboardUrl(text) {
   const source = String(text || "").trim();
@@ -37,13 +59,8 @@ function extractClipboardUrl(text) {
   if (!match) {
     return "";
   }
-  let candidate = match[0];
-  if (source[match.index - 1] === "'") {
-    const quoteEnd = candidate.search(CLOSING_SINGLE_QUOTE_PATTERN);
-    if (quoteEnd >= 0) {
-      candidate = candidate.slice(0, quoteEnd);
-    }
-  }
+  const candidate =
+    source[match.index - 1] === "'" ? cutAtClosingQuote(match[0]) : match[0];
   try {
     // 与标签页网址同一种写法，避免中文路径和「收藏当前页」的结果判不成重复。
     return new URL(trimClipboardUrlTail(candidate)).href;

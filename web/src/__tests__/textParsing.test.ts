@@ -41,6 +41,27 @@ describe("capture type suggestion", () => {
     expect(extractCaptureUrl("'https://a.test/it's-here'")).toBe("https://a.test/it's-here");
   });
 
+  it("takes only the first link when quoted links are glued to other text", () => {
+    for (const text of [
+      "'https://example.com/a'and'https://example.com/b'",
+      "'https://example.com/a'and https://example.com/b",
+      "'https://example.com/a'andhttps://example.com/b",
+      "'https://example.com/a'https://example.com/b",
+      "'https://example.com/a''https://example.com/b'",
+      "'https://example.com/a','https://example.com/b'",
+      "'https://example.com/a'and more",
+    ]) {
+      expect(extractCaptureUrl(text), text).toBe("https://example.com/a");
+    }
+    for (const [text, url] of [
+      ["'https://example.com/it's-here'and'https://example.com/b'", "https://example.com/it's-here"],
+      ["'https://example.com/it's-here'and", "https://example.com/it's-here"],
+      ["'https://example.com/r?u=https://example.com/b'", "https://example.com/r?u=https://example.com/b"],
+    ]) {
+      expect(extractCaptureUrl(text), text).toBe(url);
+    }
+  });
+
   it("suggests resource for text containing a url", () => {
     expect(suggestCaptureType({ title: "", body: "https://a.test", url: "" })?.type).toBe(
       "resource",

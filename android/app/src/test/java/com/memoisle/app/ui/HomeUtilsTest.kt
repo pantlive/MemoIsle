@@ -21,6 +21,31 @@ class HomeUtilsTest {
     }
 
     @Test
+    fun findSharedUrlTakesOnlyTheFirstLinkFromGluedText() {
+        val cases = listOf(
+            "'https://example.com/a'and'https://example.com/b'",
+            "'https://example.com/a'and https://example.com/b",
+            "'https://example.com/a'andhttps://example.com/b",
+            "'https://example.com/a'https://example.com/b",
+            "'https://example.com/a''https://example.com/b'",
+            "'https://example.com/a','https://example.com/b'",
+            "'https://example.com/a'and more",
+        )
+        cases.forEach { text ->
+            assertEquals(text, "https://example.com/a", findSharedUrl(text))
+        }
+        val kept = listOf(
+            "'https://example.com/it's-here'and'https://example.com/b'" to
+                "https://example.com/it's-here",
+            "'https://example.com/it's-here'and" to
+                "https://example.com/it's-here",
+            "'https://example.com/r?u=https://example.com/b'" to
+                "https://example.com/r?u=https://example.com/b",
+        )
+        kept.forEach { (text, url) -> assertEquals(text, url, findSharedUrl(text)) }
+    }
+
+    @Test
     fun findSharedUrlKeepsApostropheInsidePath() {
         assertEquals("https://example.com/it's-here", findSharedUrl("https://example.com/it's-here"))
         assertEquals("https://example.com/it's-here", findSharedUrl("'https://example.com/it's-here'"))
