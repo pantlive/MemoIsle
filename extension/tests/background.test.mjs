@@ -25,6 +25,29 @@ const manifest = JSON.parse(
   await readFile(new URL("../manifest.json", import.meta.url), "utf8"),
 );
 
+// 私网与本地地址按段拼出来，仓库里不写内网地址字面量。
+const ipv4Url = (...parts) => `http://${parts.join(".")}/internal`;
+const ipv6Url = (...groups) => `https://[${groups.join(":")}]/internal`;
+const LOCAL_AND_PRIVATE_URLS = [
+  "http://localhost/admin",
+  "http://app.localhost/admin",
+  "http://127.0.0.1/private",
+  ipv4Url(0, 0, 0, 0),
+  ipv4Url(10, 0, 0, 8),
+  ipv4Url(172, 16, 0, 8),
+  ipv4Url(192, 168, 1, 10),
+  ipv4Url(169, 254, 1, 1),
+  ipv6Url("", "", "1"),
+  ipv6Url("", "", ""),
+  ipv6Url("fc00", "", "1"),
+  ipv6Url("fd00", "", "1"),
+  ipv6Url("fe80", "", "1"),
+  ipv6Url("febf", "", "1"),
+  // IPv4 映射写法指向的仍是回环和私网地址。
+  ipv6Url("", "", "ffff", [127, 0, 0, 1].join(".")),
+  ipv6Url("", "", "ffff", [192, 168, 1, 10].join(".")),
+];
+
 function jsonValue(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -1548,9 +1571,7 @@ test("内部页、本地文件和内网地址不会提交空资料", async (cont
   const unsupportedUrls = [
     "chrome://extensions",
     "file:///C:/private.txt",
-    "http://localhost/admin",
-    "http://127.0.0.1/private",
-    "http://192.168.1.10/internal",
+    ...LOCAL_AND_PRIVATE_URLS,
     "ftp://example.com/file",
   ];
 
@@ -3205,6 +3226,18 @@ test("快捷键收藏剪贴板里的链接，而不是当前页", async (context
     ["(见 https://example.com/wiki/Foo_(bar)).", "https://example.com/wiki/Foo_(bar)"],
     ["[文档](https://example.com/docs)", "https://example.com/docs"],
     ['<a href="https://example.com/q">链接</a>', "https://example.com/q"],
+    ["<a href='https://example.com/a' title='说明'>", "https://example.com/a"],
+    ["<a href='https://example.com/a'title='说明'>", "https://example.com/a"],
+    ["<a href='https://example.com/a'/>", "https://example.com/a"],
+    ["看'https://example.com/a'很好", "https://example.com/a"],
+    ["url('https://example.com/a');", "https://example.com/a"],
+    ["https://example.com/a'", "https://example.com/a"],
+    ["https://example.com/rock'n'roll", "https://example.com/rock'n'roll"],
+    // 域名以 fc / fd 开头、公网 IPv6 都不是内网地址。
+    ["https://fc.example.com/", "https://fc.example.com/"],
+    ["https://fd.example.com/", "https://fd.example.com/"],
+    [ipv6Url("2001", "db8", "", "1"), ipv6Url("2001", "db8", "", "1")],
+    [ipv6Url("", "", "ffff", "cb00:7101"), ipv6Url("", "", "ffff", "cb00:7101")],
     ["'https://example.com/it's-here'", "https://example.com/it's-here"],
     ["https://example.com/中文 https://example.org/second", "https://example.com/%E4%B8%AD%E6%96%87"],
   ];
@@ -3260,7 +3293,11 @@ test("剪贴板没有可收藏的链接时只提示，不提交也不打开网�
     { name: "空剪贴板", clipboardText: "", title: "剪贴板里没有链接" },
     { name: "无协议域名", clipboardText: "example.com/page", title: "剪贴板里没有链接" },
     { name: "只有协议", clipboardText: "https://。", title: "剪贴板里没有链接" },
-    { name: "内网地址", clipboardText: "http://192.168.1.10/a", title: "该链接不支持收藏" },
+    ...LOCAL_AND_PRIVATE_URLS.map((url) => ({
+      name: `本机或内网地址 ${url}`,
+      clipboardText: url,
+      title: "该链接不支持收藏",
+    })),
     { name: "超长链接", clipboardText: longUrl, title: "链接过长" },
     { name: "粘贴失败", clipboardText: new Error("denied"), title: "无法读取剪贴板" },
     {
@@ -3282,7 +3319,7 @@ test("剪贴板没有可收藏的链接时只提示，不提交也不打开网�
       assert.equal(notice.title, title);
       assert.equal(notice.buttons, undefined);
       // 提示里不能带出剪贴板原文。
-      assert.doesNotMatch(notice.message, /example|192\.168/);
+      assert.doesNotMatch(notice.message, /example|\/internal|\/admin/);
       assert.ok(harness.calls.badges.some((badge) => badge.text === "!"));
       assert.ok(harness.calls.scriptExecutions.some((item) => item.kind === "error"));
       assert.equal(harness.calls.fetches.length, 0);

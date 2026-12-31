@@ -14,7 +14,9 @@ interface CaptureTypeInput {
 }
 
 const CJK = /[\u3400-\u9fff]/u;
-const HTTP_URL = /https?:\/\/[^\s]+/iu;
+const HTTP_URL = /https?:\/\/[^\s"`<>]+/iu;
+// 单引号包裹时的闭合引号：后面是路径字符的视为撇号，紧跟 HTML 属性名的除外。
+const CLOSING_SINGLE_QUOTE = /'(?=\/?$|[^A-Za-z0-9/_~%-]|[A-Za-z_:-]+=)/u;
 const BARE_URL = /(?:^|\s)(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?/iu;
 const ENGLISH_LEMMA =
   /^[A-Za-z][A-Za-z0-9'’.\-]*(?:[\s-][A-Za-z][A-Za-z0-9'’.\-]*){0,5}$/u;
@@ -25,7 +27,14 @@ export function extractCaptureUrl(value: string): string | null {
   if (!match) {
     return null;
   }
-  return match[0].replace(/[),.;!?，。！？）】》]+$/u, "");
+  let url = match[0];
+  if (value[(match.index ?? 0) - 1] === "'") {
+    const quoteEnd = url.search(CLOSING_SINGLE_QUOTE);
+    if (quoteEnd >= 0) {
+      url = url.slice(0, quoteEnd);
+    }
+  }
+  return url.replace(/[),.;!?'，。！？）】》]+$/u, "");
 }
 
 function looksLikeEnglishLemma(value: string): boolean {

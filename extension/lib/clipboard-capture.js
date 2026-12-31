@@ -3,9 +3,12 @@ const CLIPBOARD_DOCUMENT_PATH = "offscreen.html";
 // 与服务端 source_url 的字段上限一致。
 const MAX_CLIPBOARD_URL_LENGTH = 2048;
 // 遇到空白、双引号、尖括号和中文标点时认为链接结束。
-// 半角单引号可能是路径本身的一部分（如 Schrödinger's），只在末尾时去掉。
+// 半角单引号可能是路径本身的一部分（如 Schrödinger's），不在这里截断。
 const CLIPBOARD_URL_PATTERN =
   /https?:\/\/[^\s\u200b"`<>，。、；：！？（）【】《》〈〉「」『』〔〕［］｛｝“”‘’…｜]+/i;
+// 链接由单引号包裹时的闭合引号：后面是路径字符的视为撇号，紧跟 HTML 属性名的除外。
+const CLOSING_SINGLE_QUOTE_PATTERN =
+  /'(?=\/?$|[^A-Za-z0-9/_~%-]|[A-Za-z_:-]+=)/;
 let clipboardCaptureRunning = false;
 
 // 去掉链接末尾的英文标点和落单的右括号，保留路径里成对的括号。
@@ -29,13 +32,21 @@ function trimClipboardUrlTail(candidate) {
 
 // 从分享文本里取第一个 HTTP(S) 链接；没有时返回空串，不猜测无协议的域名。
 function extractClipboardUrl(text) {
-  const match = String(text || "").trim().match(CLIPBOARD_URL_PATTERN);
+  const source = String(text || "").trim();
+  const match = source.match(CLIPBOARD_URL_PATTERN);
   if (!match) {
     return "";
   }
+  let candidate = match[0];
+  if (source[match.index - 1] === "'") {
+    const quoteEnd = candidate.search(CLOSING_SINGLE_QUOTE_PATTERN);
+    if (quoteEnd >= 0) {
+      candidate = candidate.slice(0, quoteEnd);
+    }
+  }
   try {
     // 与标签页网址同一种写法，避免中文路径和「收藏当前页」的结果判不成重复。
-    return new URL(trimClipboardUrlTail(match[0])).href;
+    return new URL(trimClipboardUrlTail(candidate)).href;
   } catch {
     return "";
   }

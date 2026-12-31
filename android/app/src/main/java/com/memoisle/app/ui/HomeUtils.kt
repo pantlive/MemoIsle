@@ -17,9 +17,20 @@ internal fun formatTime(value: String): String {
     }.getOrDefault(value)
 }
 
+// 单引号包裹时的闭合引号：后面是路径字符的视为撇号，紧跟 HTML 属性名的除外。
+private val closingSingleQuote = Regex("'(?=/?$|[^A-Za-z0-9/_~%-]|[A-Za-z_:-]+=)")
+
 internal fun findSharedUrl(value: String): String? {
-    val urlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
-    val matchedUrl = urlPattern.find(value)?.value?.trimEnd('.', ',', '，', '。', ')')
+    val urlPattern = Regex("https?://[^\\s\"`<>]+", RegexOption.IGNORE_CASE)
+    val match = urlPattern.find(value)
+    var candidate = match?.value
+    if (match != null && value.getOrNull(match.range.first - 1) == '\'') {
+        val quoteEnd = closingSingleQuote.find(match.value)?.range?.first
+        if (quoteEnd != null) {
+            candidate = match.value.substring(0, quoteEnd)
+        }
+    }
+    val matchedUrl = candidate?.trimEnd('.', ',', '，', '。', ')', '\'')
     return matchedUrl?.let(::normalizeResourceUrl)
         ?: value.lineSequence().mapNotNull(::normalizeResourceUrl).firstOrNull()
 }
